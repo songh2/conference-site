@@ -1,11 +1,12 @@
 {
-  "version": "e34efb802de4",
+  "version": "28985e1535d3",
   "files": [
     "scripts/build.py",
     "scripts/validate.py",
     "scripts/themes.py",
     "scripts/emailcodec.py",
     "scripts/make_poster.py",
+    "scripts/make_abstract_book.py",
     "scripts/make_registration_script.py",
     "scripts/export_open_design.py",
     "template/index.template.html",

@@ -1,24 +1,46 @@
 // conference-site 웹 도구 — 화면 연결
-import { TABS } from './fields.js';
-import { renderFields, getPath, h } from './form.js';
+import { TABS, WIZARD_STEPS, POSTER_LAYOUTS } from './fields.js';
+import { renderFields, getPath, setPath, makeAutoSlug, makeAutoSpeakerId, h } from './form.js';
+import { renderPasteHelper, explainCheckItem, findAssetOwnerPath } from './paste.js';
+import { renderPrepChecklist, renderSheetGuide, renderDeployGuide } from './guide.js';
+
+const ICON_ALERT = '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>';
+const ICON_KEY = '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3m-3 3 3 3m-5.5-.5 2.5 2.5"/></svg>';
 import * as E from './engine.js';
 import * as AI from './ai.js';
 import * as D from './design.js';
 
 const DRAFT_KEY = 'conf-builder:draft';
 const REPO = 'https://github.com/songh2/conference-site';
-const state = { data: null, tab: 'start', openSet: new Set(), themes: [], check: null, savedAt: null, aiResult: null, device: 'pc' };
+const MODE_KEY = 'conf-builder:mode';
+const state = { data: null, mode: 'wizard', tab: 'wiz-basic', previewHash: '#home', openSet: new Set(), themes: [], check: null, savedAt: null, aiResult: null, device: 'pc' };
 const $ = (sel) => document.querySelector(sel);
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const tl = (o) => (o && typeof o === 'object' ? (o.ko || o.en || '') : (o || ''));
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
+function loadMode() {
+  try { return localStorage.getItem(MODE_KEY) === 'full' ? 'full' : 'wizard'; } catch (e) { return 'wizard'; }
+}
+
+const WIZ_TO_FULL = { 'wiz-basic': 'basic', 'wiz-schedule': 'program', 'wiz-theme': 'design', 'wiz-finish': 'export' };
+const FULL_TO_WIZ = {
+  start: 'wiz-basic', basic: 'wiz-basic', people: 'wiz-basic', registration: 'wiz-basic', more: 'wiz-basic',
+  program: 'wiz-schedule', speakers: 'wiz-schedule',
+  design: 'wiz-theme',
+  poster: 'wiz-finish', export: 'wiz-finish', deploy: 'wiz-finish', json: 'wiz-finish',
+};
+
 // ---------------------------------------------------------------- 시작
 init();
 async function init() {
+  state.mode = loadMode();
+  state.tab = state.mode === 'wizard' ? 'wiz-basic' : 'start';
   wireChrome();
+  syncModeButtons();
   await E.loadSavedAssets();
   state.data = loadDraft() || await freshData();
+  ensureAutoIds(state.data);
   renderNav();
   renderTab();
   bootEngine();
@@ -26,9 +48,16 @@ async function init() {
 function bootEngine() {
   E.start(setStatus).then(async () => {
     state.themes = await E.callJson('themes_list');
-    if (['design', 'poster'].includes(state.tab)) renderTab();
+    if (['design', 'poster', 'wiz-theme', 'wiz-finish'].includes(state.tab)) renderTab();
     refreshPreview(); refreshCheck();
   }).catch((e) => setStatus('error', e.message));
+}
+function ensureAutoIds(d) {
+  if (!d || typeof d !== 'object') return;
+  if (!d.slug && tl(d.title)) d.slug = makeAutoSlug(d);
+  for (const sp of d.speakers || []) {
+    if (sp && !sp.id && tl(sp.name)) sp.id = makeAutoSpeakerId(sp, d.speakers);
+  }
 }
 function setStatus(msg, detail) {
   const el = $('#engine');
@@ -48,6 +77,8 @@ async function freshData() {
   const d = await r.json();
   for (const k of Object.keys(d)) if (k.startsWith('_')) delete d[k];
   d.slug = '';
+  d.committees = [];
+  d.program = [];
   d.updated = today();
   return d;
 }
@@ -70,6 +101,7 @@ function saveNow() {
 const saveDraft = debounce(saveNow, 400);
 
 function setData(d, why) {
+  ensureAutoIds(d);
   state.data = d;
   state.openSet.clear();
   saveNow(); // 통째로 바뀌는 경우는 바로 저장
@@ -78,7 +110,7 @@ function setData(d, why) {
   if (why) toast(why);
 }
 
-// ---------------------------------------------------------------- 화면 틀
+// ---------------------------------------------------------------- 화면 틀 · 모드 전환
 function wireChrome() {
   $('#dev-pc').addEventListener('click', () => setDevice('pc'));
   $('#dev-mobile').addEventListener('click', () => setDevice('mobile'));
@@ -87,15 +119,95 @@ function wireChrome() {
   $('#btn-zip').addEventListener('click', downloadZip);
   $('#btn-save').addEventListener('click', downloadOriginal);
   $('#toggle-preview').addEventListener('click', () => document.body.classList.toggle('show-preview'));
+  const mw = $('#mode-wizard');
+  const mf = $('#mode-full');
+  if (mw) mw.addEventListener('click', () => setMode('wizard'));
+  if (mf) mf.addEventListener('click', () => setMode('full'));
+  document.querySelectorAll('#preview-tabs button[data-pv-tab]').forEach((b) => {
+    b.addEventListener('click', () => navigatePreview(b.getAttribute('data-pv-tab')));
+  });
+  $('#panel').addEventListener('focusin', (e) => {
+    const holder = e.target && e.target.closest ? e.target.closest('[data-path]') : null;
+    if (holder) syncPreviewForPath(holder.getAttribute('data-path'));
+  });
+}
+function syncModeButtons() {
+  const isWiz = state.mode === 'wizard';
+  const mw = $('#mode-wizard');
+  const mf = $('#mode-full');
+  if (mw) mw.setAttribute('aria-pressed', isWiz ? 'true' : 'false');
+  if (mf) mf.setAttribute('aria-pressed', isWiz ? 'false' : 'true');
+  const saveBtn = $('#btn-save');
+  if (saveBtn) saveBtn.textContent = isWiz ? '수정용 원본 저장' : '원본 저장';
+}
+function setMode(nextMode, targetTab) {
+  if (nextMode !== 'wizard' && nextMode !== 'full') return;
+  if (state.mode === nextMode && !targetTab) return;
+  const prevTab = state.tab;
+  state.mode = nextMode;
+  try { localStorage.setItem(MODE_KEY, nextMode); } catch (e) { /* ignore */ }
+  if (targetTab) state.tab = targetTab;
+  else if (nextMode === 'wizard') state.tab = FULL_TO_WIZ[prevTab] || 'wiz-basic';
+  else state.tab = WIZ_TO_FULL[prevTab] || 'basic';
+  syncModeButtons();
+  renderNav();
+  renderTab();
+  $('#panel').scrollTop = 0;
 }
 function setDevice(d) {
   state.device = d;
   $('#preview-frame').className = d === 'mobile' ? 'mobile' : '';
   $('#dev-pc').setAttribute('aria-pressed', d === 'pc'); $('#dev-mobile').setAttribute('aria-pressed', d === 'mobile');
 }
+function wizardStepBadge(stepId) {
+  const d = state.data || {};
+  if (stepId === 'wiz-basic') {
+    const okBasic = !!(tl(d.title).trim() && d.dates && d.dates.start && d.venue && tl(d.venue.name).trim() && d.slug);
+    return okBasic ? h('span', { class: 'badge ok', text: '✓' }) : null;
+  }
+  if (stepId === 'wiz-schedule') {
+    const spN = (d.speakers || []).filter((s) => s && tl(s.name).trim()).length;
+    const dayN = (d.program || []).length;
+    return (spN || dayN) ? h('span', { class: 'badge ok', text: `${spN}명·${dayN}일` }) : null;
+  }
+  if (stepId === 'wiz-theme') {
+    return d.theme ? h('span', { class: 'badge ok', text: '✓' }) : null;
+  }
+  if (stepId === 'wiz-finish' && state.check) {
+    const n = state.check.errors.length;
+    const w = state.check.warnings.length;
+    if (n) return h('span', { class: 'badge bad', text: `오류 ${n}` });
+    if (w) return h('span', { class: 'badge warn', text: `참고 ${w}` });
+    return h('span', { class: 'badge ok', text: '✓' });
+  }
+  return null;
+}
 function renderNav() {
   const nav = $('#tabs');
   nav.innerHTML = '';
+  if (state.mode === 'wizard') {
+    nav.appendChild(h('div', { class: 'nav-cap', text: '초보자 4단계 안내' }));
+    for (const s of WIZARD_STEPS) {
+      const on = s.id === state.tab;
+      const b = h('button', {
+        type: 'button',
+        class: 'tab wiz-tab' + (on ? ' on' : ''),
+        'aria-current': on ? 'step' : null,
+        onclick: () => { state.tab = s.id; renderNav(); renderTab(); $('#panel').scrollTop = 0; },
+      }, [
+        h('span', { class: 'ti wiz-step-no', text: s.icon }),
+        h('span', { class: 'tab-txt' }, [h('span', { text: s.title }), h('span', { class: 'tab-sub', text: s.sub })]),
+      ]);
+      const badge = wizardStepBadge(s.id);
+      if (badge) b.appendChild(badge);
+      nav.appendChild(b);
+    }
+    nav.appendChild(h('div', { class: 'nav-switch' }, [
+      h('button', { type: 'button', text: '세부 설정 전체 편집 (12탭) →', onclick: () => setMode('full') }),
+    ]));
+    return;
+  }
+  nav.appendChild(h('div', { class: 'nav-cap', text: '전체 편집 (12개 탭)' }));
   for (const t of TABS) {
     const b = h('button', { type: 'button', class: 'tab' + (t.id === state.tab ? ' on' : ''), 'aria-current': t.id === state.tab ? 'page' : null, onclick: () => { state.tab = t.id; state.openSet.clear(); renderNav(); renderTab(); $('#panel').scrollTop = 0; } }, [h('span', { class: 'ti', text: t.icon }), h('span', { text: t.title })]);
     if (t.id === 'export' && state.check) {
@@ -107,32 +219,130 @@ function renderNav() {
     }
     nav.appendChild(b);
   }
+  nav.appendChild(h('div', { class: 'nav-switch' }, [
+    h('button', { type: 'button', text: '← 초보자용 4단계 안내로 보기', onclick: () => setMode('wizard') }),
+  ]));
 }
 function ctx() {
-  return { root: () => state.data, openSet: state.openSet, themes: state.themes, changed };
+  return { root: () => state.data, mode: state.mode, openSet: state.openSet, themes: state.themes, changed };
 }
 function changed(path, opts) {
+  if (Array.isArray(path) && path.length) syncPreviewForPath(path.join('.'));
   saveDraft();
   schedulePreview(); scheduleCheck();
+  if (state.mode === 'wizard') renderNav();
   if (opts && opts.structure) { const p = $('#panel'); const top = p.scrollTop; renderTab(); p.scrollTop = top; }
 }
+function onPasteApplied(kind, msg) {
+  state.openSet.add(kind === 'speakers' ? 'speakers.0' : 'program.0');
+  saveNow();
+  renderNav(); renderTab();
+  navigatePreview('#program');
+  refreshPreview(); refreshCheck();
+  if (msg) toast(msg);
+}
 function renderTab() {
-  const tab = TABS.find((t) => t.id === state.tab) || TABS[0];
+  const list = state.mode === 'wizard' ? WIZARD_STEPS : TABS;
+  const tab = list.find((t) => t.id === state.tab) || list[0];
+  state.tab = tab.id;
+  syncPreviewForTab(tab.id);
   const panel = $('#panel');
   panel.innerHTML = '';
-  panel.appendChild(h('h2', { class: 'panel-title', text: tab.title }));
-  if (tab.id === 'poster') panel.appendChild(urlBox('poster')); // 홈페이지 주소로 샘플 포스터 — 탭 맨 위
+  if (state.mode === 'wizard') {
+    const dots = h('span', { class: 'wiz-dots', 'aria-hidden': 'true' }, WIZARD_STEPS.map((s) => h('i', { class: s.step < tab.step ? 'done' : (s.step === tab.step ? 'cur' : '') })));
+    panel.appendChild(h('div', { class: 'wiz-head' }, [
+      h('div', { class: 'wiz-step-meta' }, [h('span', { text: `${tab.step} / ${WIZARD_STEPS.length} 단계` }), dots]),
+      h('h2', { class: 'panel-title', text: `${tab.step}. ${tab.title}` }),
+      tab.lead ? h('p', { class: 'lead', text: tab.lead }) : null,
+    ]));
+    if (tab.customTop && CUSTOM[tab.customTop]) panel.appendChild(CUSTOM[tab.customTop]());
+  } else {
+    panel.appendChild(h('h2', { class: 'panel-title', text: tab.title }));
+    if (tab.id === 'program') {
+      panel.appendChild(scheduleDateBar());
+      panel.appendChild(renderPasteHelper({ mode: 'program', getRoot: () => state.data, onApplied: onPasteApplied, toast }));
+    }
+    if (tab.id === 'speakers') {
+      panel.appendChild(renderPasteHelper({ mode: 'speakers', getRoot: () => state.data, onApplied: onPasteApplied, toast }));
+    }
+    if (tab.id === 'poster') panel.appendChild(urlBox('poster')); // 홈페이지 주소로 샘플 포스터 — 탭 맨 위
+  }
   if (tab.fields) { const box = h('div', { class: 'form' }); renderFields(box, tab.fields, ctx()); panel.appendChild(box); }
   if (tab.id === 'design') panel.appendChild(aiThemeBox()); // AI 배색·첫 화면 그림 제안
   if (tab.custom && CUSTOM[tab.custom]) panel.appendChild(CUSTOM[tab.custom]());
-  const i = TABS.indexOf(tab);
+  const i = list.indexOf(tab);
   const navRow = h('div', { class: 'step-nav' });
-  if (i > 0) navRow.appendChild(h('button', { type: 'button', class: 'btn ghost', text: '← ' + TABS[i - 1].title, onclick: () => { state.tab = TABS[i - 1].id; renderNav(); renderTab(); panel.scrollTop = 0; } }));
-  if (i < TABS.length - 1) navRow.appendChild(h('button', { type: 'button', class: 'btn', text: TABS[i + 1].title + ' →', onclick: () => { state.tab = TABS[i + 1].id; renderNav(); renderTab(); panel.scrollTop = 0; } }));
+  if (i > 0) {
+    navRow.appendChild(h('button', { type: 'button', class: 'btn ghost', text: '← ' + (state.mode === 'wizard' ? `이전 (${list[i - 1].title})` : list[i - 1].title), onclick: () => { state.tab = list[i - 1].id; renderNav(); renderTab(); panel.scrollTop = 0; } }));
+  } else {
+    navRow.appendChild(h('span'));
+  }
+  if (i < list.length - 1) {
+    navRow.appendChild(h('button', { type: 'button', class: 'btn', text: (state.mode === 'wizard' ? `다음 단계: ${list[i + 1].title} →` : list[i + 1].title + ' →'), onclick: () => { state.tab = list[i + 1].id; renderNav(); renderTab(); panel.scrollTop = 0; } }));
+  }
   panel.appendChild(navRow);
 }
 
-// ---------------------------------------------------------------- 미리보기·검사
+// ---------------------------------------------------------------- 미리보기 연동 · 검사 · 원클릭 이동
+function previewHashFromDotPath(dotPath) {
+  const p = String(dotPath || '');
+  if (!p) return null;
+  if (p.startsWith('venue.') || p === 'venue' || p === 'accommodation') return '#venue';
+  if (p.startsWith('speakers.')) {
+    const m = p.match(/^speakers\.(\d+)/);
+    const sp = m && state.data && (state.data.speakers || [])[Number(m[1])];
+    return (sp && sp.id) ? `#spk-${sp.id}` : '#program';
+  }
+  if (p.startsWith('program') || p.startsWith('abstract_book') || p.startsWith('downloads')) return '#program';
+  if (p.startsWith('registration') || p.startsWith('participants')) return '#registration';
+  if (p.startsWith('published_poster')) return '#poster';
+  if (p.startsWith('committees')) return '#committee';
+  if (p.startsWith('contact')) return '#contact';
+  if (p.startsWith('sponsors')) return '#sponsors';
+  if (p.startsWith('notices')) return '#notices';
+  if (p.startsWith('gallery')) return '#gallery';
+  return '#home';
+}
+function previewMainTab(hash) {
+  const hStr = String(hash || '#home');
+  if (hStr === '#venue') return '#venue';
+  if (hStr === '#registration' || hStr === '#participants') return '#registration';
+  if (hStr === '#program' || hStr === '#speakers' || hStr === '#abstract-book' || hStr === '#downloads' || hStr.startsWith('#spk-')) return '#program';
+  return '#home';
+}
+function syncPreviewButtons() {
+  const curMain = previewMainTab(state.previewHash);
+  document.querySelectorAll('#preview-tabs button[data-pv-tab]').forEach((b) => {
+    b.setAttribute('aria-pressed', b.getAttribute('data-pv-tab') === curMain ? 'true' : 'false');
+  });
+}
+function navigatePreview(hash) {
+  if (!hash) return;
+  state.previewHash = hash;
+  syncPreviewButtons();
+  const fr = $('#preview-frame');
+  if (fr && fr.contentWindow) {
+    try { fr.contentWindow.postMessage({ type: 'conf-preview-nav', hash }, '*'); } catch (e) { /* ignore */ }
+  }
+}
+function syncPreviewForPath(dotPath) {
+  const next = previewHashFromDotPath(dotPath);
+  if (next && next !== state.previewHash) navigatePreview(next);
+}
+function syncPreviewForTab(tabId) {
+  const map = {
+    'wiz-basic': '#home', 'wiz-schedule': '#program', 'wiz-theme': '#home', 'wiz-finish': '#home',
+    start: '#home', basic: '#home', program: '#program', speakers: '#program',
+    people: '#committee', registration: '#registration', design: '#home', more: '#home', poster: '#poster',
+  };
+  if (map[tabId]) navigatePreview(map[tabId]);
+}
+function withPreviewBridge(html, hash) {
+  const safe = JSON.stringify(String(hash || '#home'));
+  const script = `<script>(function(){var h=${safe};if(h&&h!=='#home')location.hash=h;window.addEventListener('message',function(e){if(e.data&&e.data.type==='conf-preview-nav'&&typeof e.data.hash==='string'){location.hash=e.data.hash;}});})();<\/script>`;
+  return html.includes('</body>') ? html.replace('</body>', script + '</body>') : (html + script);
+}
+
 const schedulePreview = debounce(() => refreshPreview(), 700);
 const scheduleCheck = debounce(() => refreshCheck(), 700);
 let lastHtml = '';
@@ -140,7 +350,8 @@ async function refreshPreview() {
   if (!E.isReady()) return;
   try {
     lastHtml = await E.call('preview', JSON.stringify(state.data));
-    $('#preview-frame').srcdoc = lastHtml;
+    $('#preview-frame').srcdoc = withPreviewBridge(lastHtml, state.previewHash);
+    syncPreviewButtons();
     $('#preview-msg').textContent = '';
   } catch (e) { $('#preview-msg').textContent = '미리보기를 만들지 못했습니다: ' + e.message; }
 }
@@ -154,7 +365,11 @@ async function refreshCheck() {
   try { state.check = await E.callJson('check', JSON.stringify(state.data)); }
   catch (e) { state.check = { errors: [e.message], warnings: [] }; }
   state.check.missing = missingAssets();
-  if (!state.data.slug) state.check.errors.unshift('"주소용 이름(slug)"을 정해 주세요 (기본 정보 탭).');
+  if (!state.data.slug) {
+    state.check.errors.unshift(state.mode === 'wizard'
+      ? '행사명을 입력하거나 1단계 아래쪽 "홈페이지 영문 주소 이름"을 채워 주세요.'
+      : '"주소용 이름(slug)"을 정해 주세요 (기본 정보 탭).');
+  }
   renderNav();
   const box = $('#check-results');
   if (box) box.replaceWith(checkResults());
@@ -179,16 +394,22 @@ function save(bytesOrText, name, type) {
 async function downloadZip() {
   if (!E.isReady()) return toast('파이썬 엔진이 아직 준비되지 않았습니다.');
   await refreshCheck();
-  if (state.check.errors.length) { state.tab = 'export'; renderNav(); renderTab(); return toast('검사 오류를 먼저 고쳐 주세요.', 'bad'); }
+  if (state.check.errors.length) {
+    state.tab = state.mode === 'wizard' ? 'wiz-finish' : 'export';
+    renderNav(); renderTab();
+    return toast('점검에서 발견된 필수 누락 항목을 먼저 채워 주세요.', 'bad');
+  }
   try {
     const bytes = await E.call('make_zip', JSON.stringify(state.data));
     save(bytes, `${state.data.slug || 'site'}-homepage.zip`, 'application/zip');
-    toast('배포용 ZIP 을 내려받았습니다. "GitHub에 올리기" 탭의 순서대로 올리세요.');
+    toast(state.mode === 'wizard'
+      ? '공개용 홈페이지 ZIP 파일을 내려받았습니다. 아래 GitHub 공개 순서대로 올리세요.'
+      : '배포용 ZIP 을 내려받았습니다. "GitHub에 올리기" 탭의 순서대로 올리세요.');
   } catch (e) { toast('ZIP 을 만들지 못했습니다: ' + e.message, 'bad'); }
 }
 function downloadOriginal() {
   save(JSON.stringify(state.data, null, 2) + '\n', `${state.data.slug || 'site'}-conference.json`, 'application/json');
-  toast('원본 conference.json 을 저장했습니다. 이메일이 평문으로 들어 있으니 공개 저장소에 올리지 말고 보관하세요.');
+  toast('수정용 원본 파일을 저장했습니다. 이메일 보호 전 상태이니 인터넷에 올리지 말고 내 컴퓨터·학과 폴더에 보관하세요.');
 }
 
 // ---------------------------------------------------------------- 불러오기
@@ -334,7 +555,7 @@ async function importFromUrl(raw, opts) {
     for (const k of Object.keys(sk)) if (!(k in d)) d[k] = sk[k];
     if (!d.site_url) d.site_url = got.source === 'ai' ? got.page.href : got.base.href;
     step('');
-    if (o.poster) { state.posterAuto = true; state.posterDraft = true; state.tab = 'poster'; }
+    if (o.poster) { state.posterAuto = true; state.posterDraft = true; state.tab = state.mode === 'wizard' ? 'wiz-finish' : 'poster'; }
     setData(d, msg);
     return true;
   } catch (e) {
@@ -575,10 +796,196 @@ function aiThemeBox() {
   return box;
 }
 
+// 시작일~종료일로 날짜별 일정 칸을 자동 생성하는 보조 도구
+function populateDaysFromDates() {
+  const dates = state.data.dates || {};
+  const s = dates.start;
+  if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    return toast('먼저 기본 정보에서 행사 시작일을 선택해 주세요.', 'bad');
+  }
+  const e = (dates.end && /^\d{4}-\d{2}-\d{2}$/.test(dates.end) && dates.end >= s) ? dates.end : s;
+  const [sy, sm, sd] = s.split('-').map(Number);
+  const [ey, em, ed] = e.split('-').map(Number);
+  const startDt = new Date(sy, sm - 1, sd);
+  const endDt = new Date(ey, em - 1, ed);
+  const diffDays = Math.round((endDt - startDt) / 86400000) + 1;
+  if (diffDays > 14) return toast('자동 날짜 생성은 최대 14일 이내 행사만 지원합니다.', 'bad');
+  if (!Array.isArray(state.data.program)) state.data.program = [];
+  const existing = new Set(state.data.program.map((d) => d && d.date).filter(Boolean));
+  const wkKo = ['일', '월', '화', '수', '목', '금', '토'];
+  const wkEn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const moEn = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  let added = 0;
+  for (let i = 0; i < diffDays; i++) {
+    const cur = new Date(sy, sm - 1, sd + i);
+    const iso = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`;
+    if (existing.has(iso)) continue;
+    const koDay = `${cur.getMonth() + 1}월 ${cur.getDate()}일(${wkKo[cur.getDay()]})` + (diffDays > 1 ? ` · ${i + 1}일차` : '');
+    const enDay = `${moEn[cur.getMonth()]} ${cur.getDate()} (${wkEn[cur.getDay()]})` + (diffDays > 1 ? ` · Day ${i + 1}` : '');
+    state.data.program.push({
+      date: iso,
+      label: { ko: koDay, en: enDay },
+      tentative: false,
+      note: { ko: '', en: '' },
+      items: [{ time: '14:00–15:00', title: { ko: '강연', en: 'Talk' }, speaker_id: '', speaker: { ko: '', en: '' }, kind: 'talk', tentative: false }],
+    });
+    added++;
+  }
+  state.data.program.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+  if (!added) return toast('시작일~종료일에 해당하는 날짜가 이미 모두 들어 있습니다.');
+  state.openSet.add('program.0');
+  saveNow();
+  renderNav(); renderTab();
+  refreshPreview(); refreshCheck();
+  toast(`${added}개 날짜 일정을 자동으로 만들었습니다. 시간을 확인하고 연사를 골라 주세요.`);
+}
+
+function scheduleDateBar() {
+  const dates = state.data.dates || {};
+  const rangeTxt = dates.start ? (dates.end && dates.end !== dates.start ? `${dates.start} ~ ${dates.end}` : dates.start) : '시작일 미입력';
+  return h('div', { class: 'wiz-quick' }, [
+    h('div', {}, [
+      h('div', { class: 'wiz-quick-title', text: '행사 일시로 날짜별 시간표 틀 만들기' }),
+      h('div', { class: 'wiz-quick-sub', text: `현재 입력된 일시: ${rangeTxt} · 누르면 빠진 날짜 칸이 자동으로 추가됩니다.` }),
+    ]),
+    h('button', { type: 'button', class: 'btn-sm ghost', text: '시작일~종료일 날짜 자동 생성', onclick: populateDaysFromDates }),
+  ]);
+}
+
 // ---------------------------------------------------------------- 탭별 화면
 const CUSTOM = {
+  wizBasicTop() {
+    const wrap = h('div', { class: 'custom' });
+    const file = h('input', { type: 'file', accept: '.json,.zip,application/json,application/zip', class: 'hidden-file', onchange: (e) => { const f = e.target.files[0]; if (f) importFile(f); e.target.value = ''; } });
+    const cur = state.data || {};
+    wrap.appendChild(h('div', { class: 'wiz-quick' }, [
+      h('div', {}, [
+        h('div', { class: 'wiz-quick-title', text: '작업 시작 도구' }),
+        h('div', { class: 'wiz-quick-sub', text: `현재 문서: ${tl(cur.title) || '새 행사 (미입력)'}` + (state.savedAt ? ' · 이 브라우저에 자동 저장 중' : '') }),
+      ]),
+      h('div', { class: 'row' }, [
+        h('button', { type: 'button', class: 'btn-sm ghost', text: '예시 채워 보기', onclick: startExample }),
+        h('button', { type: 'button', class: 'btn-sm ghost', text: '보관 파일 열기', onclick: () => file.click() }),
+        h('button', { type: 'button', class: 'btn-sm ghost', text: '빈 양식으로 초기화', onclick: startNew }),
+        file,
+      ]),
+    ]));
+    const adv = h('details', { class: 'f-group f-collapse' }, [
+      h('summary', { class: 'f-collapse-sum' }, [
+        h('span', { class: 'f-collapse-title', text: '예전 홈페이지 주소나 공문·포스터 파일(AI)에서 자동 채우기 (선택)' }),
+        h('span', { class: 'f-collapse-hint', text: '펼치기' }),
+      ]),
+      h('div', { class: 'f-collapse-body' }, [urlBox('wiz'), aiPanel()]),
+    ]);
+    wrap.appendChild(adv);
+    return wrap;
+  },
+
+  wizScheduleTop() {
+    const box = h('div', { class: 'custom' });
+    box.appendChild(scheduleDateBar());
+    box.appendChild(renderPasteHelper({ mode: 'both', getRoot: () => state.data, onApplied: onPasteApplied, toast }));
+    return box;
+  },
+
+  wizTheme() {
+    const det = h('details', { class: 'f-group f-collapse' }, [
+      h('summary', { class: 'f-collapse-sum' }, [
+        h('span', { class: 'f-collapse-title', text: 'AI로 맞춤 배색·첫 화면 그림 추천받기 (선택 · API 키 필요)' }),
+        h('span', { class: 'f-collapse-hint', text: '펼치기' }),
+      ]),
+      h('div', { class: 'f-collapse-body' }, [aiThemeBox()]),
+    ]);
+    return det;
+  },
+
+  wizFinish() {
+    const wrap = h('div', { class: 'custom' });
+    wrap.appendChild(checkResults());
+    wrap.appendChild(h('div', { class: 'export-cards' }, [
+      h('div', { class: 'box' }, [
+        h('h3', { text: '① 공개용 홈페이지 파일 받기 (ZIP)' }),
+        h('p', { text: '인터넷(GitHub Pages)에 바로 올릴 수 있는 완성 파일 묶음입니다. 입력한 이메일 주소는 자동으로 수집 방지 숫자로 바뀌어 안전합니다.' }),
+        h('button', { type: 'button', class: 'btn', text: '배포용 ZIP 받기', onclick: downloadZip }),
+      ]),
+      h('div', { class: 'box' }, [
+        h('h3', { text: '② 수정용 원본 파일 보관하기' }),
+        h('p', { text: '다음에 일정이나 연사를 고칠 때 1단계의 "보관 파일 열기"로 다시 불러오는 파일입니다. 내 컴퓨터나 학과 공유 폴더에 따로 저장해 두세요(인터넷 공개 저장소 업로드 금지).' }),
+        h('button', { type: 'button', class: 'btn ghost', text: '수정용 원본 저장', onclick: downloadOriginal }),
+      ]),
+    ]));
+
+    const posterTab = TABS.find((t) => t.id === 'poster');
+    const pubPosterField = posterTab && posterTab.fields ? posterTab.fields.find((f) => f.key === 'published_poster') : null;
+    const posterSec = h('details', { class: 'f-group f-collapse', open: true }, [
+      h('summary', { class: 'f-collapse-sum' }, [
+        h('span', { class: 'f-collapse-title', text: '인쇄용 학회 포스터 바로 만들기 (A1~A4 · 명단형 등 5종)' }),
+        h('span', { class: 'badge ok', text: '인쇄·PDF' }),
+      ]),
+      h('div', { class: 'f-collapse-body' }, [CUSTOM.poster()]),
+    ]);
+    if (pubPosterField) {
+      const pubBody = posterSec.querySelector('.f-collapse-body');
+      renderFields(pubBody, [pubPosterField], ctx());
+    }
+    wrap.appendChild(posterSec);
+
+    const spkTab = TABS.find((t) => t.id === 'speakers');
+    const abField = spkTab && spkTab.fields ? spkTab.fields.find((f) => f.key === 'abstract_book') : null;
+    const bookBody = h('div', { class: 'f-collapse-body' }, [CUSTOM.speakers()]);
+    if (abField) renderFields(bookBody, [abField], ctx());
+    wrap.appendChild(h('details', { class: 'f-group f-collapse' }, [
+      h('summary', { class: 'f-collapse-sum' }, [
+        h('span', { class: 'f-collapse-title', text: '초록집(A4) 자동 만들기 및 프로그램 탭 게시 (선택)' }),
+        h('span', { class: 'f-collapse-hint', text: '펼치기' }),
+      ]),
+      bookBody,
+    ]));
+
+    wrap.appendChild(h('details', { class: 'f-group f-collapse' }, [
+      h('summary', { class: 'f-collapse-sum' }, [
+        h('span', { class: 'f-collapse-title', text: '구글 시트 자동 접수 연결 가이드 (선택 — 홈페이지 안 자체 등록 양식)' }),
+        h('span', { class: 'f-collapse-hint', text: '펼치기' }),
+      ]),
+      h('div', { class: 'f-collapse-body' }, [
+        renderSheetGuide({
+          getRoot: () => state.data,
+          onChanged: changed,
+          makeScript: () => E.callJson('registration_code', JSON.stringify(state.data)),
+          saveFile: save,
+          onJump: jumpToPath,
+          toast,
+        }),
+      ]),
+    ]));
+
+    wrap.appendChild(renderDeployGuide({
+      getRoot: () => state.data,
+      onChanged: changed,
+      downloadZip,
+      downloadOriginal,
+      toast,
+    }));
+
+    wrap.appendChild(renderPrepChecklist({
+      getRoot: () => state.data,
+      onJump: jumpToPath,
+      toast,
+    }));
+
+    wrap.appendChild(h('div', { class: 'mode-callout' }, [
+      h('p', { text: '조직위원회 명단, 공지사항, 지원 기관 로고, 숙박 안내 등 세부 항목을 더 추가하시겠습니까?' }),
+      h('button', { type: 'button', class: 'btn-sm ghost', text: '전체 편집 (12탭) 모드로 전환 →', onclick: () => setMode('full', 'more') }),
+    ]));
+    return wrap;
+  },
+
   start() {
     const box = h('div', { class: 'custom' });
+    box.appendChild(h('div', { class: 'mode-callout' }, [
+      h('p', { text: '처음 홈페이지를 만드시나요? 어려운 기술 용어 없이 4단계만 따라가며 완성할 수 있는 초보자 안내 모드가 준비되어 있습니다.' }),
+      h('button', { type: 'button', class: 'btn-sm', text: '단계별 안내 (초보자) 모드로 전환', onclick: () => setMode('wizard', 'wiz-basic') }),
+    ]));
     box.appendChild(h('p', { class: 'lead', text: '행사 정보를 채우면 오른쪽에 홈페이지가 바로 보입니다. 다 되면 ZIP 을 받아 GitHub 에 올리면 끝입니다. 입력한 내용은 이 브라우저에만 자동 저장되며, 이 도구는 어떤 서버에도 내용을 보내지 않습니다(아래 AI 기능을 쓸 때만 고른 AI 서비스로 자료가 전송됩니다).' }));
     const file = h('input', { type: 'file', accept: '.json,.zip,application/json,application/zip', class: 'hidden-file', onchange: (e) => { const f = e.target.files[0]; if (f) importFile(f); e.target.value = ''; } });
     box.appendChild(h('div', { class: 'start-cards' }, [
@@ -601,42 +1008,54 @@ const CUSTOM = {
     return box;
   },
 
-  registration() {
+  speakers() {
     const box = h('div', { class: 'custom box' });
-    box.appendChild(h('h3', { text: '구글 시트 연결 (홈페이지 안 등록 양식)' }));
-    box.appendChild(h('p', { text: '등록 내용이 구글 시트에 한 줄씩 쌓이게 합니다. 처음 한 번 20~30분 걸리고, 구글 계정 작업이라 직접 하셔야 합니다.' }));
-    box.appendChild(h('ol', { class: 'steps' }, [
-      h('li', { text: '위의 "참석 구분"과 "개인정보 수집·이용 안내문"을 먼저 채웁니다.' }),
-      h('li', {}, ['아래 ', h('b', { text: '접수 스크립트 만들기' }), '를 누르고 코드를 복사합니다.']),
-      h('li', { text: '구글 드라이브 → 새로 만들기 → Google 스프레드시트. 계정은 학교·부서 공용 계정을 권장합니다(행사 뒤에도 유지·인수인계).' }),
-      h('li', { text: '시트 메뉴 확장 프로그램 → Apps Script → 기본 코드를 모두 지우고 붙여 넣기 → 저장(Ctrl+S).' }),
-      h('li', { text: '위쪽 함수 목록에서 setup 을 골라 ▶ 실행 → 권한 검토 → (경고가 나오면) 고급 → 이동 → 허용. 시트에 "등록", "집계" 탭이 생기면 성공.' }),
-      h('li', { text: '배포 → 새 배포 → 유형 "웹 앱" → 다음 사용자로 실행: 나, 액세스: 모든 사용자 → 배포 → 웹 앱 URL(…/exec) 복사.' }),
-      h('li', { text: '그 주소를 위 "홈페이지 안 등록 양식 접수 주소"에 붙여 넣습니다. 미리보기에 등록 양식이 나타납니다.' }),
-      h('li', { text: '공개한 뒤 시험 등록을 한 번 하고, 시트에 줄이 생겼는지 확인한 뒤 그 줄을 지웁니다.' }),
-    ]));
-    const out = h('div');
-    box.appendChild(h('button', {
-      type: 'button', class: 'btn', text: '접수 스크립트 만들기',
+    box.appendChild(h('h3', { text: '초록집 자동 만들기 (A4 인쇄·PDF 저장용)' }));
+    box.appendChild(h('p', { class: 'f-help', text: '입력된 프로그램 순서와 연사 제목·초록(수식 $...$ 포함)으로 표지·시간표·초록 본문이 담긴 A4 초록집을 바로 만듭니다. 새 창에서 열기를 누른 뒤 인쇄(Ctrl+P / Cmd+P) → "PDF로 저장"한 파일을 위 "홈페이지에 올릴 초록집 PDF" 칸에 올리면 프로그램 탭 상단에 연결됩니다.' }));
+    const defLang = state.data.lang_default === 'en' ? 'en' : 'ko';
+    const lang = selectEl([['ko', '한국어판'], ['en', 'English']], defLang);
+    const out = h('div', { class: 'book-out' });
+    let bookHtml = '';
+    const makeBtn = h('button', {
+      type: 'button', class: 'btn', text: '초록집 미리보기 만들기',
       onclick: async () => {
+        if (!E.isReady()) return toast('파이썬 엔진이 아직 준비되지 않았습니다.');
+        makeBtn.disabled = true;
         try {
-          const r = await E.callJson('registration_code', JSON.stringify(state.data));
-          const ta = h('textarea', { class: 'code', rows: 10, readonly: true });
-          ta.value = r.code;
+          const r = await E.callJson('abstract_book', JSON.stringify(state.data), lang.value);
+          bookHtml = r.html;
           out.innerHTML = '';
+          const fr = h('iframe', { class: 'book-frame', title: '초록집 미리보기', sandbox: 'allow-scripts' });
+          fr.srcdoc = bookHtml;
           out.append(
-            h('div', { class: 'f-help', text: `참석 구분 ${r.options}개, 날짜 열 ${r.days.length}개, 마감일 ${r.deadline || '미설정'}` + (r.options ? '' : ' — 참석 구분이 비어 있습니다!') }),
-            ta,
+            h('div', { class: 'f-help', text: `총 강연 ${r.info.talks}건 · 언어 ${r.lang === 'en' ? 'English' : '한국어'}` + (r.info.has_math ? ' · 수식(KaTeX) 포함' : '') }),
+            r.info.missing_abstracts ? h('div', { class: 'msg warn', text: `초록이 비어 있는 연사 ${r.info.missing_abstracts}명 — 초록집에는 "추후 공지"로 표시됩니다.` }) : null,
+            fr,
             h('div', { class: 'row' }, [
-              h('button', { type: 'button', class: 'btn-sm', text: '복사', onclick: async () => { try { await navigator.clipboard.writeText(r.code); toast('복사했습니다. Apps Script 에 붙여 넣으세요.'); } catch (e) { ta.select(); toast('복사 권한이 없어 글자를 선택해 두었습니다. Ctrl+C 를 누르세요.'); } } }),
-              h('button', { type: 'button', class: 'btn-sm ghost', text: '파일로 받기 (.gs)', onclick: () => save(r.code, `${state.data.slug || 'site'}-registration-sheet.gs`, 'text/plain') }),
-            ]));
-        } catch (e) { toast('스크립트를 만들지 못했습니다: ' + e.message, 'bad'); }
+              h('button', { type: 'button', class: 'btn-sm', text: '새 창에서 열기 (인쇄·PDF 저장)', onclick: () => window.open(URL.createObjectURL(new Blob([bookHtml], { type: 'text/html' })), '_blank', 'noopener') }),
+              h('button', { type: 'button', class: 'btn-sm ghost', text: 'HTML 파일로 받기', onclick: () => save(bookHtml, `${state.data.slug || 'site'}-abstract-book-${r.lang}.html`, 'text/html') }),
+            ]),
+          );
+        } catch (e) {
+          toast('초록집을 만들지 못했습니다: ' + e.message, 'bad');
+        } finally {
+          makeBtn.disabled = false;
+        }
       },
-    }));
-    box.appendChild(out);
-    box.appendChild(h('p', { class: 'f-help' }, ['참석 구분이나 마감일을 바꾸면 스크립트를 다시 만들어 Apps Script 에 붙여 넣고 "배포 → 배포 관리 → 편집 → 새 버전"을 해야 합니다. 자세한 설명: ', h('a', { href: REPO + '/blob/main/references/registration-sheet.md', target: '_blank', rel: 'noopener', text: '등록 시트 안내' }), ' · ', h('a', { href: REPO + '/blob/main/docs/manual-google-sheet.md', target: '_blank', rel: 'noopener', text: '계정 고르기' })]));
+    });
+    box.append(h('div', { class: 'row' }, [h('label', {}, ['언어 ', lang]), makeBtn]), out);
     return box;
+  },
+
+  registration() {
+    return renderSheetGuide({
+      getRoot: () => state.data,
+      onChanged: changed,
+      makeScript: () => E.callJson('registration_code', JSON.stringify(state.data)),
+      saveFile: save,
+      onJump: jumpToPath,
+      toast,
+    });
   },
 
   poster() {
@@ -644,10 +1063,10 @@ const CUSTOM = {
     const box = h('div', { class: 'custom box' });
     wrap.appendChild(box);
     box.appendChild(h('h3', { text: '포스터 만들기' }));
-    box.appendChild(h('p', { class: 'f-help', text: '글은 모두 위에서 입력한 행사 정보에서 가져옵니다. 만든 뒤 "새 창에서 열기"를 누르고 Ctrl+P → 대상 "PDF로 저장", 여백 "없음", "배경 그래픽" 켜기로 저장하세요.' }));
+    box.appendChild(h('p', { class: 'f-help', text: '글은 모두 위에서 입력한 행사 정보에서 가져옵니다. 만든 뒤 "새 창에서 열기"를 누르고 Ctrl+P(Mac 은 Cmd+P) → 대상 "PDF로 저장", 여백 "없음", "배경 그래픽" 켜기로 저장하세요.' }));
     const p = state.data.poster || {};
     const sel = (opts, v) => { const s = h('select', { class: 'f-input f-short' }, opts.map(([a, b]) => h('option', { value: a, text: b }))); s.value = v; return s; };
-    const lay = sel([['auto', '자동'], ['program', '일정표형'], ['speakers', '연사형'], ['lecture', '강연형'], ['photo', '사진형'], ['classic', '명단형(흰 바탕)']], p.layout || 'auto');
+    const lay = sel(POSTER_LAYOUTS, p.layout || 'auto');
     const size = sel([['A2', 'A2'], ['A1', 'A1'], ['A3', 'A3'], ['A4', 'A4']], (p.size || 'A2').toUpperCase());
     const lang = sel([['both', '한국어 + 영어'], ['ko', '한국어'], ['en', 'English']], p.lang || 'both');
     const th = sel([['', '홈페이지와 같은 배색']].concat(state.themes.map((t) => [t.id, (t.name && t.name.ko) || t.id])), '');
@@ -714,36 +1133,28 @@ const CUSTOM = {
         h('button', { type: 'button', class: 'btn ghost', text: '원본 저장', onclick: downloadOriginal }),
       ]),
     ]));
+    box.appendChild(renderPrepChecklist({
+      getRoot: () => state.data,
+      onJump: jumpToPath,
+      toast,
+    }));
     return box;
   },
 
   deploy() {
-    const slug = state.data.slug || '저장소이름';
     const box = h('div', { class: 'custom' });
-    box.appendChild(h('p', { class: 'lead', text: 'GitHub Pages 는 무료로 홈페이지를 올려 주는 GitHub 기능입니다. 처음 한 번 10분 정도 걸립니다.' }));
-    box.appendChild(h('ol', { class: 'steps big' }, [
-      h('li', {}, [h('b', { text: 'ZIP 받기·풀기: ' }), '"검사·내려받기" 탭에서 배포용 ZIP 을 받고, 오른쪽 클릭 → "압축 풀기"(Mac 은 더블클릭)합니다.']),
-      h('li', {}, [h('b', { text: '저장소 만들기: ' }), 'github.com 에 로그인 → 오른쪽 위 ＋ → New repository → Repository name 에 ', h('code', { text: slug }), ' → ', h('b', { text: 'Public' }), ' → Create repository.']),
-      h('li', {}, [h('b', { text: '파일 올리기: ' }), '새 저장소 화면의 "uploading an existing file" 링크 → 압축 푼 폴더를 열고 ', h('b', { text: '안의 파일과 assets 폴더를 모두' }), ' 끌어다 놓기 → 아래 Commit changes. (ZIP 파일 자체를 올리면 안 됩니다)']),
-      h('li', {}, [h('b', { text: 'Pages 켜기: ' }), '저장소 Settings → 왼쪽 Pages → Source "Deploy from a branch" → Branch ', h('code', { text: 'main' }), ' / ', h('code', { text: '/(root)' }), ' → Save.']),
-      h('li', {}, [h('b', { text: '주소 확인: ' }), '1~2분 뒤 같은 화면 위쪽에 "Your site is live at …" 주소가 나옵니다(보통 ', h('code', { text: `https://아이디.github.io/${slug}/` }), ').']),
-      h('li', {}, [h('b', { text: '주소 넣기: ' }), '그 주소를 "기본 정보 → 공개된 홈페이지 주소"에 넣으면 포스터 QR 코드가 그 주소로 만들어집니다.']),
-    ]));
-    box.appendChild(h('div', { class: 'box' }, [
-      h('h3', { text: '나중에 고칠 때' }),
-      h('ul', {}, [
-        h('li', { text: '이 도구에서 "불러오기"로 보관한 원본 conference.json 을 열고(사진은 다시 올리기) 고친 뒤, 새 ZIP 을 받아 저장소에 다시 올립니다(Add file → Upload files, 같은 이름은 덮어써짐).' }),
-        h('li', { text: '글자 몇 개만 바꿀 때는 GitHub 저장소의 conference.json 을 열어 연필(✎) 버튼으로 바로 고쳐도 됩니다. 저장하면 1~2분 뒤 홈페이지에 반영됩니다(이메일은 직접 넣지 말 것).' }),
-      ]),
-    ]));
-    box.appendChild(h('div', { class: 'tips' }, [
-      h('h3', { text: '도움말' }),
-      h('ul', {}, [
-        h('li', {}, ['더 자세한 그림 설명: ', h('a', { href: REPO + '/blob/main/docs/manual-github-pages.md', target: '_blank', rel: 'noopener', text: 'GitHub Pages 매뉴얼' })]),
-        h('li', { text: '주소에 개인 아이디가 들어가지 않게 하려면 학과 이름의 GitHub 조직(Organization)을 만들어 그 아래에 저장소를 만드세요.' }),
-        h('li', { text: '저장소는 공개(Public)여야 무료 Pages 가 됩니다. 원본 conference.json·참가자 명단은 올리지 마세요.' }),
-      ]),
-    ]));
+    box.appendChild(renderDeployGuide({
+      getRoot: () => state.data,
+      onChanged: changed,
+      downloadZip,
+      downloadOriginal,
+      toast,
+    }));
+    box.appendChild(renderPrepChecklist({
+      getRoot: () => state.data,
+      onJump: jumpToPath,
+      toast,
+    }));
     return box;
   },
 
@@ -761,24 +1172,115 @@ const CUSTOM = {
   },
 };
 
+function wizStepForPath(p) {
+  if (!p) return null;
+  if (p === 'slug' || p === 'title' || p === 'subtitle' || p === 'host' || p === 'about' || p.startsWith('dates.') || p.startsWith('contact') || p.startsWith('committees')) return 'wiz-basic';
+  if (/^venue\.(name|room|address|map_query|directions|routes)/.test(p)) return 'wiz-basic';
+  if (/^registration\.(status|deadline|fee|form_url|note)$/.test(p)) return 'wiz-basic';
+  if (p.startsWith('speakers') || p.startsWith('program')) return 'wiz-schedule';
+  if (p === 'theme' || p.startsWith('hero') || p === 'logo.src' || p === 'logo.alt') return 'wiz-theme';
+  if (p.startsWith('published_poster') || p.startsWith('abstract_book') || p === 'site_url') return 'wiz-finish';
+  return null;
+}
+function fullTabForPath(p) {
+  if (!p) return 'basic';
+  if (p.startsWith('program')) return 'program';
+  if (p.startsWith('speakers') || p.startsWith('abstract_book')) return 'speakers';
+  if (p.startsWith('committees') || p.startsWith('contact')) return 'people';
+  if (p.startsWith('registration') || p.startsWith('participants')) return 'registration';
+  if (p === 'theme' || p.startsWith('hero') || p.startsWith('logo') || p === 'email_protection') return 'design';
+  if (p.startsWith('notices') || p.startsWith('downloads') || p.startsWith('gallery') || p.startsWith('sponsors') || p === 'accommodation' || p.startsWith('footer')) return 'more';
+  if (p.startsWith('poster') || p.startsWith('published_poster')) return 'poster';
+  return 'basic';
+}
+export function jumpToPath(dotPath, langHint) {
+  if (!dotPath) return;
+  let nextMode = state.mode;
+  let nextTab = state.mode === 'wizard' ? wizStepForPath(dotPath) : null;
+  if (!nextTab) {
+    nextMode = 'full';
+    nextTab = fullTabForPath(dotPath);
+  }
+  const parts = dotPath.split('.');
+  for (let i = 0; i < parts.length; i++) {
+    if (/^\d+$/.test(parts[i])) state.openSet.add(parts.slice(0, i + 1).join('.'));
+  }
+  const modeSwitched = nextMode !== state.mode;
+  state.mode = nextMode;
+  state.tab = nextTab;
+  try { localStorage.setItem(MODE_KEY, nextMode); } catch (e) { /* ignore */ }
+  syncModeButtons();
+  renderNav();
+  renderTab();
+
+  const panel = $('#panel');
+  let targetEl = null;
+  for (let len = parts.length; len >= 1 && !targetEl; len--) {
+    const candidate = parts.slice(0, len).join('.');
+    targetEl = panel.querySelector(`[data-path="${candidate}"]`);
+  }
+  if (targetEl) {
+    let anc = targetEl;
+    while (anc && anc !== panel) {
+      if (anc.tagName === 'DETAILS') anc.open = true;
+      anc = anc.parentElement;
+    }
+    targetEl.classList.add('field-flash');
+    setTimeout(() => targetEl.classList.remove('field-flash'), 2400);
+    if (targetEl.scrollIntoView) targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const biInputs = targetEl.querySelectorAll('.bi-col input.f-input, .bi-col textarea.f-input');
+    const focusEl = (langHint === 'en' && biInputs[1]) ? biInputs[1] : targetEl.querySelector('input:not(.hidden-file), textarea, select, button.btn-sm, button.btn-add');
+    if (focusEl && focusEl.focus) focusEl.focus({ preventScroll: true });
+  }
+  syncPreviewForPath(dotPath);
+  if (modeSwitched) toast('해당 세부 항목 편집을 위해 전체 편집 탭을 열었습니다.');
+}
+
+function renderCheckRow(rawMsg, severity) {
+  const info = explainCheckItem(rawMsg);
+  const row = h('div', { class: `msg ${severity} check-item` }, [
+    h('span', { class: 'check-txt', text: info.text }),
+  ]);
+  if (info.path) {
+    row.appendChild(h('button', {
+      type: 'button',
+      class: 'btn-sm ghost jump-btn',
+      text: '해당 입력칸으로 바로 이동 →',
+      onclick: () => jumpToPath(info.path, info.lang),
+    }));
+  }
+  return row;
+}
+
 function checkResults() {
-  const box = h('div', { id: 'check-results', class: 'box' }, [h('h3', { text: '검사 결과' })]);
+  const box = h('div', { id: 'check-results', class: 'box' }, [h('h3', { text: '자동 점검 결과' })]);
   const c = state.check;
-  if (!c) { box.appendChild(h('p', { class: 'f-help', text: E.isReady() ? '검사 중…' : '파이썬 엔진이 준비되면 자동으로 검사합니다.' })); return box; }
+  if (!c) { box.appendChild(h('p', { class: 'f-help', text: E.isReady() ? '점검 중…' : '파이썬 엔진이 준비되면 자동으로 점검합니다.' })); return box; }
   const todo = Array.isArray(state.data._todo) ? state.data._todo : [];
   const warns = c.warnings.filter((w) => !todo.some((t) => w.includes(t)));
-  box.appendChild(h('p', { class: c.errors.length ? 'sum bad' : 'sum ok', text: c.errors.length ? `오류 ${c.errors.length}건 — 고쳐야 ZIP 을 만들 수 있습니다.` : `오류 없음 · 경고 ${c.warnings.length}건` }));
-  c.errors.forEach((e) => box.appendChild(h('div', { class: 'msg bad', text: e })));
-  if (c.missing && c.missing.length) box.appendChild(h('div', { class: 'msg warn', text: '올리지 않은 파일: ' + c.missing.join(', ') + ' — 해당 칸에서 "파일 올리기"를 하지 않으면 ZIP 에 빠집니다.' }));
+  box.appendChild(h('p', { class: c.errors.length ? 'sum bad' : 'sum ok', text: c.errors.length ? `필수 보완 항목 ${c.errors.length}건 — 아래 버튼을 눌러 바로 이동해 채우면 ZIP 파일을 만들 수 있습니다.` : `필수 항목 이상 없음 · 참고 확인 ${c.warnings.length}건` }));
+  c.errors.forEach((e) => box.appendChild(renderCheckRow(e, 'bad')));
+  if (c.missing && c.missing.length) {
+    c.missing.forEach((assetRef) => {
+      const owner = findAssetOwnerPath(assetRef, state.data);
+      const row = h('div', { class: 'msg warn check-item' }, [
+        h('span', { class: 'check-txt', text: `${owner.label ? owner.label + ' — ' : ''}올리지 않은 파일(${assetRef})이 있습니다. 해당 칸에서 "파일 올리기"를 눌러 파일을 넣어 주세요.` }),
+      ]);
+      if (owner.path) {
+        row.appendChild(h('button', { type: 'button', class: 'btn-sm ghost jump-btn', text: '해당 입력칸으로 바로 이동 →', onclick: () => jumpToPath(owner.path) }));
+      }
+      box.appendChild(row);
+    });
+  }
   if (todo.length) {
-    box.appendChild(h('h4', { text: '확인 필요 메모 (_todo) — 공개본에는 들어가지 않습니다' }));
+    box.appendChild(h('h4', { text: '확인 필요 메모 (_todo) — 공개 홈페이지에는 노출되지 않습니다' }));
     box.appendChild(h('ul', { class: 'todo' }, todo.map((t) => h('li', { text: t }))));
   }
   if (warns.length) {
-    box.appendChild(h('h4', { text: '경고' }));
-    warns.forEach((w) => box.appendChild(h('div', { class: 'msg warn', text: w })));
+    box.appendChild(h('h4', { text: '참고 및 권장 사항 (비워 두어도 제작 가능)' }));
+    warns.forEach((w) => box.appendChild(renderCheckRow(w, 'warn')));
   }
-  box.appendChild(h('button', { type: 'button', class: 'btn-sm ghost', text: '다시 검사', onclick: refreshCheck }));
+  box.appendChild(h('button', { type: 'button', class: 'btn-sm ghost', text: '다시 점검하기', onclick: refreshCheck }));
   return box;
 }
 
@@ -789,7 +1291,7 @@ function aiPanel() {
   box.appendChild(h('h3', { text: '자료에서 자동으로 채우기 (AI, 선택)' }));
   box.appendChild(h('p', { class: 'f-help', text: '공문·포스터(PDF·그림)·한글(HWPX)·워드 파일을 올리면 AI 가 읽어 칸을 채웁니다. 본인의 API 키가 필요하고, 사용료는 키 주인 계정에서 나갑니다. 올린 자료는 고른 AI 서비스로 전송되므로 참가자 명단 같은 개인정보 파일은 올리지 마세요.' }));
   box.appendChild(h('div', { class: 'key-warn', role: 'note' }, [
-    h('b', { text: '⚠ API 키 안내 — 꼭 읽어 주세요' }),
+    h('b', { class: 'ico-line' }, [h('span', { html: ICON_ALERT }), 'API 키 안내 — 꼭 읽어 주세요']),
     h('ul', {}, [
       h('li', {}, [h('b', { text: '이 웹 도구에 쓸 키는 따로 새로 발급받으세요.' }), ' 평소 쓰는 키를 넣지 마세요. 그래야 유출이 의심될 때 발급한 곳(팩트챗·OpenAI 관리 화면)에서 그 키만 바로 삭제할 수 있습니다.']),
       h('li', {}, [h('b', { text: 'API 키의 관리와 사용 책임은 사용자 본인에게 있습니다.' }), ' 키가 새면 다른 사람이 키 주인의 크레딧(사용료)을 쓸 수 있으니 각별히 유의하세요.']),
@@ -888,7 +1390,7 @@ function keyGuide() {
   const li = (...c) => h('li', {}, c);
   const b = (t) => h('b', { text: t });
   return h('details', { class: 'key-guide' }, [
-    h('summary', { text: '🔑 어떤 키를 쓰나요? · 발급·보관 방법 — 처음이면 펼쳐 보세요' }),
+    h('summary', {}, [h('span', { class: 'ico-line' }, [h('span', { html: ICON_KEY }), '어떤 키를 쓰나요? · 발급·보관 방법 — 처음이면 펼쳐 보세요'])]),
     h('div', { class: 'key-who' }, [
       h('div', {}, [b('서울대 구성원'), ' → 학교가 제공하는 ', b('팩트챗'), ' 에서 키를 발급받아 씁니다. AI 서비스는 "팩트챗 (서울대 구성원)".']),
       h('div', {}, [b('개인적으로 쓰는 LLM 서비스가 있는 분'), ' → 그 서비스에서 받은 키를 넣습니다. AI 서비스는 "OpenAI (개인 계정)" 또는 "직접 입력". 사용료는 본인 부담입니다.']),

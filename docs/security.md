@@ -61,7 +61,8 @@
 
 - 모든 글자는 `textContent` 로 넣습니다(HTML 로 해석하지 않음). `conference.json` 에 `<script>` 를 적어도 글자로 보입니다. `innerHTML` 은 내부 SVG 아이콘에만 씁니다(확인함).
 - 테마 값(`theme`)은 변수 이름 `--소문자-하이픈`, 값은 색·글꼴·px 문자열만 허용하고 `;` `{` `}` `<` `url(` 은 거부합니다 — CSS/HTML 주입 방지(확인함, `scripts/themes.py` 와 `app.js` 같은 규칙).
-- 외부에서 불러오는 것: Google Fonts(글꼴), KaTeX(수식이 있을 때만, jsdelivr CDN), OpenStreetMap(좌표를 넣었을 때만 지도 iframe), Google Apps Script(등록 양식). 방문자의 접속 정보가 이들 서비스에 전달될 수 있으므로 개인정보 처리방침이 필요한 기관이라면 이 점을 적습니다. Google Fonts 를 피하려면 `template/index.template.html` 의 `<link>` 두 줄을 지우면 시스템 글꼴로 표시됩니다.
+- 외부에서 불러오는 것: Google Fonts(글꼴), KaTeX(수식이 있을 때만, jsdelivr CDN), Google Maps(`venue.map_query` 지도 검색어를 넣었을 때만 `maps.google.com` 지도 iframe), OpenStreetMap(`venue.map_query` 없이 위도·경도 `lat`·`lng` 좌표를 넣었을 때만 지도 iframe), Google Apps Script(등록 양식을 연결했을 때만). 방문자의 접속 정보(IP·브라우저 정보)가 이들 서비스에 전달될 수 있으므로 개인정보 처리방침이 필요한 기관이라면 이 점을 함께 고지합니다. 외부 지도 연결을 피하려면 `map_query` 와 `lat`·`lng` 를 비워 두고 `map_url`(새 창 링크)이나 `venue.campus_map`(직접 올린 약도 그림)만 쓰면 되며, Google Fonts 를 피하려면 `template/index.template.html` 의 `<link>` 두 줄을 지우면 시스템 글꼴로 표시됩니다.
+- 웹 도구의 보조 기능 중 **표·명단 복사·붙여넣기 도우미**, **오류 입력칸 이동**, **학회 준비 점검표**는 모두 사용자의 브라우저 안에서만 처리되며 외부 서버나 AI 서비스로 자료를 전송하지 않습니다(확인함).
 - 방문자 추적(통계) 코드는 들어 있지 않습니다.
 - `conference.json` 을 고칠 수 있는 사람 = 저장소에 쓰기 권한이 있는 사람입니다. 권한을 최소로 주고(Write), 설정 변경(Admin/Owner)은 2~3명으로 제한합니다.
 

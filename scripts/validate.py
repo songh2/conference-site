@@ -79,7 +79,7 @@ def validate(data):
         errors.append("slug 는 소문자·숫자·하이픈만 사용합니다 (예: ntc2027)")
 
     check_bilingual("title", data.get("title"), errors, warnings, required=True)
-    for k in ["short_title", "subtitle", "kicker", "about", "host", "footer", "accommodation"]:
+    for k in ["short_title", "subtitle", "kicker", "about", "host", "footer", "accommodation", "sponsors_note"]:
         if k in data:
             check_bilingual(k, data.get(k), errors, warnings)
 
@@ -97,6 +97,7 @@ def validate(data):
         if k in v:
             check_bilingual(f"venue.{k}", v.get(k), errors, warnings)
     check_url("venue.map_url", v.get("map_url"), warnings)
+    check_url("venue.campus_map_url", v.get("campus_map_url"), warnings)
 
     hero = data.get("hero") or {}
     if hero.get("image"):
@@ -177,6 +178,10 @@ def validate(data):
         if isinstance(obj, dict):
             for f in fields:
                 check_url(f"{key}.{f}", obj.get(f), warnings)
+            if key == "published_poster" and "caption" in obj:
+                check_bilingual("published_poster.caption", obj.get("caption"), errors, warnings)
+            if key == "abstract_book" and "note" in obj:
+                check_bilingual("abstract_book.note", obj.get("note"), errors, warnings)
         elif obj:
             errors.append(f"{key} 는 {{...}} 형태여야 합니다")
     venue = data.get("venue") or {}
@@ -185,7 +190,16 @@ def validate(data):
         if not isinstance(r, dict):
             errors.append(f"{p} 는 {{title, steps}} 형태여야 합니다")
             continue
+        if r.get("icon") and r.get("icon") not in ("plane", "subway", "bus", "taxi", "walk", "pin"):
+            warnings.append(f"{p}.icon 은 plane, subway, bus, taxi, walk, pin 중 하나를 권장합니다 → {r.get('icon')!r}")
         check_bilingual(f"{p}.title", r.get("title"), errors, warnings, required=True)
+        for sub_k in ("subtitle", "note", "source_label"):
+            if sub_k in r:
+                check_bilingual(f"{p}.{sub_k}", r.get(sub_k), errors, warnings)
+        if isinstance(r.get("card"), dict):
+            for ck in ("label", "text"):
+                if ck in r["card"]:
+                    check_bilingual(f"{p}.card.{ck}", r["card"].get(ck), errors, warnings)
         steps = r.get("steps")
         if not isinstance(steps, list) or not steps:
             errors.append(f"{p}.steps 는 한/영 문장의 목록이어야 합니다")
@@ -196,6 +210,11 @@ def validate(data):
     cm = venue.get("campus_map")
     if isinstance(cm, dict):
         check_url("venue.campus_map.src", cm.get("src"), warnings)
+        if "caption" in cm:
+            check_bilingual("venue.campus_map.caption", cm.get("caption"), errors, warnings)
+        for li_idx, lg in enumerate(cm.get("legend") or []):
+            if isinstance(lg, dict) and "label" in lg:
+                check_bilingual(f"venue.campus_map.legend[{li_idx}].label", lg.get("label"), errors, warnings)
     for i, sp in enumerate(data.get("sponsors") or []):
         if isinstance(sp, dict):
             check_url(f"sponsors[{i}].logo", sp.get("logo"), warnings)
@@ -320,8 +339,8 @@ def validate(data):
         if not isinstance(poster, dict):
             errors.append("poster 는 객체여야 합니다")
         else:
-            if poster.get("layout") not in (None, "", "auto", "program", "speakers", "lecture", "photo"):
-                errors.append("poster.layout 은 auto, program, speakers, lecture, photo 중 하나입니다")
+            if poster.get("layout") not in (None, "", "auto", "program", "speakers", "lecture", "photo", "classic"):
+                errors.append("poster.layout 은 auto, program, speakers, lecture, photo, classic 중 하나입니다")
             if str(poster.get("size") or "A2").upper() not in ("A1", "A2", "A3", "A4"):
                 errors.append("poster.size 는 A1, A2, A3, A4 중 하나입니다")
             if poster.get("lang") not in (None, "", "ko", "en", "both"):
@@ -329,6 +348,11 @@ def validate(data):
             for k in ("headline", "kicker", "note"):
                 if k in poster:
                     check_bilingual(f"poster.{k}", poster.get(k), errors, warnings)
+            for j, cr in enumerate(poster.get("credits") or []):
+                if isinstance(cr, dict):
+                    for ck in ("label", "text"):
+                        if ck in cr:
+                            check_bilingual(f"poster.credits[{j}].{ck}", cr.get(ck), errors, warnings)
             for j, hl in enumerate(poster.get("highlights") or []):
                 check_bilingual(f"poster.highlights[{j}]", hl, errors, warnings)
             if poster.get("image"):

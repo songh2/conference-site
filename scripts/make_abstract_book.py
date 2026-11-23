@@ -120,7 +120,9 @@ def build(data, lang):
         if not abstract:
             missing += 1
         aff = tx(s.get("affiliation"))
-        abstracts.append(f'<article id="{esc(sid)}"><h3>{esc(title) if title else f"<span class=tba>{esc(ui["tba_title"])}</span>"}</h3>'
+        tba_head = f'<span class="tba">{esc(ui["tba_title"])}</span>'
+        head_html = esc(title) if title else tba_head
+        abstracts.append(f'<article id="{esc(sid)}"><h3>{head_html}</h3>'
                          f'<p class="by"><b>{esc(tx(s.get("name")))}</b>' + (f' — {esc(aff)}' if aff else "") + "</p>"
                          + (paragraphs(abstract) if abstract else f'<p class="tba">{esc(ui["tba_abs"])}</p>') + "</article>")
     abstracts.append("</section>")

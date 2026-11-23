@@ -17,7 +17,7 @@ OUT = ROOT / "web" / "manifest.json"
 
 FILES = [
     "scripts/build.py", "scripts/validate.py", "scripts/themes.py", "scripts/emailcodec.py",
-    "scripts/make_poster.py", "scripts/make_registration_script.py", "scripts/export_open_design.py",
+    "scripts/make_poster.py", "scripts/make_abstract_book.py", "scripts/make_registration_script.py", "scripts/export_open_design.py",
     "template/index.template.html", "template/style.css", "template/app.js", "template/poster.css",
     "template/poster.js", "template/registration.gs", "template/conference.skeleton.json",
     "references/schema.md", "web/bridge.py",

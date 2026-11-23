@@ -4,6 +4,16 @@
 //       speakerRef(연사 연결), days(참석일 선택), slides(발표자료), theme(배색)
 
 const KIND = [['talk', '강연'], ['registration', '등록'], ['break', '휴식'], ['meal', '식사'], ['social', '만찬·친교'], ['meeting', '회의'], ['other', '기타']];
+const ROUTE_ICONS = [['subway', '지하철'], ['bus', '버스'], ['taxi', '택시'], ['plane', '공항·비행기'], ['walk', '도보'], ['pin', '기타 (위치 핀)']];
+const ROUTE_ICON_LABEL = Object.fromEntries(ROUTE_ICONS);
+export const POSTER_LAYOUTS = [
+  ['auto', '자동'],
+  ['program', '일정표형'],
+  ['speakers', '연사형'],
+  ['lecture', '강연형'],
+  ['photo', '사진형'],
+  ['classic', '명단형 (흰 바탕·국제 워크숍)'],
+];
 
 const tl = (o) => (o && typeof o === 'object' ? (o.ko || o.en || '') : (o || ''));
 
@@ -24,14 +34,61 @@ export const TABS = [
         ],
       },
       {
-        type: 'group', key: 'venue', label: '장소', fields: [
-          { type: 'bi', key: 'name', label: '기관명', placeholder: '서울대학교' },
+        type: 'group', key: 'venue', label: '장소 및 오시는 길', fields: [
+          { type: 'bi', key: 'name', label: '기관명', required: true, placeholder: '서울대학교' },
           { type: 'bi', key: 'room', label: '건물·호실', placeholder: '129동(상산수리과학관) 101호' },
           { type: 'bi', key: 'address', label: '주소' },
-          { type: 'text', key: 'map_url', label: '지도 링크', placeholder: 'https://map.naver.com/... 또는 구글 지도 링크' },
-          { type: 'number', key: 'lat', label: '위도 (선택)', help: '구글 지도에서 건물을 오른쪽 클릭하면 맨 위에 나오는 두 숫자 중 앞의 것. 넣으면 지도가 삽입됩니다.' },
-          { type: 'number', key: 'lng', label: '경도 (선택)' },
-          { type: 'bitext', key: 'directions', label: '오시는 길 (교통·주차)' },
+          { type: 'text', key: 'map_query', label: '지도 검색어 (좌표 없이 지도 넣기)', placeholder: '예: 서울대학교 상산수리과학관', help: '장소 이름을 적으면 위도·경도를 찾지 않아도 오시는 길 탭에 구글 지도가 바로 삽입됩니다.' },
+          { type: 'text', key: 'map_url', label: '지도 바로가기 링크 (선택)', placeholder: '네이버 지도 또는 구글 지도 공유 주소' },
+          { type: 'text', key: 'campus_map_url', label: '캠퍼스 배치도 링크 (선택)', placeholder: '공식 캠퍼스 지도 페이지나 PDF 주소', help: '넣으면 장소 안내 카드에 "캠퍼스 지도 (PDF)" 버튼이 생깁니다.' },
+          { type: 'bitext', key: 'directions', label: '오시는 길 머리말 (교통·주차 안내)', help: '빈 줄로 문단을 나눕니다. 경로 카드가 있으면 카드 위 안내 문단으로 표시됩니다.' },
+          {
+            type: 'list', key: 'routes', label: '오시는 방법 경로 카드 (교통수단별 단계 안내)', addLabel: '경로 카드 추가',
+            help: '지하철·버스·택시·공항버스 등 이동 경로를 단계별 카드로 보여 줍니다. 공식 안내에서 확인한 사실만 적으세요.',
+            summary: (r) => [ROUTE_ICON_LABEL[r.icon], tl(r.title)].filter(Boolean).join(' · ') || '새 경로 카드',
+            newItem: () => ({
+              icon: 'subway', title: { ko: '', en: '' }, subtitle: { ko: '', en: '' },
+              steps: [{ ko: '', en: '' }], note: { ko: '', en: '' },
+              source: '', source_label: { ko: '', en: '' },
+              card: { label: { ko: '', en: '' }, text: { ko: '', en: '' } },
+            }),
+            item: [
+              { type: 'select', key: 'icon', label: '교통수단 아이콘', options: ROUTE_ICONS },
+              { type: 'bi', key: 'title', label: '경로 제목', required: true, placeholder: '지하철 2호선 서울대입구역에서' },
+              { type: 'bi', key: 'subtitle', label: '소요 시간·요약 (선택)', placeholder: '약 20분 · 3번 출구 시내버스 환승' },
+              { type: 'bilist', key: 'steps', label: '이동 순서 (단계별 안내)', addLabel: '단계 추가', placeholder: '3번 출구로 나와 관악02·5511번 버스 승차', help: '한 단계씩 순서대로 적습니다 (최소 1단계 필수).' },
+              { type: 'bi', key: 'note', label: '보충 안내 (선택)', placeholder: '출퇴근 시간대에는 배차 간격이 달라질 수 있습니다.' },
+              { type: 'text', key: 'source', label: '출처 링크 (권장)', placeholder: '학교·운송사 공식 안내 웹 주소', help: '학교·운송사 공식 안내 페이지 주소를 적으면 방문자가 직접 확인할 수 있습니다.' },
+              { type: 'bi', key: 'source_label', label: '출처 표시 이름 (선택)', placeholder: '서울대학교 관악캠퍼스 찾아오시는 길' },
+              {
+                type: 'group', key: 'card', label: '택시 기사님께 보여 드릴 안내 칸 (선택)', collapsible: true, fields: [
+                  { type: 'bi', key: 'label', label: '안내 칸 제목', placeholder: '택시 기사님께 / Show to taxi driver' },
+                  { type: 'bitext', key: 'text', label: '보여 드릴 문구', placeholder: '서울대학교 129동(상산수리과학관) 앞에 세워 주세요.' },
+                ],
+              },
+            ],
+          },
+          {
+            type: 'group', key: 'campus_map', label: '캠퍼스 안 길 안내 그림·범례 (선택)', collapsible: true, fields: [
+              { type: 'asset', key: 'src', label: '캠퍼스 안내 그림', accept: 'image/*', dir: '', fixedName: 'campus-map', help: '직접 그린 경로 그림이나 사용 권한이 확인된 배치도만 올리세요.' },
+              { type: 'bi', key: 'caption', label: '그림 설명 (선택)', placeholder: '순환버스 정류장에서 129동 입구까지 도보 약 5분' },
+              {
+                type: 'list', key: 'legend', label: '색상 범례 (선택)', addLabel: '범례 추가',
+                summary: (l) => [l.color, tl(l.label)].filter(Boolean).join(' · ') || '새 범례',
+                newItem: () => ({ color: '#1b3b86', label: { ko: '', en: '' } }),
+                item: [
+                  { type: 'color', key: 'color', label: '표시 색' },
+                  { type: 'bi', key: 'label', label: '범례 설명', placeholder: '도보 이동 경로 / Walking route' },
+                ],
+              },
+            ],
+          },
+          {
+            type: 'group', key: null, id: 'coords', label: '위도·경도 좌표로 지도 넣기 (선택 — 위 지도 검색어를 쓰면 비워 두세요)', collapsible: true, fields: [
+              { type: 'number', key: 'lat', label: '위도 (선택)', help: '구글 지도에서 건물을 오른쪽 클릭하면 맨 위에 나오는 두 숫자 중 앞의 값입니다. 넣으면 OpenStreetMap 지도가 삽입됩니다.' },
+              { type: 'number', key: 'lng', label: '경도 (선택)', help: '위도와 경도는 둘 다 넣거나 둘 다 비워야 합니다.' },
+            ],
+          },
         ],
       },
       { type: 'bi', key: 'host', label: '주최·주관' },
@@ -71,22 +128,28 @@ export const TABS = [
     ],
   },
   {
-    id: 'speakers', title: '연사·초록', icon: '④', fields: [
+    id: 'speakers', title: '연사·초록', icon: '④', custom: 'speakers', fields: [
       {
         type: 'list', key: 'speakers', label: '연사', addLabel: '연사 추가',
         summary: (s) => [tl(s.name), tl(s.affiliation)].filter(Boolean).join(' · ') || '새 연사',
         newItem: () => ({ id: '', name: { ko: '', en: '' }, affiliation: { ko: '', en: '' }, title: { ko: '', en: '' }, abstract: { ko: '', en: '' }, slides: '', url: '', email: '' }),
         item: [
-          { type: 'text', key: 'id', label: '연사 id', required: true, placeholder: 'gildong-hong', help: '영문 소문자·숫자·하이픈. 프로그램 표에서 이 연사를 연결할 때 씁니다.' },
-          { type: 'bi', key: 'name', label: '이름', help: '영문 이름은 본인 홈페이지 등에서 확인한 표기만 적으세요.' },
+          { type: 'text', key: 'id', label: '연사 id', required: true, placeholder: 'gildong-hong', help: '영문 소문자·숫자·하이픈만 씁니다. 프로그램 표에서 이 연사를 연결할 때 씁니다.' },
+          { type: 'bi', key: 'name', label: '이름', required: true, help: '영문 이름은 본인 홈페이지 등에서 확인한 표기만 적으세요.' },
           { type: 'bi', key: 'affiliation', label: '소속' },
           { type: 'bi', key: 'group', label: '구분 (포스터 연사형)', placeholder: '기조강연 / Plenary Lecture' },
           { type: 'bi', key: 'title', label: '강연 제목', help: '수식은 $...$ 로 씁니다.' },
-          { type: 'bitext', key: 'abstract', label: '초록', help: '요약하지 말고 원문 그대로. 수식은 $...$, $$...$$' },
+          { type: 'bitext', key: 'abstract', label: '초록', help: '요약하지 말고 원문 그대로 적으세요. 수식은 $...$, $$...$$' },
           { type: 'text', key: 'url', label: '홈페이지', placeholder: 'https://' },
           { type: 'text', key: 'email', label: '이메일', help: '공개 홈페이지에서는 자동으로 수집 방지 처리됩니다.' },
-          { type: 'asset', key: 'photo', label: '사진 (포스터 강연형)', accept: 'image/*', dir: 'speakers', nameFrom: 'id', help: '본인 동의를 받은 사진만. 세로 4:5 권장.' },
+          { type: 'asset', key: 'photo', label: '사진 (포스터 강연형)', accept: 'image/*', dir: 'speakers', nameFrom: 'id', help: '본인 동의를 받은 사진만 올리세요. 세로 4:5 권장.' },
           { type: 'slides', key: 'slides', label: '발표자료' },
+        ],
+      },
+      {
+        type: 'group', key: 'abstract_book', label: '초록집 게시 (프로그램 탭 상단 카드)', fields: [
+          { type: 'asset', key: 'file', label: '홈페이지에 올릴 초록집 PDF', accept: '.pdf,application/pdf,*/*', dir: '', fixedName: 'abstract-book', help: '아래 "초록집 자동 만들기"로 PDF를 저장해 여기에 올리면 프로그램 탭 맨 위에 "초록집" 카드가 생깁니다.' },
+          { type: 'bi', key: 'note', label: '초록집 안내 문구 (선택)', placeholder: '강연 제목과 초록을 한 권으로 묶은 파일입니다.', help: '비우면 기본 설명 문구가 표시됩니다.' },
         ],
       },
     ],
@@ -195,33 +258,53 @@ export const TABS = [
         item: [{ type: 'asset', key: 'src', label: '사진', accept: 'image/*', dir: 'gallery' }, { type: 'bi', key: 'caption', label: '설명' }],
       },
       {
-        type: 'list', key: 'sponsors', label: '후원 기관', addLabel: '후원 기관 추가',
+        type: 'list', key: 'sponsors', label: '지원·후원 기관', addLabel: '지원 기관 추가',
+        help: '로고는 각 기관 공식 웹사이트가 제공하는 공식 CI/BI 파일만 사용하세요.',
         summary: (x) => tl(x.name) || '새 기관',
         newItem: () => ({ name: { ko: '', en: '' }, logo: '', url: '' }),
-        item: [{ type: 'bi', key: 'name', label: '기관명' }, { type: 'asset', key: 'logo', label: '로고 (사용 권한이 있는 파일만)', accept: 'image/*', dir: 'sponsors' }, { type: 'text', key: 'url', label: '홈페이지' }],
+        item: [{ type: 'bi', key: 'name', label: '기관명' }, { type: 'asset', key: 'logo', label: '공식 로고 (사용 권한이 있는 파일만)', accept: 'image/*', dir: 'sponsors' }, { type: 'text', key: 'url', label: '홈페이지' }],
       },
-      { type: 'bitext', key: 'accommodation', label: '숙박 안내' },
-      { type: 'bi', key: 'footer', label: '맨 아래 문구', help: '비우면 행사명' },
+      { type: 'bi', key: 'sponsors_note', label: '지원 기관 미확정 안내 문구 (선택)', placeholder: '지원 기관은 확정되는 대로 안내드립니다.', help: '기관이 확정되기 전에 적어 두면 홈 화면 "지원 기관" 칸에 안내 문구로 표시됩니다.' },
+      { type: 'bitext', key: 'accommodation', label: '숙박 안내', help: '오시는 길 탭 아래쪽에 표시됩니다.' },
+      { type: 'bi', key: 'footer', label: '맨 아래 문구', help: '비우면 행사명이 표시됩니다.' },
       { type: 'text', key: 'footer_url', label: '맨 아래 링크', placeholder: '학과 홈페이지 주소' },
     ],
   },
   {
     id: 'poster', title: '포스터', icon: '⑨', custom: 'poster', fields: [
       {
-        type: 'group', key: 'poster', label: '포스터 설정 (conference.json 에 저장)', fields: [
-          { type: 'select', key: 'layout', label: '기본 배치', options: [['auto', '자동'], ['program', '일정표형'], ['speakers', '연사형'], ['lecture', '강연형'], ['photo', '사진형']] },
+        type: 'group', key: 'poster', label: '포스터 기본 설정 (conference.json 에 저장)', fields: [
+          { type: 'select', key: 'layout', label: '기본 배치', options: POSTER_LAYOUTS, help: '명단형(classic)은 흰 바탕에 큰 제목과 연사 명단을 담는 국제 워크숍 스타일입니다.' },
           { type: 'select', key: 'size', label: '기본 크기', options: [['A2', 'A2 (420×594mm)'], ['A1', 'A1 (594×841mm)'], ['A3', 'A3 (297×420mm)'], ['A4', 'A4 (210×297mm)']] },
           { type: 'select', key: 'lang', label: '언어', options: [['both', '한국어 + 영어'], ['ko', '한국어'], ['en', 'English']] },
-          { type: 'bi', key: 'headline', label: '포스터 제목 (선택)', multiline: true, help: '행사명과 다르게 쓰거나 줄을 직접 나눌 때. 짝수 줄은 강조색.' },
+          { type: 'bi', key: 'headline', label: '포스터 제목 (선택)', multiline: true, help: '행사명과 다르게 쓰거나 줄을 직접 나눌 때 적습니다. 짝수 줄은 강조색으로 표시됩니다.' },
           { type: 'bi', key: 'kicker', label: '제목 위 문구 (선택)' },
           { type: 'bi', key: 'note', label: '강조 안내 한 줄', placeholder: '누구나 참석 가능 · 사전등록 권장' },
-          { type: 'bilist', key: 'highlights', label: '사진형: 주요 행사 목록' },
-          { type: 'asset', key: 'image', label: '사진형 대표 사진 (없으면 첫 화면 사진)', accept: 'image/*', fixedName: 'poster-photo' },
+          { type: 'bilist', key: 'highlights', label: '사진형: 주요 행사 목록', addLabel: '행사 문구 추가' },
+          { type: 'asset', key: 'image', label: '포스터 전용 대표 사진 (없으면 첫 화면 사진)', accept: 'image/*', fixedName: 'poster-photo' },
           { type: 'speakerRef', key: 'speaker_id', label: '강연형에 쓸 연사' },
           { type: 'check', key: 'qr', label: '홈페이지 QR 코드 넣기' },
-          { type: 'check', key: 'show_contact', label: '문의처 표시' },
+          { type: 'check', key: 'show_contact', label: '문의처(이름·전화번호) 표시' },
           { type: 'check', key: 'show_talk_titles', label: '연사형에 강연 제목 표시' },
-          { type: 'text', key: 'url', label: 'QR 주소를 따로 쓸 때 (선택)', help: '비우면 "공개된 홈페이지 주소"' },
+          { type: 'check', key: 'show_day_notes', label: '일정표형에 날짜 안내 문구 표시' },
+          { type: 'text', key: 'url', label: 'QR 주소를 따로 쓸 때 (선택)', help: '비우면 기본 정보의 "공개된 홈페이지 주소"가 쓰입니다.' },
+          {
+            type: 'list', key: 'credits', label: '주최·주관·후원 문구 직접 지정 (선택)', addLabel: '기관 줄 추가',
+            help: '비워 두면 기본 정보의 "주최·주관"이 자동으로 들어갑니다.',
+            summary: (c) => [tl(c.label), tl(c.text)].filter(Boolean).join(': ') || '새 기관 줄',
+            newItem: () => ({ label: { ko: '', en: '' }, text: { ko: '', en: '' } }),
+            item: [
+              { type: 'bi', key: 'label', label: '구분', placeholder: '주최 / Hosted by' },
+              { type: 'bi', key: 'text', label: '표기 문구', placeholder: '예시대학교 수리과학부' },
+            ],
+          },
+        ],
+      },
+      {
+        type: 'group', key: 'published_poster', label: '홈페이지 하단에 완성된 포스터 게시 (선택)', fields: [
+          { type: 'asset', key: 'image', label: '홈 화면 표시용 포스터 이미지', accept: 'image/*', dir: '', fixedName: 'poster', help: '포스터 미리보기 이미지(JPG·PNG, 가로 1200px 안팎 권장)를 올리면 홈 탭 맨 아래에 포스터가 크게 표시됩니다. 일정이 바뀌면 다시 만들어 교체하세요.' },
+          { type: 'asset', key: 'pdf', label: '인쇄용 포스터 PDF (선택)', accept: '.pdf,application/pdf', dir: '', fixedName: 'poster', help: '함께 올리면 포스터 아래에 "PDF 내려받기" 버튼이 생깁니다.' },
+          { type: 'bi', key: 'caption', label: '포스터 대체 설명 (화면 낭독용, 선택)', placeholder: '행사 공식 포스터' },
         ],
       },
     ],
@@ -230,3 +313,206 @@ export const TABS = [
   { id: 'deploy', title: 'GitHub에 올리기', icon: '⑪', custom: 'deploy' },
   { id: 'json', title: 'JSON 직접 편집', icon: '{ }', custom: 'json' },
 ];
+
+// 신입 직원·일반인용 4단계 마법사 모드 정의 — 동일한 conference.json 데이터를 공유하고 기술 용어를 숨긴다.
+export const WIZARD_STEPS = [
+  {
+    id: 'wiz-basic',
+    step: 1,
+    icon: '1',
+    title: '기본 정보',
+    sub: '행사명·일시·장소·문의',
+    lead: '별표(*)가 붙은 필수 칸(행사명, 시작일, 기관명)만 채워도 홈페이지와 포스터가 만들어집니다. 아직 정해지지 않은 칸은 비워 두세요.',
+    customTop: 'wizBasicTop',
+    fields: [
+      { type: 'bi', key: 'title', label: '행사명', required: true, multiline: true, help: '행사 이름을 적으면 홈페이지 영문 주소 이름이 자동으로 만들어집니다. 줄을 바꾸면 화면에서도 줄이 나뉩니다.' },
+      { type: 'bi', key: 'subtitle', label: '부제 (선택)', placeholder: '학회 주제나 영문 부제 한 줄' },
+      {
+        type: 'group', key: 'dates', label: '행사 일시', fields: [
+          { type: 'date', key: 'start', label: '시작일', required: true },
+          { type: 'date', key: 'end', label: '종료일 (당일 행사면 비워 두세요)' },
+          { type: 'bi', key: 'display', label: '화면에 보일 일시 문구 (선택)', placeholder: '2027년 2월 11일(목) 오후 2시 – 12일(금) 낮 12시 30분', help: '시작·종료 시각까지 알리고 싶을 때 적습니다. 비우면 날짜로 자동 표시됩니다.' },
+        ],
+      },
+      {
+        type: 'group', key: 'venue', label: '장소 및 찾아오시는 길', fields: [
+          { type: 'bi', key: 'name', label: '기관명', required: true, placeholder: '서울대학교' },
+          { type: 'bi', key: 'room', label: '건물·호실', placeholder: '129동(상산수리과학관) 101호' },
+          { type: 'bi', key: 'address', label: '도로명 주소 (선택)' },
+          { type: 'text', key: 'map_query', label: '지도 검색어 (건물 이름만 적으면 지도 자동 표시)', placeholder: '예: 서울대학교 상산수리과학관', help: '좌표를 찾을 필요 없이 건물 이름을 적으면 오시는 길 화면에 구글 지도가 바로 들어갑니다.' },
+          { type: 'bitext', key: 'directions', label: '교통·주차 요약 안내 (선택)', help: '빈 줄로 문단을 나눕니다.' },
+          {
+            type: 'group', key: null, id: 'wiz-routes', label: '지하철·버스·택시 단계별 경로 카드 추가 (선택)', collapsible: true, fields: [
+              {
+                type: 'list', key: 'routes', label: '오시는 방법 경로 카드', addLabel: '경로 카드 추가',
+                help: '학교·운송사 공식 안내에서 확인한 사실만 적으세요.',
+                summary: (r) => [ROUTE_ICON_LABEL[r.icon], tl(r.title)].filter(Boolean).join(' · ') || '새 경로 카드',
+                newItem: () => ({
+                  icon: 'subway', title: { ko: '', en: '' }, subtitle: { ko: '', en: '' },
+                  steps: [{ ko: '', en: '' }], note: { ko: '', en: '' },
+                  source: '', source_label: { ko: '', en: '' },
+                  card: { label: { ko: '', en: '' }, text: { ko: '', en: '' } },
+                }),
+                item: [
+                  { type: 'select', key: 'icon', label: '교통수단 아이콘', options: ROUTE_ICONS },
+                  { type: 'bi', key: 'title', label: '경로 제목', required: true, placeholder: '지하철 2호선 서울대입구역에서' },
+                  { type: 'bi', key: 'subtitle', label: '소요 시간·요약 (선택)', placeholder: '약 20분 · 3번 출구 시내버스 환승' },
+                  { type: 'bilist', key: 'steps', label: '이동 순서 (단계별 안내)', addLabel: '단계 추가', placeholder: '3번 출구로 나와 관악02·5511번 버스 승차' },
+                  { type: 'text', key: 'source', label: '공식 안내 출처 웹 주소 (권장)', placeholder: '학교·운송사 공식 안내 웹 주소' },
+                  {
+                    type: 'group', key: 'card', label: '택시 기사님께 보여 드릴 안내 칸 (선택)', collapsible: true, fields: [
+                      { type: 'bi', key: 'label', label: '안내 칸 제목', placeholder: '택시 기사님께 / Show to taxi driver' },
+                      { type: 'bitext', key: 'text', label: '보여 드릴 문구', placeholder: '서울대학교 129동(상산수리과학관) 앞에 세워 주세요.' },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      { type: 'bi', key: 'host', label: '주최·주관 기관 (선택)', placeholder: '서울대학교 수리과학부' },
+      { type: 'bitext', key: 'about', label: '행사 소개글 (선택)', help: '공문이나 초청장에 있는 소개 문구를 적습니다. 자료에 없으면 비워 두세요.' },
+      {
+        type: 'list', key: 'contact', label: '행사 문의처 (선택)', addLabel: '문의처 추가',
+        help: '여기에 적은 이메일은 공개 홈페이지를 만들 때 스팸 수집 방지 숫자로 자동 보호됩니다.',
+        summary: (c) => [tl(c.name), tl(c.role)].filter(Boolean).join(' · ') || '새 문의처',
+        newItem: () => ({ name: { ko: '', en: '' }, role: { ko: '', en: '' }, email: '', phone: '' }),
+        item: [
+          { type: 'bi', key: 'name', label: '부서 또는 담당자 이름', placeholder: '수리과학부 행정실' },
+          { type: 'bi', key: 'role', label: '담당 업무 (선택)', placeholder: '행사·등록 문의' },
+          { type: 'text', key: 'email', label: '이메일', help: '공개 시 확인 숫자 입력 창으로 자동 보호됩니다.' },
+          { type: 'text', key: 'phone', label: '전화번호 (선택)', placeholder: '02-880-0000' },
+        ],
+      },
+      {
+        type: 'group', key: null, id: 'wiz-committees', label: '조직위원회·운영위원회 명단 추가 (선택)', collapsible: true, fields: [
+          {
+            type: 'list', key: 'committees', label: '위원회', addLabel: '위원회 추가',
+            summary: (c) => tl(c.name) || '새 위원회',
+            newItem: () => ({ name: { ko: '조직위원회', en: 'Organizing Committee' }, members: [] }),
+            item: [
+              { type: 'bi', key: 'name', label: '위원회 이름', required: true, placeholder: '조직위원회 / Organizing Committee' },
+              {
+                type: 'list', key: 'members', label: '위원 명단', addLabel: '위원 추가',
+                summary: (m) => [tl(m.name), tl(m.affiliation)].filter(Boolean).join(' · ') || '새 위원',
+                newItem: () => ({ name: { ko: '', en: '' }, affiliation: { ko: '', en: '' }, url: '', email: '' }),
+                item: [
+                  { type: 'bi', key: 'name', label: '이름', required: true },
+                  { type: 'bi', key: 'affiliation', label: '소속' },
+                  { type: 'bi', key: 'role', label: '역할 (선택)', placeholder: '위원장' },
+                  { type: 'text', key: 'email', label: '이메일 (선택 — 자동 보호됨)' },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        type: 'group', key: 'registration', label: '사전등록 안내 추가 (선택 — 마감일·등록비·외부 신청 링크)', collapsible: true, fields: [
+          { type: 'select', key: 'status', label: '접수 상태', options: [['auto', '자동 (마감일·행사일로 판단)'], ['open', '접수 중'], ['soon', '준비 중'], ['closed', '마감']] },
+          { type: 'date', key: 'deadline', label: '사전등록 마감일' },
+          { type: 'bi', key: 'fee', label: '등록비 안내', placeholder: '무료 / Free' },
+          { type: 'text', key: 'form_url', label: '외부 신청 양식 주소 (구글폼 등, 선택)', placeholder: '온라인 신청서 웹 주소', help: '외부 구글폼 대신 홈페이지 안에서 바로 접수받아 구글 시트에 자동 기록하려면 4단계(결과물·배포)의 "구글 시트 자동 접수 연결 가이드"를 이용하세요.' },
+          { type: 'bitext', key: 'note', label: '등록 안내 문구 (선택)' },
+        ],
+      },
+      {
+        type: 'group', key: null, id: 'wiz-slug', label: '홈페이지 영문 주소 이름 확인·직접 변경 (자동 생성됨)', collapsible: true, ignoreFilled: true, liveSlug: true, fields: [
+          { type: 'text', key: 'slug', label: '홈페이지 영문 주소 이름', required: true, placeholder: '예: ntc2027', help: '인터넷 주소 맨 뒤에 붙는 짧은 영문 이름입니다(영문 소문자·숫자·하이픈만 사용). 행사명을 적으면 자동으로 만들어지며, 원하는 짧은 이름으로 직접 고쳐도 됩니다.' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'wiz-schedule',
+    step: 2,
+    icon: '2',
+    title: '일정·연사',
+    sub: '강연자·날짜별 시간표',
+    lead: '먼저 연사를 추가해 이름을 적으면 연결 기호가 자동으로 만들어집니다. 이어서 아래 시간표에서 연사를 고르면 강연 제목과 초록이 자동으로 이어집니다.',
+    customTop: 'wizScheduleTop',
+    fields: [
+      {
+        type: 'list', key: 'speakers', label: '연사 및 강연 목록', addLabel: '연사 추가',
+        help: '강연 제목이나 초록이 아직 미정이면 이름과 소속만 먼저 적어 두셔도 됩니다.',
+        summary: (s) => [tl(s.name), tl(s.affiliation)].filter(Boolean).join(' · ') || '새 연사',
+        newItem: () => ({ id: '', name: { ko: '', en: '' }, affiliation: { ko: '', en: '' }, title: { ko: '', en: '' }, abstract: { ko: '', en: '' }, slides: '', url: '', email: '' }),
+        item: [
+          { type: 'bi', key: 'name', label: '연사 이름', required: true, help: '영문 이름은 본인 홈페이지 등에서 확인한 정확한 표기만 적으세요.' },
+          { type: 'bi', key: 'affiliation', label: '소속 기관', placeholder: '서울대학교 수리과학부' },
+          { type: 'bi', key: 'title', label: '강연 제목 (미정이면 비워 두세요)', help: '수학 수식은 $...$ 사이에 적으면 수식으로 깔끔하게 표시됩니다.' },
+          { type: 'bitext', key: 'abstract', label: '초록 (선택)', help: '요약하지 말고 원문 그대로 붙여 넣으세요. 수식은 $...$, $$...$$ 로 적습니다.' },
+          {
+            type: 'group', key: null, id: 'sp-extra', label: '발표자료·사진·연락처·연결기호 (선택)', collapsible: true, ignoreFilled: true, fields: [
+              { type: 'bi', key: 'group', label: '강연 구분 (포스터 연사형용, 선택)', placeholder: '기조강연 / Plenary Lecture' },
+              { type: 'slides', key: 'slides', label: '발표자료 파일 (PDF 등)' },
+              { type: 'asset', key: 'photo', label: '연사 사진 (포스터 강연형용, 본인 동의 필수)', accept: 'image/*', dir: 'speakers', nameFrom: 'id' },
+              { type: 'text', key: 'url', label: '개인 홈페이지 주소 (선택)' },
+              { type: 'text', key: 'email', label: '이메일 (공개 시 자동 보호됨, 선택)' },
+              { type: 'text', key: 'id', label: '연사 고유 기호 (자동 생성됨)', required: true, help: '연사 이름을 적으면 자동으로 채워지므로 보통 고칠 필요가 없습니다(영문 소문자·숫자·하이픈).' },
+            ],
+          },
+        ],
+      },
+      {
+        type: 'list', key: 'program', label: '날짜별 시간표', addLabel: '날짜 직접 추가',
+        help: '위쪽의 "1단계 일시로 날짜 칸 자동 만들기" 버튼을 누르면 시작일~종료일 날짜가 한 번에 만들어집니다.',
+        summary: (d) => [d.date, tl(d.label)].filter(Boolean).join(' · ') || '새 날짜',
+        newItem: () => ({ date: '', label: { ko: '', en: '' }, tentative: false, note: { ko: '', en: '' }, items: [] }),
+        item: [
+          { type: 'date', key: 'date', label: '날짜', required: true },
+          { type: 'bi', key: 'label', label: '날짜 제목 (비우면 자동 표시)', placeholder: '2월 11일(목) · 1일차' },
+          { type: 'check', key: 'tentative', label: '이 날짜 일정은 아직 예정(미확정)입니다' },
+          {
+            type: 'list', key: 'items', label: '세부 시간표', addLabel: '시간표 줄 추가',
+            summary: (it) => [it.time, tl(it.title)].filter(Boolean).join('  ') || '새 시간표 항목',
+            newItem: () => ({ time: '', title: { ko: '강연', en: 'Talk' }, speaker_id: '', speaker: { ko: '', en: '' }, kind: 'talk', tentative: false }),
+            item: [
+              { type: 'text', key: 'time', label: '시간', placeholder: '14:00–15:00' },
+              { type: 'select', key: 'kind', label: '구분', options: KIND, help: '구분을 바꾸면 아래 내용 칸에 기본 문구(휴식·식사·등록 등)가 자동으로 채워집니다.' },
+              { type: 'speakerRef', key: 'speaker_id', label: '강연 연사 선택', help: '위에서 등록한 연사를 고르면 강연 제목과 초록이 시간표에 자동으로 연결됩니다.' },
+              { type: 'bi', key: 'title', label: '시간표 표시 내용', required: true, placeholder: '강연 / 개회사 / 휴식', help: '연사를 선택한 강연은 연사의 강연 제목이 우선 표시됩니다.' },
+              { type: 'bi', key: 'speaker', label: '발표자·사회자 직접 입력 (선택)', help: '위 연사 목록에 없는 사회자·축사자 이름을 적을 때만 씁니다.' },
+              { type: 'check', key: 'tentative', label: '예정(미확정) 표시' },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'wiz-theme',
+    step: 3,
+    icon: '3',
+    title: '단과대학 배색',
+    sub: '대학 색상·대표 사진·로고',
+    lead: '우리 단과대학이나 기관에 어울리는 배색 카드를 고르면 홈페이지와 인쇄용 포스터 색상이 함께 바뀝니다.',
+    custom: 'wizTheme',
+    fields: [
+      { type: 'theme', key: 'theme', label: '단과대학·기관 배색 고르기' },
+      {
+        type: 'group', key: 'hero', label: '첫 화면 배경 사진 (선택 — 없어도 배색만으로 깔끔하게 나옵니다)', collapsible: true, fields: [
+          { type: 'asset', key: 'image', label: '배경 사진 파일', accept: 'image/*', fixedName: 'hero', help: '직접 찍었거나 저작권·사용 권한이 확인된 사진만 올리세요.' },
+          { type: 'bi', key: 'credit', label: '사진 출처 표기 (선택)' },
+        ],
+      },
+      {
+        type: 'group', key: 'logo', label: '상단 왼쪽 기관 로고 (선택)', collapsible: true, fields: [
+          { type: 'asset', key: 'src', label: '공식 로고 파일', accept: 'image/*', fixedName: 'logo', help: '기관 공식 웹사이트가 제공하는 사용 허락된 파일만 올리세요.' },
+          { type: 'bi', key: 'alt', label: '로고 기관명 (화면 낭독용)', placeholder: '서울대학교 수리과학부' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'wiz-finish',
+    step: 4,
+    icon: '4',
+    title: '결과물·배포',
+    sub: '점검·ZIP·포스터·초록집',
+    lead: '자동 점검 결과를 확인한 뒤 홈페이지 배포 파일(ZIP), 인쇄용 포스터, 초록집을 한곳에서 내려받으세요.',
+    custom: 'wizFinish',
+  },
+];
+

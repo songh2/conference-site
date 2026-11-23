@@ -46,7 +46,7 @@ AI 도우미가 `scripts/make_poster.py` 를 실행해 **PDF(인쇄용)** 와 **
 
 ```bash
 python3 scripts/make_poster.py sites/<slug>                       # conference.json 의 poster 설정대로
-python3 scripts/make_poster.py sites/<slug> --all                 # 네 가지 배치를 한꺼번에 만들어 비교
+python3 scripts/make_poster.py sites/<slug> --all                 # 다섯 가지 배치를 한꺼번에 만들어 비교
 python3 scripts/make_poster.py sites/<slug> --layout speakers --size A3 --lang both
 python3 scripts/make_poster.py sites/<slug> --theme snu-science   # 이 포스터만 다른 배색으로
 ```
@@ -68,7 +68,7 @@ python3 scripts/make_poster.py sites/<slug> --theme snu-science   # 이 포스�
 3. **더보기 설정** → 여백: **없음**, **배경 그래픽** 체크. 용지 크기는 파일에 지정되어 있어 자동으로 A2 등으로 잡힙니다.
 4. 저장. 글꼴은 인터넷에 연결되어 있으면 Noto Sans KR/Noto Serif KR 로, 아니면 컴퓨터에 있는 한글 글꼴로 나옵니다.
 
-## 3. 네 가지 배치
+## 3. 다섯 가지 배치 및 홈페이지 포스터 게시
 
 | 배치 | 언제 | 들어가는 것 |
 |---|---|---|
@@ -76,8 +76,11 @@ python3 scripts/make_poster.py sites/<slug> --theme snu-science   # 이 포스�
 | `speakers` 연사형 | 연구발표회처럼 연사가 많을 때 | 기조강연 연사를 크게, 초청강연 연사를 여러 단으로 |
 | `lecture` 강연형 | 대중강연·콜로키움·특강 | 연사 사진, 강연 제목, 이름·소속, **초록 전문** |
 | `photo` 사진형 | 총회·축제·답사형 행사 | 대표 사진을 크게, 주요 행사 목록 |
+| `classic` 명단형 | 국제 워크숍·초청 심포지엄 | 흰 바탕에 큰 제목, 원형 "연사" 배지와 연사 명단(소속 포함), 하단 사진 번짐 효과 |
 
-`auto`(기본값)는 대표 사진이 있으면 사진형, 연사가 1명이면 강연형, 6명 이상이면 연사형, 그 밖에는 일정표형을 고릅니다.
+`auto`(기본값)는 대표 사진이 있으면 사진형, 연사가 1명이면 강연형, 6명 이상이면 연사형, 그 밖에는 일정표형을 고릅니다. `classic`(명단형)은 자동 선택 대상이 아니므로 웹 도구에서 **명단형**을 직접 고르거나 `--layout classic` 으로 지정합니다.
+
+완성한 포스터를 홈페이지 **홈 탭 맨 아래**에 크게 걸어 두려면 `published_poster` 항목(`image`: 미리보기 그림 JPG·PNG, `pdf`: 인쇄용 PDF)에 올립니다(웹 도구 4단계 결과물·배포 또는 포스터 탭 하단에서 바로 업로드 가능).
 
 글이 많으면 글자가 자동으로 작아지고, 적으면 자동으로 커집니다. 프로그램이 길면 두 단으로 바뀝니다. 그래도 넘치면 경고(`내용이 용지에 다 들어가지 않습니다`)가 나오니 용지를 키우거나(`--size A1`) 다른 배치를 고르세요.
 
@@ -160,5 +163,5 @@ python3 scripts/export_open_design.py --brief sites/<slug>      # → dist/<slug
 ## 7. 알려진 한계
 
 - 수식(`$...$`)은 KaTeX 를 인터넷에서 불러와 그립니다. 오프라인에서 만들면 수식이 글자 그대로 남고 안내가 나옵니다.
-- 배치는 네 가지 틀 안에서 자동으로 조정됩니다. 글자 위치를 손으로 옮기는 편집 기능은 없습니다(그런 작업은 6절의 도구나 디자이너 몫).
+- 배치는 다섯 가지 틀 안에서 자동으로 조정됩니다. 글자 위치를 손으로 옮기는 편집 기능은 없습니다(그런 작업은 6절의 도구나 디자이너 몫).
 - 인쇄 색은 화면 색(RGB)으로 지정됩니다. 기관 전용색(Pantone)과 똑같이 맞춰야 하는 인쇄물은 인쇄소에 색 견본 확인을 요청하세요.

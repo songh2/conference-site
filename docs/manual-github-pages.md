@@ -9,7 +9,8 @@
 
 | 준비물 | 어디서 나오나 |
 |---|---|
-| 배포용 폴더 `dist/<slug>/` (안에 `index.html`, `conference.json`, `assets/` 폴더, `.nojekyll`) | AI 도우미(Claude·ChatGPT)에게 홈페이지를 만들어 달라고 하면 이 폴더를 줍니다. 직접 만들려면 `python3 scripts/build.py sites/<slug> --deploy dist/<slug>` |
+| **설치 없는 웹 도구의 배포용 ZIP** (`<slug>-homepage.zip` 압축을 푼 폴더) | 웹 도구(`docs/manual-web.md`)에서 4단계 안내대로 칸을 채우고 **배포용 ZIP 받기** 클릭 (가장 쉬움, 이메일 자동 보호·포스터·초록집 생성 및 GitHub 6단계 가이드 내장) |
+| 또는 배포용 폴더 `dist/<slug>/` (안에 `index.html`, `conference.json`, `assets/` 폴더, `.nojekyll`) | AI 도우미(Claude·ChatGPT)에게 홈페이지를 만들어 달라고 하면 이 폴더를 줍니다. 직접 만들려면 `python3 scripts/build.py sites/<slug> --deploy dist/<slug>` |
 | 또는 **빈 템플릿** `blank/index.html` + 직접 쓴 `conference.json` | 파이썬을 쓸 수 없는 경우(ChatGPT 대화창만 있는 경우 등). `docs/manual-chatgpt.md` 4절 |
 | GitHub 계정 | 아래 1절 |
 | 이메일 주소 (가입용) | 가능하면 **부서 공용 메일**이나 학교 메일 |
@@ -86,20 +87,25 @@
 
 주소를 열어 다음을 확인합니다.
 
+- [ ] 상단 **홈 · 프로그램 · 등록 · 오시는 길** 탭이 각각 잘 열리는지
 - [ ] 오른쪽 위 **한국어 / English** 버튼으로 바뀌는지
-- [ ] 휴대폰에서도 열어 보기 (메뉴 버튼, 표, 등록 양식)
+- [ ] 휴대폰에서도 열어 보기 (메뉴 버튼, 표, 오시는 길 경로 카드, 등록 양식)
 - [ ] 등록 양식이 있다면 **본인 이름으로 시험 등록** → 구글 시트에 줄이 생기는지 → 시험 줄 삭제 (`docs/manual-google-sheet.md`)
 - [ ] 위원·발표자의 봉투 아이콘 → 확인 코드 입력 → 주소가 맞게 나오는지
-- [ ] 인쇄 미리보기(Ctrl+P / Cmd+P)에서 제목·일정·행사장이 나오는지
+- [ ] 인쇄 미리보기(Ctrl+P / Cmd+P)에서 4개 탭 내용이 한 문서로 펼쳐져 제목·일정·행사장이 잘 나오는지
 
 ## 7. 내용 고치기
 
-### 7-1. 글 고치기 — `conference.json` 만 수정하면 됩니다
+### 7-0. 웹 도구로 안전하게 고치기 (권장)
+
+가장 실수가 적은 방법은 **웹 도구(`docs/manual-web.md`)** 에서 보관해 둔 수정용 원본 `conference.json` 을 **보관 파일 열기(불러오기)** 로 열어 고친 뒤(사진·PDF 가 있으면 다시 올림), 새 **배포용 ZIP** 을 받아 저장소의 **Add file → Upload files** 로 덮어 올리는 것입니다. 따옴표 문법 실수나 평문 이메일 노출을 자동으로 막아 주고, 바뀐 일정에 맞춘 포스터·초록집도 함께 다시 만들 수 있습니다.
+
+### 7-1. 글만 빠르게 고치기 — GitHub 에서 `conference.json` 수정
 
 1. 저장소에서 `conference.json` 을 클릭 → 오른쪽 위 **연필 아이콘(Edit this file)**.
 2. 내용을 고칩니다. 한국어는 `"ko"`, 영어는 `"en"` 에 있습니다. 따옴표·쉼표·중괄호를 지우지 않도록 주의합니다.
 3. 오른쪽 위 **Commit changes…** → 메모 입력 → **Commit changes**.
-4. 몇 분 뒤 홈페이지에 반영됩니다. 안 바뀌어 보이면 **Ctrl+F5**(강력 새로고침) 또는 휴대폰은 탭을 닫고 다시 엽니다.
+4. 몇 분 뒤 홈페이지에 반영됩니다. 안 바뀌어 보이면 **Ctrl+F5**(Mac 은 **Cmd+Shift+R** 강력 새로고침) 또는 휴대폰은 탭을 닫고 다시 엽니다.
 
 > 홈페이지는 열릴 때 `conference.json` 을 먼저 읽습니다. 그래서 `index.html` 을 다시 만들지 않아도 글이 바뀝니다.
 > **단, `conference.json` 에 문법 오류**(쉼표 빠짐 등)가 있으면 그 파일을 못 읽고 `index.html` 안에 들어 있던 이전 내용이 계속 보입니다. 고친 뒤 안 바뀌면 이 경우일 가능성이 큽니다. 고친 내용을 AI 도우미에게 붙여 넣고 "이 JSON 문법 검사해 줘"라고 하거나, 저장소의 `scripts/validate.py` 로 검사합니다.
@@ -107,9 +113,12 @@
 직접 고치기 어려우면 AI 도우미에게 이렇게 요청합니다:
 > "ntc2027 사이트의 conference.json 에서 2월 12일 종료 시각을 13:00 으로 바꿔 줘" → 받은 파일을 위 방법으로 덮어 올립니다(같은 이름으로 **Upload files** 하면 교체됩니다).
 
-### 7-2. 사진·PDF 추가
+### 7-2. 사진·포스터·초록집 PDF 추가
 1. 저장소에서 `assets` 폴더를 클릭 → **Add file → Upload files** → 파일 끌어 놓기 → **Commit changes**.
-2. `conference.json` 에서 경로를 적습니다. 예: 포스터 `"downloads": [{"label": {"ko": "포스터", "en": "Poster"}, "url": "assets/poster.pdf"}]`, 대표 사진 `"hero": {"image": "assets/hero.jpg"}`.
+2. `conference.json` 에서 경로를 적습니다.
+   - 홈 탭 하단 공식 포스터 크게 게시: `"published_poster": {"image": "assets/poster.jpg", "pdf": "assets/poster.pdf"}`
+   - 프로그램 탭 상단 초록집 카드 게시: `"abstract_book": {"file": "assets/abstract-book.pdf"}`
+   - 일반 내려받기 자료·대표 사진: `"downloads": [{"label": {"ko": "안내문", "en": "Brochure"}, "url": "assets/guide.pdf"}]`, `"hero": {"image": "assets/hero.jpg"}`
 3. 경로의 **대소문자·확장자**가 파일 이름과 정확히 같아야 합니다(`Hero.JPG` ≠ `hero.jpg`).
 
 ### 7-3. 이메일 주소 추가

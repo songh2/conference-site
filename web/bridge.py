@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import build as B  # noqa: E402
 import validate as V  # noqa: E402
 import make_poster as MP  # noqa: E402
+import make_abstract_book as MAB  # noqa: E402
 import make_registration_script as MR  # noqa: E402
 import export_open_design as EOD  # noqa: E402
 import themes as T  # noqa: E402
@@ -177,6 +178,14 @@ def poster(data_json, layout, size, lang, theme, draft=False):
         raise ValueError(" / ".join(x.strip() for x in str(e).splitlines() if x.strip()))
     info = {k: (list(v) if isinstance(v, tuple) else v) for k, v in info.items()}
     return json.dumps({"html": doc, "info": info}, ensure_ascii=False)
+
+
+def abstract_book(data_json, lang=""):
+    """초록집(A4 인쇄용 HTML). scripts/make_abstract_book.py 를 그대로 불러 쓴다."""
+    data = _loads(data_json)
+    use_lang = lang if lang in ("ko", "en") else ("en" if data.get("lang_default") == "en" else "ko")
+    doc, info = MAB.build(data, use_lang)
+    return json.dumps({"html": doc, "info": info, "lang": use_lang}, ensure_ascii=False)
 
 
 def opendesign_brief(data_json):

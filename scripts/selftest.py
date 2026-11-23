@@ -31,6 +31,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+try:
+    import segno as _segno_chk  # noqa: F401
+except ImportError:
+    _segno_whl = ROOT / "web" / "vendor" / "segno-1.6.6-py3-none-any.whl"
+    if _segno_whl.is_file():
+        sys.path.insert(0, str(_segno_whl))
 from build import build, build_blank, EMAIL_RE  # noqa: E402
 from emailcodec import encode_email, decode_email  # noqa: E402
 from themes import load_presets, resolve_theme, contrast_issues, STATUSES  # noqa: E402
@@ -216,6 +222,10 @@ def main():
         ok("CONFIG" in reg["code"] and reg["options"] == len(data["registration"].get("attendance_options") or []), "웹 도구 등록 스크립트 생성")
         pst = json.loads(bridge.poster(ex_json, "program", "A2", "both", ""))
         ok(pst["info"]["layout"] == "program" and "@page" in pst["html"], "웹 도구 포스터 생성")
+        pst_cl = json.loads(bridge.poster(ex_json, "classic", "A2", "both", ""))
+        ok(pst_cl["info"]["layout"] == "classic" and 'data-layout="classic"' in pst_cl["html"], "웹 도구 명단형(classic) 포스터 생성")
+        ab_res = json.loads(bridge.abstract_book(ex_json, "ko"))
+        ok(ab_res["info"]["talks"] == len(data.get("speakers") or []) and "초록집" in ab_res["html"], "웹 도구 초록집(abstract_book) HTML 생성")
         ok(len(json.loads(bridge.themes_list())) == len(presets), "웹 도구 테마 목록 = 프리셋 수")
         odc = json.loads(bridge.opendesign_context(json.dumps(data), "A3", "ko"))
         ok(odc["paper_mm"] == [297, 420] and "사실 정보" in odc["brief"] and odc["design_md"].startswith("# ") and "--accent:" in odc["tokens_css"]
@@ -360,9 +370,8 @@ def selftest_open_design_repo():
 
 
 def selftest_tabs_venue_book():
-    """탭 구조·오시는 길 경로 카드·포스터 이미지·초록집 (새 홈페이지 구성)."""
-    print("11. 탭·오시는 길·초록집")
-    import json, tempfile
+    """탭 구조·탭 격리 회귀 시험·오시는 길 경로 카드·포스터 이미지·초록집·웹 양식 대조."""
+    print("11. 탭·오시는 길·초록집·웹 양식 대조")
     from make_abstract_book import build as build_book
     data = json.loads((ROOT / "sites" / "example-2027" / "conference.json").read_text(encoding="utf-8"))
     doc, info = build_book(data, "ko")
@@ -370,14 +379,100 @@ def selftest_tabs_venue_book():
     ok(info["talks"] == len(data.get("speakers") or []) and all(t.split("$")[0].strip()[:8] in doc for t in titles), "초록집: 연사 수와 강연 제목이 모두 들어감")
     ok("추후 공지" in doc or info["missing_abstracts"] == 0, "초록집: 초록이 없으면 '추후 공지' 로 표시")
     app_js = (ROOT / "template" / "app.js").read_text(encoding="utf-8")
+    blank_html = (ROOT / "blank" / "index.html").read_text(encoding="utf-8")
     ok("function route(" in app_js and "hashchange" in app_js and "data-tab" in app_js, "탭 라우터(해시 주소 호환) 포함")
-    from validate import validate
+    # 탭 격리(data-tab) 회귀 시험: 4개 탭 그룹 배정, 비활성 탭 hidden 처리, 참가자 부분 갱신 시 data-tab 보존
+    for label, src in (("template/app.js", app_js), ("blank/index.html", blank_html)):
+        has_groups = all(k in src for k in ("home: [", "program: [", "registration: [", "venue: ["))
+        refresh_m = re.search(r"function refreshParticipants\(\)\s*\{(.*?)\n  \}", src, flags=re.S)
+        refresh_body = refresh_m.group(1) if refresh_m else ""
+        keeps_tab = (
+            "setAttribute('data-tab'" in refresh_body
+            and "replaceChild(fresh, old)" in refresh_body
+            and "applyTab()" in refresh_body
+        )
+        hides_other = "el.getAttribute('data-tab') === state.tab" in src and "el.setAttribute('hidden', '')" in src
+        ok(has_groups and keeps_tab and hides_other, f"탭 격리(data-tab) 회귀 방어 확인: {label}")
     bad = dict(data, venue=dict(data.get("venue") or {}, routes=[{"title": {"ko": "가", "en": "A"}, "steps": []}]))
     errs, _w = validate(bad)
     ok(any("venue.routes" in e for e in errs), "venue.routes 의 steps 가 비어 있으면 오류")
-    good = dict(data, venue=dict(data.get("venue") or {}, routes=[{"title": {"ko": "가", "en": "A"}, "steps": [{"ko": "하나", "en": "one"}], "source": "https://example.org"}]))
+    good = dict(
+        data,
+        venue=dict(
+            data.get("venue") or {},
+            map_query="예시대학교 100동",
+            campus_map_url="assets/campus-map.pdf",
+            routes=[{"icon": "subway", "title": {"ko": "가", "en": "A"}, "steps": [{"ko": "하나", "en": "one"}], "source": "./traffic.pdf"}],
+            campus_map={"src": "assets/campus-map.png", "caption": {"ko": "안내도", "en": "Map"}, "legend": [{"color": "#1b3b86", "label": {"ko": "경로", "en": "Route"}}]},
+        ),
+        sponsors_note={"ko": "추후 안내", "en": "TBA"},
+        published_poster={"image": "assets/poster.jpg", "pdf": "assets/poster.pdf", "caption": {"ko": "포스터", "en": "Poster"}},
+        abstract_book={"file": "assets/abstract-book.pdf", "note": {"ko": "초록집", "en": "Abstracts"}},
+        poster=dict(data.get("poster") or {}, layout="classic"),
+    )
     errs, _w = validate(good)
-    ok(not errs, "venue.routes 올바른 형식은 통과")
+    ok(not errs, "11월 16일 개편 스키마(routes·map_query·campus_map·published_poster·abstract_book·sponsors_note·classic) 검증 통과" + (f" — {errs}" if errs else ""))
+    fields_js = (ROOT / "web" / "fields.js").read_text(encoding="utf-8")
+    req_keys = ("'map_query'", "'campus_map_url'", "'routes'", "'campus_map'", "'published_poster'", "'abstract_book'", "'sponsors_note'", "'classic'")
+    missing_keys = [k for k in req_keys if k not in fields_js]
+    ok(not missing_keys, "웹 도구(web/fields.js)에 11월 16일 개편 항목 6종 모두 반영됨" + (f" — 누락: {missing_keys}" if missing_keys else ""))
+    # TASK-0003: 신입 직원용 4단계 마법사 모드 및 양방향 전환 점검
+    idx_html = (ROOT / "index.html").read_text(encoding="utf-8")
+    main_js = (ROOT / "web" / "main.js").read_text(encoding="utf-8")
+    form_js = (ROOT / "web" / "form.js").read_text(encoding="utf-8")
+    wiz_steps = ("'wiz-basic'", "'wiz-schedule'", "'wiz-theme'", "'wiz-finish'")
+    ok(
+        'id="mode-wizard"' in idx_html
+        and 'id="mode-full"' in idx_html
+        and "export const WIZARD_STEPS" in fields_js
+        and all(ws in fields_js for ws in wiz_steps)
+        and "function setMode(" in main_js
+        and "export function romanizeSlug(" in form_js,
+        "웹 도구 진입 화면 이원화: 4단계 마법사(WIZARD_STEPS)·전체 편집 전환 및 자동 식별자 생성 포함",
+    )
+    # TASK-0004: 표 붙여넣기 미리보기·수정 표, 오류 원클릭 이동, 미리보기 탭 자동 연동 점검
+    paste_path = ROOT / "web" / "paste.js"
+    paste_js = paste_path.read_text(encoding="utf-8") if paste_path.is_file() else ""
+    ok(
+        paste_path.is_file()
+        and "export function parseSpeakersText(" in paste_js
+        and "export function parseScheduleText(" in paste_js
+        and "2단계 확인·수정 표" in paste_js
+        and "export function explainCheckItem(" in paste_js
+        and "export function jumpToPath(" in main_js
+        and "function withPreviewBridge(" in main_js
+        and 'id="preview-tabs"' in idx_html,
+        "웹 도구 편의성: 표 붙여넣기(2단계 확인·수정 표)·오류 입력칸 바로 이동·미리보기 탭 연동 포함",
+    )
+    # TASK-0005: 배포·구글 시트 화면 내장 가이드 및 날짜 역산 학회 준비 점검표 점검
+    guide_path = ROOT / "web" / "guide.js"
+    guide_js = guide_path.read_text(encoding="utf-8") if guide_path.is_file() else ""
+    ok(
+        guide_path.is_file()
+        and "export function computePrepSchedule(" in guide_js
+        and "export function renderPrepChecklist(" in guide_js
+        and "export function renderSheetGuide(" in guide_js
+        and "export function renderDeployGuide(" in guide_js
+        and all(tag in guide_js for tag in ("'D-90'", "'D-37'", "'D-32'", "'D-27'", "'D-22'", "'D-7'", "'D-Day'"))
+        and "renderPrepChecklist(" in main_js
+        and "renderSheetGuide(" in main_js
+        and "renderDeployGuide(" in main_js,
+        "웹 도구 내장 가이드: GitHub Pages·구글 시트 6단계 안내 및 D-90~행사 후 자동 날짜 계산 점검표 포함",
+    )
+    # TASK-0006: 인수인계 매뉴얼 5종 현행화 일치 점검
+    faq_md = (ROOT / "docs" / "faq.md").read_text(encoding="utf-8")
+    sec_md = (ROOT / "docs" / "security.md").read_text(encoding="utf-8")
+    pst_md = (ROOT / "docs" / "poster.md").read_text(encoding="utf-8")
+    ghp_md = (ROOT / "docs" / "manual-github-pages.md").read_text(encoding="utf-8")
+    web_md = (ROOT / "docs" / "manual-web.md").read_text(encoding="utf-8")
+    ok(
+        "data-tab" in faq_md
+        and "venue.map_query" in sec_md
+        and "다섯 가지 배치" in pst_md and "`classic`" in pst_md and "published_poster" in pst_md
+        and "published_poster" in ghp_md and "abstract_book" in ghp_md
+        and "web/paste.js" in web_md and "web/guide.js" in web_md and "WIZARD_STEPS" in web_md,
+        "인수인계 문서 현행화: faq·security·poster·manual-github-pages·manual-web 5종 최신 개편 사항 반영",
+    )
 
 
 def io_sink():
