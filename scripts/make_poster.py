@@ -48,11 +48,11 @@ SANS = '"Noto Sans KR", "Noto Sans CJK KR", "Apple SD Gothic Neo", "Malgun Gothi
 SERIF = '"Noto Serif KR", "Noto Serif CJK KR", "Nanum Myeongjo", serif'
 
 UI = {
-    "ko": {"date": "일시", "venue": "장소", "program": "프로그램", "speakers": "연사", "host": "주최", "support": "후원",
+    "ko": {"date": "일시", "venue": "장소", "program": "프로그램", "speakers": "연사", "host": "주최", "support": "지원 기관", "notice": "공지",
            "tentative": "예정", "site": "홈페이지", "deadline": "사전등록 마감", "fee": "등록비", "highlights": "주요 행사",
            "abstract": "강연 요지", "contact": "문의", "scan": "QR 코드로 홈페이지 바로가기",
            "tba": "미정", "title_tba": "행사명 미정", "draft": "시안 · 확정 전"},
-    "en": {"date": "Date", "venue": "Venue", "program": "Programme", "speakers": "Speakers", "host": "Hosted by", "support": "Supported by",
+    "en": {"date": "Date", "venue": "Venue", "program": "Programme", "speakers": "Speakers", "host": "Hosted by", "support": "Supported by", "notice": "Notice",
            "tentative": "tentative", "site": "Website", "deadline": "Registration deadline", "fee": "Fee", "highlights": "Highlights",
            "abstract": "Abstract", "contact": "Contact", "scan": "Scan for the website",
            "tba": "TBA", "title_tba": "Title TBA", "draft": "DRAFT"},
@@ -272,6 +272,17 @@ def build_poster(site_dir, layout=None, size=None, lang=None, theme=None, draft=
         notes.append(f'{T.ui("fee")} {T.t(reg.get("fee"))}')
     note_html = f'<p class="note-line">{" · ".join(esc(n) for n in notes)}</p>' if notes else ""
 
+    notice_box_html = ""
+    if poster.get("show_notices", False):
+        notice_texts = [T.t(n.get("text")) for n in (data.get("notices") or []) if isinstance(n, dict) and T.t(n.get("text"))]
+        if notice_texts:
+            notice_box_html = (
+                f'<div class="poster-notice">'
+                f'<span class="notice-lbl">{esc(T.ui("notice"))}</span>'
+                f'<span class="notice-body">{esc(notice_texts[0])}</span>'
+                f'</div>'
+            )
+
     # ---- 바닥글: 주최·후원·문의·QR ----
     credits = []
     if poster.get("credits"):
@@ -310,12 +321,14 @@ def build_poster(site_dir, layout=None, size=None, lang=None, theme=None, draft=
     photo_html = ""
 
     if layout == "program":
+        hide_breaks = poster.get("hide_breaks", True)
         days = []
         for day in data.get("program") or []:
             rows = []
-            if not [it for it in day.get("items") or [] if filled_item(it)] and not T.t(day.get("label")) and not day.get("date"):
+            day_items = [x for x in day.get("items") or [] if filled_item(x) and not (hide_breaks and x.get("kind") == "break")]
+            if not day_items and not T.t(day.get("label")) and not day.get("date"):
                 continue  # 빈 양식 날짜
-            for it in [x for x in day.get("items") or [] if filled_item(x)]:
+            for it in day_items:
                 soft = it.get("kind") in ("registration", "break", "meal", "social", "meeting")
                 spk = speakers.get(it.get("speaker_id")) if it.get("speaker_id") else None
                 ttl = (T.t(spk.get("title")) if spk else "") or T.t(it.get("title"))
@@ -339,7 +352,8 @@ def build_poster(site_dir, layout=None, size=None, lang=None, theme=None, draft=
         if not days:
             warnings.append("program 이 비어 있어 일정표형 포스터에 표가 없습니다. 다른 배치(--layout speakers/lecture/photo)를 쓰세요")
         body = (head_block + when_where + note_html
-                + f'<section class="fit" data-try-cols="2"><div class="fit-body"><h2 class="section-label">{esc(T.ui("program"))}</h2><div class="days">{"".join(days)}</div></div></section>')
+                + f'<section class="fit" data-try-cols="2"><div class="fit-body"><h2 class="section-label">{esc(T.ui("program"))}</h2><div class="days">{"".join(days)}</div></div></section>'
+                + notice_box_html)
 
     elif layout == "speakers":
         groups, order = {}, []

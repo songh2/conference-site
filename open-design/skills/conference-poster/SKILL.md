@@ -69,6 +69,9 @@ conference-site (https://github.com/songh2/conference-site). This skill is part 
 - One dominant entry point (normally the title), then date/venue, then programme or speakers, then host/QR strip.
 - Margins ≥ 5 % of the paper width. Body text legible from 1–2 m (≥ 3 mm cap height on A2). Nothing cut off or overlapping.
 - Long programmes: compact table or two columns; mark tentative items with the brief's "예정 / tentative" label.
+- Programme typography consistency: across pre-event and main conference days, always give talk titles (e.g. 강연 1, 강연, QRH 해설강연) the larger primary weight and place speaker names/affiliations in the smaller secondary line beneath them.
+- Omit `break` (휴식) rows from printed posters unless explicitly requested, to keep schedules scannable.
+- Keep operational notices (e.g. lunch coupons, registration instructions) in a dedicated `공지 / Notice` block rather than mixing them into the Committees card.
 
 ## Self-check before you finish (write the result in Korean, 3–6 lines)
 1. Compare every line on the poster with the brief: title, each date and weekday, times, venue and room, every name and affiliation.

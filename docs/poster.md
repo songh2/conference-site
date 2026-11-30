@@ -102,7 +102,9 @@ python3 scripts/make_poster.py sites/<slug> --theme snu-science   # 이 포스�
   "qr": true,
   "show_contact": true,
   "show_talk_titles": false,
-  "show_day_notes": false
+  "show_day_notes": false,
+  "hide_breaks": true,
+  "show_notices": false
 }
 ```
 
@@ -121,6 +123,8 @@ python3 scripts/make_poster.py sites/<slug> --theme snu-science   # 이 포스�
 | `speaker_id` | 강연형에서 쓸 연사 (없으면 첫 번째 연사) |
 | `show_contact` | 문의처 이름·전화번호 표시 (이메일은 수집 방지를 위해 넣지 않음) |
 | `show_talk_titles` | 연사형에서 강연 제목도 표시 |
+| `hide_breaks` | 일정표형에서 `kind: "break"`(휴식) 항목을 생략(기본값 `true`). 일정표는 사전행사·본행사 모두 강연 제목을 크게, 연사 이름·소속을 작게 일관 표기 |
+| `show_notices` | `notices`의 최신 공지 문구를 위원회 칸과 분리된 별도 `공지` 칸으로 포스터 하단에 표시 |
 
 연사 쪽에 추가로 쓰는 항목:
 - `speakers[].photo` — 강연형 포스터의 사진(`assets/speakers/<id>.jpg`, 세로 4:5 권장). **본인 동의를 받은 사진만** 넣습니다.

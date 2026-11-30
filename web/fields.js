@@ -287,6 +287,8 @@ export const TABS = [
           { type: 'check', key: 'show_contact', label: '문의처(이름·전화번호) 표시' },
           { type: 'check', key: 'show_talk_titles', label: '연사형에 강연 제목 표시' },
           { type: 'check', key: 'show_day_notes', label: '일정표형에 날짜 안내 문구 표시' },
+          { type: 'check', key: 'hide_breaks', label: '일정표형에서 휴식(break) 항목 숨기기 (권장)' },
+          { type: 'check', key: 'show_notices', label: '공지 사항을 포스터 별도 공지 칸으로 표시' },
           { type: 'text', key: 'url', label: 'QR 주소를 따로 쓸 때 (선택)', help: '비우면 기본 정보의 "공개된 홈페이지 주소"가 쓰입니다.' },
           {
             type: 'list', key: 'credits', label: '주최·주관·후원 문구 직접 지정 (선택)', addLabel: '기관 줄 추가',
