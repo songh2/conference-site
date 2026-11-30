@@ -225,9 +225,10 @@ a:hover, a:focus-visible { text-decoration: underline; }
 .timetable thead th { background: var(--primary); color: #fff; font-weight: 600; font-size: .86rem; letter-spacing: .04em; border-top: 0; }
 .timetable td.time { white-space: nowrap; width: 150px; font-variant-numeric: tabular-nums; color: var(--primary-deep); font-weight: 600; }
 .timetable tr.soft td { background: #fbf8f1; color: var(--ink-soft); }
-.timetable .item-title { font-weight: 600; }
-.timetable .item-speaker { color: var(--ink-soft); font-size: .94rem; margin-top: 2px; }
-.timetable .item-note { color: var(--muted); font-size: .9rem; margin-top: 2px; }
+.timetable .item-title { font-weight: 700; font-size: 1.06rem; line-height: 1.38; }
+.timetable .item-speaker { color: var(--ink-soft); font-size: .88rem; font-weight: 400; margin-top: 3px; }
+.timetable .item-speaker a { font-size: inherit; font-weight: 500; }
+.timetable .item-note { color: var(--muted); font-size: .88rem; margin-top: 2px; }
 @media (max-width: 640px) {
   .timetable thead { display: none; }
   .timetable tr { display: block; border-top: 1px solid var(--line); }
