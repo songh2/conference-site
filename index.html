@@ -3,48 +3,78 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>학회 홈페이지 만들기 — conference-site</title>
-<meta name="description" content="학회·워크숍·세미나 홈페이지(한/영)와 사전등록·포스터를 브라우저에서 만들고 GitHub Pages 에 올리는 무료 도구">
+<title>학회 홈페이지 만들기 · conference-site</title>
+<meta name="description" content="학회·워크숍·세미나 홈페이지(한/영)와 사전등록·포스터를 브라우저에서 손쉽게 만들고 GitHub Pages 에 배포하는 무료 스튜디오">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="stylesheet" href="web/builder.css">
 </head>
 <body>
 <header class="top">
-  <div class="brand">
-    <b>학회 홈페이지 만들기</b>
-    <span class="sub">conference-site 웹 도구</span>
-  </div>
+  <a class="brand" href="#top" onclick="event.preventDefault();document.getElementById('panel').scrollTo({top:0,behavior:'smooth'});">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 32 32" fill="none">
+        <rect x="2" y="2" width="28" height="28" rx="9" fill="#FF385C"/>
+        <path d="M16 8.5L22.8 21.5H19.4L16 14.6L12.6 21.5H9.2L16 8.5Z" fill="#FFFFFF"/>
+        <circle cx="16" cy="22.2" r="1.9" fill="#FFFFFF"/>
+      </svg>
+    </span>
+    <span class="brand-copy">
+      <b>학회 홈페이지 만들기</b>
+      <span class="sub">conference-site 스튜디오</span>
+    </span>
+  </a>
+
   <div class="seg mode-seg" role="group" aria-label="편집 화면 방식">
-    <button type="button" id="mode-wizard" aria-pressed="true" title="기술 용어를 숨기고 꼭 필요한 4단계만 차례대로 안내합니다">단계별 안내 (초보자)</button>
-    <button type="button" id="mode-full" aria-pressed="false" title="세부 설정 12개 탭 전체를 자유롭게 편집합니다">전체 편집 (12탭)</button>
+    <button type="button" id="mode-wizard" aria-pressed="true" title="기술 용어를 숨기고 꼭 필요한 4단계만 차례대로 안내합니다">
+      <svg class="nav-tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+      <span>단계별 안내</span>
+    </button>
+    <button type="button" id="mode-full" aria-pressed="false" title="세부 설정 12개 탭 전체를 자유롭게 편집합니다">
+      <svg class="nav-tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+      <span>전체 편집 (12탭)</span>
+    </button>
   </div>
+
   <div class="top-right">
-    <span id="engine" class="engine busy" aria-live="polite">◌ 준비 중</span>
     <span id="saved" class="saved"></span>
-    <button type="button" class="btn ghost" id="btn-save" title="고칠 때 다시 불러오는 원본(이메일 평문 포함) — 공개 저장소에 올리지 마세요">원본 저장</button>
-    <button type="button" class="btn" id="btn-zip">배포용 ZIP 받기</button>
+    <span id="engine" class="engine busy" aria-live="polite">준비 중</span>
+    <button type="button" class="btn ghost" id="btn-save" title="고칠 때 다시 불러오는 원본(이메일 평문 포함) 파일입니다. 공개 저장소에 올리지 마세요">원본 저장</button>
+    <button type="button" class="btn btn-rausch" id="btn-zip">배포용 ZIP 받기</button>
   </div>
 </header>
 
-<div class="layout">
+<div class="layout" id="workspace-layout" data-split="even">
   <nav class="tabs" id="tabs" aria-label="단계"></nav>
+
   <main class="panel" id="panel" tabindex="-1">
     <noscript><p>이 도구는 자바스크립트가 켜져 있어야 동작합니다.</p></noscript>
   </main>
+
   <section class="preview" aria-label="홈페이지 미리보기">
     <div class="preview-bar">
-      <b>미리보기</b>
-      <div class="seg" role="group" aria-label="화면 크기">
-        <button type="button" id="dev-pc" aria-pressed="true">PC</button>
-        <button type="button" id="dev-mobile" aria-pressed="false">휴대폰</button>
+      <div class="preview-bar-left">
+        <b class="preview-title">실시간 미리보기</b>
+        <div class="seg" role="group" aria-label="화면 크기">
+          <button type="button" id="dev-pc" aria-pressed="true">PC</button>
+          <button type="button" id="dev-mobile" aria-pressed="false">휴대폰</button>
+        </div>
+        <div class="seg preview-tabs" id="preview-tabs" role="group" aria-label="미리보기 화면 탭 이동">
+          <button type="button" data-pv-tab="#home" aria-pressed="true">홈</button>
+          <button type="button" data-pv-tab="#program" aria-pressed="false">프로그램</button>
+          <button type="button" data-pv-tab="#registration" aria-pressed="false">등록</button>
+          <button type="button" data-pv-tab="#venue" aria-pressed="false">오시는 길</button>
+        </div>
       </div>
-      <div class="seg preview-tabs" id="preview-tabs" role="group" aria-label="미리보기 화면 탭 이동">
-        <button type="button" data-pv-tab="#home" aria-pressed="true">홈</button>
-        <button type="button" data-pv-tab="#program" aria-pressed="false">프로그램</button>
-        <button type="button" data-pv-tab="#registration" aria-pressed="false">등록</button>
-        <button type="button" data-pv-tab="#venue" aria-pressed="false">오시는 길</button>
+      <div class="preview-bar-right">
+        <div class="seg split-seg" role="group" aria-label="화면 분할 비율">
+          <button type="button" data-split-btn="edit" aria-pressed="false" title="입력 화면을 넓게 봅니다">편집 넓게</button>
+          <button type="button" data-split-btn="even" aria-pressed="true" title="입력과 미리보기를 균형 있게 봅니다">균형</button>
+          <button type="button" data-split-btn="preview" aria-pressed="false" title="미리보기를 크게 봅니다">미리보기 크게</button>
+        </div>
+        <button type="button" class="btn-sm ghost" id="reload-preview" title="미리보기 새로 그리기">새로고침</button>
+        <button type="button" class="btn-sm ghost" id="open-preview">새 창</button>
       </div>
-      <button type="button" class="btn-sm ghost" id="reload-preview" title="미리보기 새로 그리기">새로고침</button>
-      <button type="button" class="btn-sm ghost" id="open-preview">새 창</button>
     </div>
     <div id="preview-msg" class="preview-msg" aria-live="polite"></div>
     <div class="frame-wrap">
@@ -52,12 +82,20 @@
     </div>
   </section>
 </div>
-<button type="button" class="toggle-preview" id="toggle-preview">미리보기 열기/닫기</button>
+
+<button type="button" class="toggle-preview" id="toggle-preview">실시간 미리보기 열기</button>
 <div id="toasts" class="toasts"></div>
 
 <footer class="foot">
-  만든 곳: <a href="https://github.com/songh2/conference-site" target="_blank" rel="noopener">conference-site</a> (MIT) · 서울대학교 공식 서비스가 아닌 개인 프로젝트입니다 ·
-  입력한 내용은 이 브라우저에만 저장됩니다 · <a href="https://github.com/songh2/conference-site/blob/main/docs/manual-web.md" target="_blank" rel="noopener">사용 설명서</a>
+  <span><a href="https://github.com/songh2/conference-site" target="_blank" rel="noopener">conference-site</a> (MIT)</span>
+  <span class="foot-dot" aria-hidden="true">·</span>
+  <span>서울대학교 공식 서비스가 아닌 개인 오픈소스 도구</span>
+  <span class="foot-dot" aria-hidden="true">·</span>
+  <span>입력 내용은 이 브라우저에만 안전하게 보관됨</span>
+  <span class="foot-dot" aria-hidden="true">·</span>
+  <a href="DESIGN.md" target="_blank" rel="noopener">디자인 시스템 (DESIGN.md)</a>
+  <span class="foot-dot" aria-hidden="true">·</span>
+  <a href="https://github.com/songh2/conference-site/blob/main/docs/manual-web.md" target="_blank" rel="noopener">사용 설명서</a>
 </footer>
 <script type="module" src="web/main.js"></script>
 </body>

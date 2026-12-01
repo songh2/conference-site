@@ -24,10 +24,10 @@
   --ok: #2f6f4e;
   --radius: 14px;
   --radius-sm: 8px;
-  --shadow: 0 1px 2px rgba(20, 30, 50, .06), 0 8px 24px rgba(20, 30, 50, .06);
-  --font-body: "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --shadow: 0 0 0 1px rgba(0, 0, 0, .02), 0 2px 6px rgba(0, 0, 0, .04), 0 4px 12px rgba(0, 0, 0, .08);
+  --font-body: "Airbnb Cereal VF", Circular, "Pretendard Variable", "Pretendard", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-head: "Noto Serif KR", "Nanum Myeongjo", Georgia, "Times New Roman", serif;
-  --wrap: 1080px;
+  --wrap: 1120px;
 }
 
 * { box-sizing: border-box; }
@@ -286,8 +286,8 @@ a:hover, a:focus-visible { text-decoration: underline; }
 .reg-field label, .reg-attend legend { font-weight: 600; }
 .req { color: #b3261e; }
 .reg-input {
-  width: 100%; padding: 11px 12px; font: inherit; color: var(--ink); background: #fff;
-  border: 1px solid #c9c3b6; border-radius: var(--radius-sm);
+  width: 100%; min-height: 46px; padding: 11px 14px; font: inherit; color: var(--ink); background: #fff;
+  border: 1px solid #b0b0b0; border-radius: var(--radius-sm);
 }
 .reg-input:focus-visible, .reg-opt input:focus-visible, .reg-check input:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
 .reg-input[aria-invalid="true"] { border-color: #b3261e; }

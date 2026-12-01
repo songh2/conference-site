@@ -13,7 +13,9 @@ import * as D from './design.js';
 const DRAFT_KEY = 'conf-builder:draft';
 const REPO = 'https://github.com/songh2/conference-site';
 const MODE_KEY = 'conf-builder:mode';
-const state = { data: null, mode: 'wizard', tab: 'wiz-basic', previewHash: '#home', openSet: new Set(), themes: [], check: null, savedAt: null, aiResult: null, device: 'pc' };
+const SPLIT_KEY = 'conf-builder:split';
+const ICON_CHECK_ORB = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+const state = { data: null, mode: 'wizard', tab: 'wiz-basic', previewHash: '#home', openSet: new Set(), themes: [], check: null, savedAt: null, aiResult: null, device: 'pc', split: 'even', navFilter: '' };
 const $ = (sel) => document.querySelector(sel);
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const tl = (o) => (o && typeof o === 'object' ? (o.ko || o.en || '') : (o || ''));
@@ -111,6 +113,17 @@ function setData(d, why) {
 }
 
 // ---------------------------------------------------------------- 화면 틀 · 모드 전환
+function setSplit(mode) {
+  if (!['edit', 'even', 'preview'].includes(mode)) return;
+  state.split = mode;
+  const lay = $('#workspace-layout');
+  if (lay) lay.setAttribute('data-split', mode);
+  document.querySelectorAll('[data-split-btn]').forEach((b) => {
+    b.setAttribute('aria-pressed', b.getAttribute('data-split-btn') === mode ? 'true' : 'false');
+  });
+  try { localStorage.setItem(SPLIT_KEY, mode); } catch (e) { /* ignore */ }
+}
+
 function wireChrome() {
   $('#dev-pc').addEventListener('click', () => setDevice('pc'));
   $('#dev-mobile').addEventListener('click', () => setDevice('mobile'));
@@ -118,7 +131,13 @@ function wireChrome() {
   $('#reload-preview').addEventListener('click', () => refreshPreview(true));
   $('#btn-zip').addEventListener('click', downloadZip);
   $('#btn-save').addEventListener('click', downloadOriginal);
-  $('#toggle-preview').addEventListener('click', () => document.body.classList.toggle('show-preview'));
+  const tp = $('#toggle-preview');
+  if (tp) {
+    tp.addEventListener('click', () => {
+      const on = document.body.classList.toggle('show-preview');
+      tp.textContent = on ? '편집 화면으로 돌아가기' : '실시간 미리보기 열기';
+    });
+  }
   const mw = $('#mode-wizard');
   const mf = $('#mode-full');
   if (mw) mw.addEventListener('click', () => setMode('wizard'));
@@ -126,6 +145,13 @@ function wireChrome() {
   document.querySelectorAll('#preview-tabs button[data-pv-tab]').forEach((b) => {
     b.addEventListener('click', () => navigatePreview(b.getAttribute('data-pv-tab')));
   });
+  document.querySelectorAll('[data-split-btn]').forEach((b) => {
+    b.addEventListener('click', () => setSplit(b.getAttribute('data-split-btn')));
+  });
+  try {
+    const savedSplit = localStorage.getItem(SPLIT_KEY);
+    if (savedSplit) setSplit(savedSplit);
+  } catch (e) { /* ignore */ }
   $('#panel').addEventListener('focusin', (e) => {
     const holder = e.target && e.target.closest ? e.target.closest('[data-path]') : null;
     if (holder) syncPreviewForPath(holder.getAttribute('data-path'));
@@ -208,27 +234,122 @@ function renderNav() {
     return;
   }
   nav.appendChild(h('div', { class: 'nav-cap', text: '전체 편집 (12개 탭)' }));
-  for (const t of TABS) {
-    const b = h('button', { type: 'button', class: 'tab' + (t.id === state.tab ? ' on' : ''), 'aria-current': t.id === state.tab ? 'page' : null, onclick: () => { state.tab = t.id; state.openSet.clear(); renderNav(); renderTab(); $('#panel').scrollTop = 0; } }, [h('span', { class: 'ti', text: t.icon }), h('span', { text: t.title })]);
-    if (t.id === 'export' && state.check) {
-      const n = state.check.errors.length;
-      const w = state.check.warnings.length;
-      if (n) b.appendChild(h('span', { class: 'badge bad', text: String(n) }));
-      else if (w) b.appendChild(h('span', { class: 'badge warn', text: String(w) }));
-      else b.appendChild(h('span', { class: 'badge ok', text: '✓' }));
+  const filterInput = h('input', {
+    type: 'search',
+    class: 'nav-filter-input',
+    placeholder: '탭 빠른 찾기 (예: 등록, 포스터)',
+    value: state.navFilter || '',
+    'aria-label': '탭 빠른 찾기',
+  });
+  const listBox = h('div', { class: 'nav-tab-list' });
+  const paintTabs = () => {
+    listBox.innerHTML = '';
+    const q = (state.navFilter || '').trim().toLowerCase();
+    for (const t of TABS) {
+      if (q && !t.title.toLowerCase().includes(q) && !t.id.toLowerCase().includes(q)) continue;
+      const b = h('button', { type: 'button', class: 'tab' + (t.id === state.tab ? ' on' : ''), 'aria-current': t.id === state.tab ? 'page' : null, onclick: () => { state.tab = t.id; state.openSet.clear(); renderNav(); renderTab(); $('#panel').scrollTop = 0; } }, [h('span', { class: 'ti', text: t.icon }), h('span', { text: t.title })]);
+      if (t.id === 'export' && state.check) {
+        const n = state.check.errors.length;
+        const w = state.check.warnings.length;
+        if (n) b.appendChild(h('span', { class: 'badge bad', text: String(n) }));
+        else if (w) b.appendChild(h('span', { class: 'badge warn', text: String(w) }));
+        else b.appendChild(h('span', { class: 'badge ok', text: '✓' }));
+      }
+      listBox.appendChild(b);
     }
-    nav.appendChild(b);
-  }
+  };
+  filterInput.addEventListener('input', () => { state.navFilter = filterInput.value; paintTabs(); });
+  nav.appendChild(h('div', { class: 'nav-filter-wrap' }, [filterInput]));
+  paintTabs();
+  nav.appendChild(listBox);
   nav.appendChild(h('div', { class: 'nav-switch' }, [
     h('button', { type: 'button', text: '← 초보자용 4단계 안내로 보기', onclick: () => setMode('wizard') }),
   ]));
 }
+
+function quickPillSummary() {
+  const d = state.data || {};
+  const title = (tl(d.title) || '').replace(/\s+/g, ' ').trim();
+  const venue = (tl(d.venue && d.venue.name) || '').trim();
+  const whereVal = [title, venue].filter(Boolean).join(' · ') || '행사명과 장소 입력하기';
+  const dates = d.dates || {};
+  const whenVal = dates.start ? (dates.end && dates.end !== dates.start ? `${dates.start} ~ ${dates.end}` : dates.start) : '시작일과 종료일 선택하기';
+  const spCount = (d.speakers || []).filter((s) => s && tl(s.name).trim()).length;
+  const dayCount = (d.program || []).length;
+  const whoVal = (spCount || dayCount) ? `연사 ${spCount}명 · 일정 ${dayCount}일` : '연사와 시간표 채우기';
+  return {
+    whereVal, whereFilled: !!(title || venue),
+    whenVal, whenFilled: !!dates.start,
+    whoVal, whoFilled: !!(spCount || dayCount),
+  };
+}
+
+function renderQuickPillBar() {
+  const s = quickPillSummary();
+  return h('div', { class: 'quick-pill-bar', id: 'quick-pill-bar', role: 'region', 'aria-label': '행사 핵심 정보 요약 및 바로가기' }, [
+    h('button', { type: 'button', class: 'qp-seg', title: '행사명 및 장소 입력칸으로 바로 이동', onclick: () => jumpToPath('title') }, [
+      h('span', { class: 'qp-lbl', text: '행사 · 장소' }),
+      h('span', { class: 'qp-val' + (s.whereFilled ? ' filled' : ''), 'data-qp': 'where', text: s.whereVal }),
+    ]),
+    h('button', { type: 'button', class: 'qp-seg', title: '행사 일시 입력칸으로 바로 이동', onclick: () => jumpToPath('dates.start') }, [
+      h('span', { class: 'qp-lbl', text: '일시' }),
+      h('span', { class: 'qp-val' + (s.whenFilled ? ' filled' : ''), 'data-qp': 'when', text: s.whenVal }),
+    ]),
+    h('button', { type: 'button', class: 'qp-seg', title: '일정 및 연사 단계로 바로 이동', onclick: () => { state.tab = state.mode === 'wizard' ? 'wiz-schedule' : 'program'; renderNav(); renderTab(); $('#panel').scrollTop = 0; } }, [
+      h('span', { class: 'qp-lbl', text: '연사 · 시간표' }),
+      h('span', { class: 'qp-val' + (s.whoFilled ? ' filled' : ''), 'data-qp': 'who', text: s.whoVal }),
+    ]),
+    h('button', { type: 'button', class: 'qp-orb', title: '자동 점검 및 배포 화면으로 이동', 'aria-label': '자동 점검 및 배포 화면으로 이동', html: ICON_CHECK_ORB, onclick: () => { state.tab = state.mode === 'wizard' ? 'wiz-finish' : 'export'; renderNav(); renderTab(); $('#panel').scrollTop = 0; } }),
+  ]);
+}
+
+function refreshQuickPillBar() {
+  const bar = $('#quick-pill-bar');
+  if (!bar) return;
+  const s = quickPillSummary();
+  const setSeg = (key, val, filled) => {
+    const el = bar.querySelector(`[data-qp="${key}"]`);
+    if (!el) return;
+    el.textContent = val;
+    el.className = 'qp-val' + (filled ? ' filled' : '');
+  };
+  setSeg('where', s.whereVal, s.whereFilled);
+  setSeg('when', s.whenVal, s.whenFilled);
+  setSeg('who', s.whoVal, s.whoFilled);
+}
+
+function designSpecBanner() {
+  const isAirbnb = state.data && state.data.theme === 'airbnb';
+  return h('div', { class: 'design-spec-card' }, [
+    h('div', { class: 'design-spec-copy' }, [
+      h('b', { text: 'DESIGN.md 및 프론트엔드 디자인 스킬 내장' }),
+      h('span', { text: '순백 배경과 둥근 카드, 단일 코랄 포인트 배색을 홈페이지에 바로 적용하거나 아래 AI 디자인 추천에서 함께 활용할 수 있습니다.' }),
+    ]),
+    h('div', { class: 'design-spec-actions' }, [
+      h('button', {
+        type: 'button',
+        class: isAirbnb ? 'btn-sm ghost' : 'btn-sm',
+        text: isAirbnb ? '에어비앤비 웜 화이트 적용됨 ✓' : '에어비앤비 웜 화이트 바로 적용',
+        onclick: () => {
+          state.data.theme = 'airbnb';
+          saveNow();
+          renderNav(); renderTab();
+          refreshPreview(); refreshCheck();
+          toast('에어비앤비 웜 화이트(DESIGN.md) 배색을 홈페이지에 적용했습니다.');
+        },
+      }),
+      h('a', { class: 'btn-sm ghost', href: 'DESIGN.md', target: '_blank', rel: 'noopener', style: 'text-decoration:none;display:inline-flex;align-items:center;', text: 'DESIGN.md 보기 ↗' }),
+    ]),
+  ]);
+}
+
 function ctx() {
   return { root: () => state.data, mode: state.mode, openSet: state.openSet, themes: state.themes, changed };
 }
 function changed(path, opts) {
   if (Array.isArray(path) && path.length) syncPreviewForPath(path.join('.'));
   saveDraft();
+  refreshQuickPillBar();
   schedulePreview(); scheduleCheck();
   if (state.mode === 'wizard') renderNav();
   if (opts && opts.structure) { const p = $('#panel'); const top = p.scrollTop; renderTab(); p.scrollTop = top; }
@@ -248,6 +369,7 @@ function renderTab() {
   syncPreviewForTab(tab.id);
   const panel = $('#panel');
   panel.innerHTML = '';
+  panel.appendChild(renderQuickPillBar());
   if (state.mode === 'wizard') {
     const dots = h('span', { class: 'wiz-dots', 'aria-hidden': 'true' }, WIZARD_STEPS.map((s) => h('i', { class: s.step < tab.step ? 'done' : (s.step === tab.step ? 'cur' : '') })));
     panel.appendChild(h('div', { class: 'wiz-head' }, [
@@ -255,9 +377,11 @@ function renderTab() {
       h('h2', { class: 'panel-title', text: `${tab.step}. ${tab.title}` }),
       tab.lead ? h('p', { class: 'lead', text: tab.lead }) : null,
     ]));
+    if (tab.id === 'wiz-theme') panel.appendChild(designSpecBanner());
     if (tab.customTop && CUSTOM[tab.customTop]) panel.appendChild(CUSTOM[tab.customTop]());
   } else {
     panel.appendChild(h('h2', { class: 'panel-title', text: tab.title }));
+    if (tab.id === 'design') panel.appendChild(designSpecBanner());
     if (tab.id === 'program') {
       panel.appendChild(scheduleDateBar());
       panel.appendChild(renderPasteHelper({ mode: 'program', getRoot: () => state.data, onApplied: onPasteApplied, toast }));

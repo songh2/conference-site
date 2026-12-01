@@ -9,6 +9,7 @@
 | `craft/typography-hierarchy.md` | 시선이 들어가는 곳 하나, 단계 사이의 대비, 정보 흐름 |
 | `craft/color.md` | 배색 구조(중성색 70–90%, 강조색 1개), 강조색 남용 금지, 대비 기준 |
 | `craft/anti-ai-slop.md` | "AI 가 만든 티" 나는 패턴 금지(흔한 보라 계열, 이모지 아이콘, 지어낸 수치·문구 등) |
+| `craft/gemini-frontend-design.md` | `DESIGN.md` 기반 표면·단일 강조색·3단계 본문 위계·중첩 박스 배제·모션 규율 (Apache-2.0) |
 
 ## 출처와 라이선스
 

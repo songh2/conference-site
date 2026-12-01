@@ -7,16 +7,17 @@
 // AI 가 만든 HTML 은 그대로 믿지 않는다: 스크립트·외부 주소를 지우고(sanitize), 자료에 없는 글을 찾아 경고한다(factCheck).
 
 export const STYLES = [
-  { id: 'auto', name: '자동 — 행사 성격에 맞게 AI 가 고름', text: 'Choose the direction that best fits this academic event. Prefer a confident, typographic poster over decoration.' },
-  { id: 'swiss', name: '스위스 타이포그래피 — 격자, 큰 산세리프 제목, 비대칭', text: 'International Typographic Style: a strict modular grid, a very large sans-serif title (Noto Sans KR, heavy weight), asymmetric composition, flush-left ragged-right text, thin rules, one strong accent colour, lots of structured white space.' },
-  { id: 'editorial', name: '에디토리얼 — 학술지·잡지처럼 세리프 제목, 넓은 여백', text: 'Editorial / journal cover: serif display title (Noto Serif KR), calm paper-like background, generous margins, hairline rules, small-caps labels, a refined two-column information area.' },
-  { id: 'geometric', name: '수학·기하 무늬 — 선·원·격자로 만든 추상 그래픽', text: 'Mathematical geometry: an abstract inline-SVG graphic built from lines, circles, lattices, curves or tilings that suggests mathematics/science (no formulas as text unless they are in the facts), high contrast, the graphic occupying 30–45% of the poster.' },
-  { id: 'bold', name: '강렬한 색면 — 큰 제목이 화면을 채움', text: 'Bold poster: oversized title filling the width, large flat colour fields, a diagonal or off-axis element, strong figure-ground contrast. Still only one accent colour.' },
-  { id: 'minimal', name: '미니멀 — 밝은 바탕, 넓은 여백, 강조색 하나', text: 'Minimal: light background, very generous white space, restrained type sizes except the title, one accent colour used at most twice, precise alignment.' },
-  { id: 'classic', name: '단정한 학술 행사 — 중앙 정렬, 얇은 테두리', text: 'Classic academic: centred symmetric layout, thin framing border, serif title, clear date/venue block, programme in a tidy table. Dignified, institutional.' },
+  { id: 'auto', name: '자동 · 행사 성격에 맞게 AI 가 추천', text: 'Choose the direction that best fits this academic event. Prefer a confident, typographic composition over decoration.' },
+  { id: 'airbnb', name: '에어비앤비 웜 캔버스 · 순백 배경, 둥근 카드, 단일 코랄 포인트 (DESIGN.md)', text: 'Airbnb-inspired warm human-centred layout (DESIGN.md): pure white #ffffff canvas, soft #f7f7f7 secondary surfaces, crisp #222222 ink typography at modest 600-700 weights, 14px-20px soft rounded cards, 1px #dddddd hairlines, generous breathing room, and a single vivid Rausch coral (#ff385c / #d70466) focal highlight used at most once or twice.' },
+  { id: 'swiss', name: '스위스 타이포그래피 · 격자, 큰 산세리프 제목, 비대칭', text: 'International Typographic Style: a strict modular grid, a very large sans-serif title (Noto Sans KR, heavy weight), asymmetric composition, flush-left ragged-right text, thin rules, one strong accent colour, lots of structured white space.' },
+  { id: 'editorial', name: '에디토리얼 · 학술지·잡지처럼 세리프 제목, 넓은 여백', text: 'Editorial / journal cover: serif display title (Noto Serif KR), calm paper-like background, generous margins, hairline rules, small-caps labels, a refined two-column information area.' },
+  { id: 'geometric', name: '수학·기하 무늬 · 선·원·격자로 만든 추상 그래픽', text: 'Mathematical geometry: an abstract inline-SVG graphic built from lines, circles, lattices, curves or tilings that suggests mathematics/science (no formulas as text unless they are in the facts), high contrast, the graphic occupying 30-45% of the poster.' },
+  { id: 'bold', name: '강렬한 색면 · 큰 제목이 화면을 채움', text: 'Bold poster: oversized title filling the width, large flat colour fields, a diagonal or off-axis element, strong figure-ground contrast. Still only one accent colour.' },
+  { id: 'minimal', name: '미니멀 · 밝은 바탕, 넓은 여백, 강조색 하나', text: 'Minimal: light background, very generous white space, restrained type sizes except the title, one accent colour used at most twice, precise alignment.' },
+  { id: 'classic', name: '단정한 학술 행사 · 중앙 정렬, 얇은 테두리', text: 'Classic academic: centred symmetric layout, thin framing border, serif title, clear date/venue block, programme in a tidy table. Dignified, institutional.' },
 ];
 
-const CRAFT_FILES = ['typography', 'typography-hierarchy', 'color', 'anti-ai-slop'];
+const CRAFT_FILES = ['typography', 'typography-hierarchy', 'color', 'anti-ai-slop', 'gemini-frontend-design'];
 let craftCache = null;
 export async function loadCraft() {
   if (craftCache) return craftCache;

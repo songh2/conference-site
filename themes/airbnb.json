@@ -1,0 +1,33 @@
+{
+  "id": "airbnb",
+  "name": {
+    "ko": "에어비앤비 웜 화이트 (코랄 포인트)",
+    "en": "Airbnb Warm Canvas (Rausch Coral)"
+  },
+  "status": "generic",
+  "source": "DESIGN.md (airbnb.co.kr 디자인 분석 기반 범용 배색 — WCAG AA 4.5:1 명도 대비 충족)",
+  "note": {
+    "ko": "순백색 바닥과 둥근 카드, 단일 코랄 포인트로 친근하고 가독성이 높습니다.",
+    "en": "Clean white canvas, soft rounded cards, and a single warm coral CTA."
+  },
+  "vars": {
+    "--bg": "#ffffff",
+    "--surface": "#ffffff",
+    "--soft": "#f7f7f7",
+    "--line": "#dddddd",
+    "--ink": "#222222",
+    "--ink-soft": "#3f3f3f",
+    "--muted": "#6a6a6a",
+    "--primary": "#c80d3a",
+    "--primary-deep": "#222222",
+    "--hero-end": "#92174d",
+    "--accent": "#d70466",
+    "--accent-ink": "#ffffff",
+    "--accent-hover": "#e00b41",
+    "--accent-soft": "#fff0f3",
+    "--radius": "14px",
+    "--radius-sm": "8px",
+    "--font-head": "\"Pretendard\", \"Apple SD Gothic Neo\", \"Noto Sans KR\", -apple-system, system-ui, sans-serif"
+  },
+  "group": "generic"
+}
