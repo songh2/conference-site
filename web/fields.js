@@ -6,13 +6,39 @@
 const KIND = [['talk', '강연'], ['registration', '등록'], ['break', '휴식'], ['meal', '식사'], ['social', '만찬·친교'], ['meeting', '회의'], ['other', '기타']];
 const ROUTE_ICONS = [['subway', '지하철'], ['bus', '버스'], ['taxi', '택시'], ['plane', '공항·비행기'], ['walk', '도보'], ['pin', '기타 (위치 핀)']];
 const ROUTE_ICON_LABEL = Object.fromEntries(ROUTE_ICONS);
+export const WEB_STYLES = [
+  ['default', '기본 4탭 표준형 (홈·프로그램·등록·오시는 길)'],
+  ['kias-symposia', '완성형 샘플 1 · KIAS 심포지엄 다크 배너형'],
+  ['fomas-editorial', '완성형 샘플 2 · FoMAS 에디토리얼 매거진형'],
+  ['fepw-international', '완성형 샘플 3 · 국제 워크숍 스플릿 히어로형'],
+  ['qisk-society', '완성형 샘플 4 · 정기학술대회 포털·트랙형'],
+  ['husnu-monograph', '완성형 샘플 5 · 공동 심포지엄 모노그래프형'],
+  ['dgt-modern', '완성형 샘플 6 · 현대 기하·역학 테셀레이션형'],
+];
+
 export const POSTER_LAYOUTS = [
-  ['auto', '자동'],
-  ['program', '일정표형'],
-  ['speakers', '연사형'],
-  ['lecture', '강연형'],
-  ['photo', '사진형'],
-  ['classic', '명단형 (흰 바탕·국제 워크숍)'],
+  ['auto', '자동 추천'],
+  ['qisk-landmark', '학술 샘플 1 · 정기학술대회 랜드마크형'],
+  ['husnu-watercolor', '학술 샘플 2 · 공동 심포지엄 수채 일러스트형'],
+  ['cm2la-colloquium', '학술 샘플 3 · 4강 콜로키움 카드 그리드형'],
+  ['kias-blueprint', '학술 샘플 4 · 대중강연 가로형 블루프린트'],
+  ['minds-orbit', '학술 샘플 5 · 다크 궤도 & 신청·안내 이중 QR형'],
+  ['society-plenary', '학술 샘플 6 · 기조·수상 강연 인물 그리드형'],
+  ['dgt-tessellation', '학술 샘플 7 · 테셀레이션 아트워크 명단형'],
+  ['program', '기본 · 일정표형'],
+  ['speakers', '기본 · 연사형'],
+  ['lecture', '기본 · 강연형 (1인)'],
+  ['photo', '기본 · 사진형'],
+  ['classic', '기본 · 명단형 (흰 바탕·국제 워크숍)'],
+];
+
+export const POSTER_SIZES = [
+  ['A2', 'A2 (420×594mm · 학회 표준)'],
+  ['A1', 'A1 (594×841mm · 대형 현수막/입간판)'],
+  ['A3', 'A3 (297×420mm · 게시판용)'],
+  ['A4', 'A4 (210×297mm · 공문 첨부용)'],
+  ['WIDE_PRINT', '가로형 와이드 인쇄 (420×221mm · 대중강연 4번 권장)'],
+  ['WIDE_WEB', '가로형 웹 배너 (1600×840px 비율)'],
 ];
 
 const tl = (o) => (o && typeof o === 'object' ? (o.ko || o.en || '') : (o || ''));
@@ -142,7 +168,10 @@ export const TABS = [
           { type: 'bitext', key: 'abstract', label: '초록', help: '요약하지 말고 원문 그대로 적으세요. 수식은 $...$, $$...$$' },
           { type: 'text', key: 'url', label: '홈페이지', placeholder: 'https://' },
           { type: 'text', key: 'email', label: '이메일', help: '공개 홈페이지에서는 자동으로 수집 방지 처리됩니다.' },
-          { type: 'asset', key: 'photo', label: '사진 (포스터 강연형)', accept: 'image/*', dir: 'speakers', nameFrom: 'id', help: '본인 동의를 받은 사진만 올리세요. 세로 4:5 권장.' },
+          { type: 'asset', key: 'photo', label: '사진 (포스터 3:4 크롭 미리보기)', accept: 'image/*', dir: 'speakers', nameFrom: 'id', crop34: true, help: '본인 동의를 받은 사진만 올리세요. 위치 메타데이터(EXIF/GPS)는 공개 배포 시 자동 제거됩니다.' },
+          { type: 'select', key: 'photo_focus', label: '사진 3:4 크롭 위치 조정', options: [['center', '가운데 맞춤 (기본)'], ['top', '위쪽 맞춤 (인물 머리 여백)'], ['bottom', '아래쪽 맞춤']] },
+          { type: 'check', key: 'portrait_consent', label: '본인 초상권(웹·인쇄 포스터) 이용 동의를 확인했습니다' },
+          { type: 'text', key: 'photo_credit', label: '촬영자·출처 이용 허락 기록 (권리 대장용)', placeholder: '예: 본인 제공 (2026-12 확인)' },
           { type: 'slides', key: 'slides', label: '발표자료' },
         ],
       },
@@ -193,7 +222,7 @@ export const TABS = [
     id: 'registration', title: '등록', icon: '⑥', custom: 'registration', fields: [
       {
         type: 'group', key: 'registration', label: '사전등록', fields: [
-          { type: 'select', key: 'status', label: '접수 상태', options: [['auto', '자동 (마감일·행사일로 판단)'], ['open', '접수 중'], ['soon', '준비 중'], ['closed', '마감']] },
+          { type: 'select', key: 'status', label: '접수 상태', options: [['auto', '자동 (마감일·행사일로 판단)'], ['open', '접수 중'], ['soon', '준비 중'], ['closed', '마감'], ['not_required', '별도 사전등록 없음 (현장 참석)']] },
           { type: 'date', key: 'deadline', label: '마감일', help: '지나면 자동으로 "마감"이 표시됩니다.' },
           { type: 'bi', key: 'deadline_display', label: '마감 표시 문구 (선택)', placeholder: '1월 31일(일) 자정' },
           { type: 'bi', key: 'fee', label: '등록비', placeholder: '무료 / Free' },
@@ -220,7 +249,9 @@ export const TABS = [
   },
   {
     id: 'design', title: '디자인', icon: '⑦', fields: [
-      { type: 'theme', key: 'theme', label: '배색 (단과대학 테마)' },
+      { type: 'select', key: 'web_style', label: '완성형 홈페이지 샘플 레이아웃 (6종 + 기본형)', options: WEB_STYLES, help: '입력한 행사 정보는 그대로 유지되며 홈페이지 전체 조판·구성만 고른 샘플로 바뀝니다.' },
+      { type: 'check', key: 'calendar_ics', label: '일정 캘린더 파일(assets/conference.ics) 함께 생성·배포' },
+      { type: 'theme', key: 'theme', label: '보조 배색 (기본 4탭형 및 포스터 테마)' },
       {
         type: 'group', key: 'hero', label: '대표 사진 (첫 화면 배경)', fields: [
           { type: 'asset', key: 'image', label: '사진', accept: 'image/*', fixedName: 'hero' },
@@ -275,7 +306,10 @@ export const TABS = [
       {
         type: 'group', key: 'poster', label: '포스터 기본 설정 (conference.json 에 저장)', fields: [
           { type: 'select', key: 'layout', label: '기본 배치', options: POSTER_LAYOUTS, help: '명단형(classic)은 흰 바탕에 큰 제목과 연사 명단을 담는 국제 워크숍 스타일입니다.' },
-          { type: 'select', key: 'size', label: '기본 크기', options: [['A2', 'A2 (420×594mm)'], ['A1', 'A1 (594×841mm)'], ['A3', 'A3 (297×420mm)'], ['A4', 'A4 (210×297mm)']] },
+          { type: 'select', key: 'size', label: '기본 크기', options: POSTER_SIZES },
+          { type: 'select', key: 'bleed_mm', label: '인쇄소 재단 여백(도련 · Crop Marks)', options: [[0, '없음 (가정·사무실 프린터/웹 게시용)'], [3, '+3mm 도련 및 재단선 표시 (인쇄소 발주용)']] },
+          { type: 'select', key: 'overflow_mode', label: '연사·강연 수 슬롯 초과 처리', options: [['hold', '권장 슬롯 초과 시 인쇄 보류 경고'], ['curated_with_full_qr', '대표 연사만 인쇄 + 전체 일정 QR 안내 문구 표시']] },
+          { type: 'text', key: 'registration_url', label: '사전등록 신청 전용 QR 주소 (안내 QR과 분리 시)', help: '비워 두면 등록 탭의 외부 신청서 링크(구글폼 viewform 등)를 신청 QR로 쓰고, 홈페이지 주소(site_url)를 안내 QR로 분리합니다.' },
           { type: 'select', key: 'lang', label: '언어', options: [['both', '한국어 + 영어'], ['ko', '한국어'], ['en', 'English']] },
           { type: 'bi', key: 'headline', label: '포스터 제목 (선택)', multiline: true, help: '행사명과 다르게 쓰거나 줄을 직접 나눌 때 적습니다. 짝수 줄은 강조색으로 표시됩니다.' },
           { type: 'bi', key: 'kicker', label: '제목 위 문구 (선택)' },
@@ -412,7 +446,7 @@ export const WIZARD_STEPS = [
       },
       {
         type: 'group', key: 'registration', label: '사전등록 안내 추가 (선택 — 마감일·등록비·외부 신청 링크)', collapsible: true, fields: [
-          { type: 'select', key: 'status', label: '접수 상태', options: [['auto', '자동 (마감일·행사일로 판단)'], ['open', '접수 중'], ['soon', '준비 중'], ['closed', '마감']] },
+          { type: 'select', key: 'status', label: '접수 상태', options: [['auto', '자동 (마감일·행사일로 판단)'], ['open', '접수 중'], ['soon', '준비 중'], ['closed', '마감'], ['not_required', '별도 사전등록 없음 (현장 참석)']] },
           { type: 'date', key: 'deadline', label: '사전등록 마감일' },
           { type: 'bi', key: 'fee', label: '등록비 안내', placeholder: '무료 / Free' },
           { type: 'text', key: 'form_url', label: '외부 신청 양식 주소 (구글폼 등, 선택)', placeholder: '온라인 신청서 웹 주소', help: '외부 구글폼 대신 홈페이지 안에서 바로 접수받아 구글 시트에 자동 기록하려면 4단계(결과물·배포)의 "구글 시트 자동 접수 연결 가이드"를 이용하세요.' },
@@ -449,7 +483,10 @@ export const WIZARD_STEPS = [
             type: 'group', key: null, id: 'sp-extra', label: '발표자료·사진·연락처·연결기호 (선택)', collapsible: true, ignoreFilled: true, fields: [
               { type: 'bi', key: 'group', label: '강연 구분 (포스터 연사형용, 선택)', placeholder: '기조강연 / Plenary Lecture' },
               { type: 'slides', key: 'slides', label: '발표자료 파일 (PDF 등)' },
-              { type: 'asset', key: 'photo', label: '연사 사진 (포스터 강연형용, 본인 동의 필수)', accept: 'image/*', dir: 'speakers', nameFrom: 'id' },
+              { type: 'asset', key: 'photo', label: '연사 사진 (3:4 크롭 미리보기 · 본인 동의 필수)', accept: 'image/*', dir: 'speakers', nameFrom: 'id', crop34: true },
+              { type: 'select', key: 'photo_focus', label: '사진 3:4 크롭 초점 위치', options: [['center', '가운데 맞춤 (기본)'], ['top', '위쪽 맞춤 (머리 여백)'], ['bottom', '아래쪽 맞춤']] },
+              { type: 'check', key: 'portrait_consent', label: '본인 초상 이용 동의 확인됨' },
+              { type: 'text', key: 'photo_credit', label: '촬영자·출처 허락 기록 (비공개 권리 대장용)' },
               { type: 'text', key: 'url', label: '개인 홈페이지 주소 (선택)' },
               { type: 'text', key: 'email', label: '이메일 (공개 시 자동 보호됨, 선택)' },
               { type: 'text', key: 'id', label: '연사 고유 기호 (자동 생성됨)', required: true, help: '연사 이름을 적으면 자동으로 채워지므로 보통 고칠 필요가 없습니다(영문 소문자·숫자·하이픈).' },
@@ -487,12 +524,14 @@ export const WIZARD_STEPS = [
     id: 'wiz-theme',
     step: 3,
     icon: '3',
-    title: '단과대학 배색',
-    sub: '대학 색상·대표 사진·로고',
-    lead: '우리 단과대학이나 기관에 어울리는 배색 카드를 고르면 홈페이지와 인쇄용 포스터 색상이 함께 바뀝니다.',
+    title: '샘플 디자인 선택',
+    sub: '완성형 홈페이지 6종 · 배색',
+    lead: '디자인을 몰라도 실제 학회 수준의 완성형 홈페이지 샘플 6종(또는 기본 4탭형) 중 마음에 드는 구성을 고르기만 하면 입력하신 행사 정보로 즉시 완성됩니다.',
     custom: 'wizTheme',
     fields: [
-      { type: 'theme', key: 'theme', label: '단과대학·기관 배색 고르기' },
+      { type: 'select', key: 'web_style', label: '완성형 홈페이지 샘플 고르기 (데이터 덮어쓰기 없음)', options: WEB_STYLES, help: '샘플을 바꿔도 1·2단계에서 입력한 행사명·일시·연사 데이터는 절대 지워지지 않습니다.' },
+      { type: 'check', key: 'calendar_ics', label: '캘린더 일정 추가 파일(.ics) 자동 포함' },
+      { type: 'theme', key: 'theme', label: '보조 배색 (기본 4탭형·기본 포스터용, 선택)' },
       {
         type: 'group', key: 'hero', label: '첫 화면 배경 사진 (선택 — 없어도 배색만으로 깔끔하게 나옵니다)', collapsible: true, fields: [
           { type: 'asset', key: 'image', label: '배경 사진 파일', accept: 'image/*', fixedName: 'hero', help: '직접 찍었거나 저작권·사용 권한이 확인된 사진만 올리세요.' },

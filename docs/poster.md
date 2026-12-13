@@ -169,3 +169,10 @@ python3 scripts/export_open_design.py --brief sites/<slug>      # → dist/<slug
 - 수식(`$...$`)은 KaTeX 를 인터넷에서 불러와 그립니다. 오프라인에서 만들면 수식이 글자 그대로 남고 안내가 나옵니다.
 - 배치는 다섯 가지 틀 안에서 자동으로 조정됩니다. 글자 위치를 손으로 옮기는 편집 기능은 없습니다(그런 작업은 6절의 도구나 디자이너 몫).
 - 인쇄 색은 화면 색(RGB)으로 지정됩니다. 기관 전용색(Pantone)과 똑같이 맞춰야 하는 인쇄물은 인쇄소에 색 견본 확인을 요청하세요.
+
+## 8. v2.0 추가 기능 — 완성형 학술 포스터 샘플 7종 및 인쇄 프리플라이트
+
+- **학술 포스터 완성형 샘플 7종** (`poster.layout`): 기존 5종(`program`, `speakers`, `lecture`, `photo`, `classic`)에 더해 실제 국내외 수학·물리·통계 학회 조판 밀도를 반영한 `qisk-landmark`(학회 랜드마크형), `husnu-watercolor`(캠퍼스 수채화·2단 심포지엄형), `cm2la-colloquium`(2×2 콜로키움 연사 카드형), `kias-blueprint`(와이드 블루프린트 대중강연형), `minds-orbit`(다크 오빗 등록·안내 이중 QR형), `society-plenary`(정기학술대회 기조·수상자 격자형), `dgt-tessellation`(국제 워크숍 아트 포스터형)을 같은 `conference.json` 한 벌에서 바로 고를 수 있습니다.
+- **확장 용지 규격 및 +3mm 재단선(도련)**: `A1`·`A2`·`A3`·`A4` 외에 와이드 인쇄용 `WIDE_PRINT`(420×221mm)와 웹 배너용 `WIDE_WEB`(423×222mm / 1600×840px)을 지원하며, `poster.bleed_mm: 3` 을 지정하면 상하좌우 +3mm 도련과 네 모서리 벡터 재단선(crop marks)이 자동 추가됩니다.
+- **이중 QR 분리 및 4모듈 여백(Quiet Zone)**: 홈페이지 안내용 QR(`site_url` 또는 `poster.url`)과 참가 등록용 QR(`registration.form_url` 또는 `poster.registration_url`)을 분리해 생성하며, 어두운 배경 위에서도 항상 흰 바탕 4모듈(`border=4`) 이상 여백을 확보합니다. 관리자 편집용 `/edit` 주소는 사고 방지를 위해 자동 차단됩니다.
+- **프리플라이트 점검 및 넘침 보류**: 사진 실효 해상도(권장 250 PPI 이상, 150 PPI 미만 경고)와 샘플별 연사·일정 슬롯 한도를 자동 점검합니다. 슬롯을 초과하면 `poster.overflow_mode` 가 `curated_with_full_qr`("대표 연사만 싣고 전체 일정은 QR 안내" 동의)로 지정되기 전까지 최종본 확정을 보류해 글자가 잘리는 인쇄 사고를 막습니다.

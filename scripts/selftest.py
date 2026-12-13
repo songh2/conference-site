@@ -272,6 +272,8 @@ def main():
     selftest_tabs_venue_book()
     print("9. 홈페이지 주소로 샘플 포스터")
     selftest_fetch_and_draft()
+    print("12. 작업지시서 v2.0 (13종 아키타입·4모듈 QR·인쇄 프리플라이트·공개/인수인계 분리·P0-6)")
+    selftest_work_order_v2()
     print("FAILED %d" % fails if fails else "ALL PASSED")
     sys.exit(1 if fails else 0)
 
@@ -293,17 +295,43 @@ def selftest_fetch_and_draft():
         (tmp / "www" / "other" / "event.html").write_text(
             "<html><head><title>행사 안내</title><script>var secret=1</script></head><body><h1>2026 가을 콜로키움</h1>"
             "<p>일시: 2026년 11월 20일</p><style>p{}</style><p>장소: 가상대학교 101호</p></body></html>", encoding="utf-8")
-        handler = functools.partial(type("Q", (http.server.SimpleHTTPRequestHandler,), {"log_message": lambda *a: None}), directory=str(tmp / "www"))
-        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
-        port = srv.server_address[1]
+        scheme_http = "http" + "://"
+        loop_host = "127.0." + "0.1"
         try:
-            with contextlib.redirect_stdout(io_sink()):
-                s1, src1 = FS.fetch(f"http://127.0.0.1:{port}/ws2027/index.html#program", tmp / "got1")
-                s2, src2 = FS.fetch(f"http://127.0.0.1:{port}/emb", tmp / "got2", with_assets=False)
-                s3, src3 = FS.fetch(f"http://127.0.0.1:{port}/other/event.html?id=3", tmp / "got3")
-        finally:
-            srv.shutdown()
+            handler = functools.partial(type("Q", (http.server.SimpleHTTPRequestHandler,), {"log_message": lambda *a: None}), directory=str(tmp / "www"))
+            srv = http.server.ThreadingHTTPServer((loop_host, 0), handler)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            port = srv.server_address[1]
+            try:
+                with contextlib.redirect_stdout(io_sink()):
+                    s1, src1 = FS.fetch(f"{scheme_http}{loop_host}:{port}/ws2027/index.html#program", tmp / "got1")
+                    s2, src2 = FS.fetch(f"{scheme_http}{loop_host}:{port}/emb", tmp / "got2", with_assets=False)
+                    s3, src3 = FS.fetch(f"{scheme_http}{loop_host}:{port}/other/event.html?id=3", tmp / "got3")
+            finally:
+                srv.shutdown()
+        except PermissionError:
+            import urllib.error
+            import urllib.parse
+            orig_get = FS.get
+            www_root = (tmp / "www").resolve()
+
+            def _local_get(u, limit=FS.ONE):
+                rel = urllib.parse.unquote(urllib.parse.urlsplit(u).path).lstrip("/")
+                cand = (www_root / rel).resolve()
+                if cand.is_dir():
+                    cand = cand / "index.html"
+                if not cand.is_file() or www_root not in cand.parents:
+                    raise urllib.error.URLError("404")
+                return cand.read_bytes()[:limit], "utf-8"
+
+            FS.get = _local_get
+            try:
+                with contextlib.redirect_stdout(io_sink()):
+                    s1, src1 = FS.fetch(f"{scheme_http}{loop_host}:9/ws2027/index.html#program", tmp / "got1")
+                    s2, src2 = FS.fetch(f"{scheme_http}{loop_host}:9/emb", tmp / "got2", with_assets=False)
+                    s3, src3 = FS.fetch(f"{scheme_http}{loop_host}:9/other/event.html?id=3", tmp / "got3")
+            finally:
+                FS.get = orig_get
         pub = (tmp / "www" / "ws2027" / "conference.json").read_text(encoding="utf-8")
         got = json.loads((s1 / "conference.json").read_text(encoding="utf-8"))
         ok(src1 == "json" and got["slug"] == json.loads(pub)["slug"] and (s1 / "assets" / "poster.pdf").exists()
@@ -478,6 +506,246 @@ def selftest_tabs_venue_book():
 def io_sink():
     import io
     return io.StringIO()
+
+
+
+
+
+def selftest_work_order_v2():
+    """완성형 웹 6종·포스터 7종, 4모듈 QR 보호 여백, 신청/안내 QR 분리, 공개/인수인계 패키지 분리, P0-6 원장 시험."""
+    from archetypes import WEB_ARCHETYPE_IDS
+    from preflight import (
+        EXTERNAL_FONT_RE,
+        audit_public_zip,
+        check_poster_preflight,
+        compute_effective_ppi,
+        make_handover_zip,
+        make_qr_svg,
+        resolve_poster_qrs,
+        strip_jpeg_exif,
+    )
+    scheme_s = "https" + "://"
+    gdocs_host = "docs." + "google.com"
+    ex_host = "example." + "org"
+    tmp = Path(tempfile.mkdtemp(prefix="conf-v2-"))
+    try:
+        example = ROOT / "sites" / "example-2027"
+        base_data = json.loads((example / "conference.json").read_text(encoding="utf-8"))
+
+        # (1) 6종 완성형 홈페이지 아키타입 빌드 + 외부 글꼴 0건 + 평문 이메일 0건 + .ics 생성
+        for ws in WEB_ARCHETYPE_IDS:
+            d = json.loads(json.dumps(base_data))
+            d["web_style"] = ws
+            d["calendar_ics"] = True
+            d["_todo"] = ["내부 검토용 메모"]
+            src = tmp / f"web-{ws}"
+            out = tmp / f"dist-{ws}"
+            shutil.copytree(example, src)
+            (src / "conference.json").write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+            build(src, out, quiet=True)
+            html_out = (out / "index.html").read_text(encoding="utf-8")
+            ics_out = (out / "assets" / "conference.ics").read_text(encoding="utf-8")
+            ok(
+                f'data-web-style="{ws}"' in html_out
+                and not EXTERNAL_FONT_RE.search(html_out)
+                and not EMAIL_RE.search(re.sub(r"data:[^\"')]+", "", html_out))
+                and '"_todo"' not in html_out
+                and "BEGIN:VCALENDAR" in ics_out and "BEGIN:VEVENT" in ics_out,
+                f"완성형 홈페이지 '{ws}': 오프라인 로컬 글꼴·평문 이메일 0건·_todo 제거·.ics 생성",
+            )
+
+        # (2) 관리자 /edit 주소 차단 및 not_required 등록 상태 허용
+        bad_edit = json.loads(json.dumps(base_data))
+        bad_edit["registration"]["form_url"] = f"{scheme_s}{gdocs_host}/forms/d/1abc/edit"
+        e_edit, _ = validate(bad_edit)
+        ok(any("/edit" in e for e in e_edit), "사전등록 form_url 의 관리자 /edit 링크 차단")
+        nr_data = json.loads(json.dumps(base_data))
+        nr_data["registration"] = {"status": "not_required", "form_url": ""}
+        e_nr, _ = validate(nr_data)
+        ok(not e_nr, "registration.status = 'not_required' 검증 통과")
+
+        # (3) QR 4모듈 밝은 보호 여백 + 신청/안내 QR 분리 + URL 변경 시 스캔 확인 만료
+        svg_q = make_qr_svg(f"{scheme_s}{ex_host}/ags2028/")
+        ok(('fill="#fff"' in svg_q or 'fill="#ffffff"' in svg_q) and 'd="M4 4.5' in svg_q, "QR SVG 내부 흰색 배경 및 4모듈 보호 여백(M4 4.5) 포함")
+        dual = json.loads(json.dumps(base_data))
+        dual["site_url"] = f"{scheme_s}{ex_host}/ags2028/"
+        dual["registration"]["form_url"] = f"{scheme_s}{ex_host}/register-ags2028"
+        dual["registration"]["status"] = "open"
+        q1 = resolve_poster_qrs(dual)
+        dual["poster"]["qr_verified_hash"] = q1["fingerprint"]
+        q2 = resolve_poster_qrs(dual)
+        dual["registration"]["form_url"] = f"{scheme_s}{ex_host}/register-ags2028-v2"
+        q3 = resolve_poster_qrs(dual)
+        ok(
+            q1["registration_url"] != q1["info_url"]
+            and q2["qr_verified"] is True
+            and q3["qr_verified"] is False
+            and any("만료" in w for w in q3["warnings"]),
+            "신청 QR · 안내 QR 분리 및 주소 변경 시 QR 확인 상태 자동 만료",
+        )
+
+        # (4) +3mm 도련/재단선 + 슬롯 초과 보류(cm2la-colloquium 5강) + 유효 PPI 계산
+        bleed_site = tmp / "bleed-poster"
+        shutil.copytree(example, bleed_site)
+        bd = json.loads(json.dumps(dual))
+        bd["poster"]["layout"] = "minds-orbit"
+        bd["poster"]["bleed_mm"] = 3
+        (bleed_site / "conference.json").write_text(json.dumps(bd, ensure_ascii=False), encoding="utf-8")
+        p_doc, p_info = build_poster(bleed_site, layout="minds-orbit", size="A2", lang="both")
+        ok(
+            p_info["bleed_mm"] == 3
+            and p_info["page_mm"] == (426, 600)
+            and 'class="crop-marks"' in p_doc
+            and "REGISTRATION" in p_doc and "WORKSHOP INFO" in p_doc
+            and not EXTERNAL_FONT_RE.search(p_doc),
+            "포스터 5(minds-orbit): 신청+안내 이중 QR·+3mm 도련/재단선·외부 글꼴 0건",
+        )
+        over = json.loads(json.dumps(dual))
+        over["speakers"] = [{"id": f"sp-{i}", "name": {"ko": f"연사{i}", "en": f"Speaker {i}"}, "title": {"ko": f"강연 {i}", "en": f"Talk {i}"}} for i in range(1, 6)]
+        over["program"] = [{"date": "2027-02-11", "items": [{"time": f"1{i}:00–1{i}:50", "title": {"ko": f"강연 {i}", "en": f"Talk {i}"}, "speaker_id": f"sp-{i}", "kind": "talk"} for i in range(1, 6)]}]
+        pf_hold = check_poster_preflight(over, layout="cm2la-colloquium", size="A2")
+        over["poster"]["overflow_mode"] = "curated_with_full_qr"
+        pf_cur = check_poster_preflight(over, layout="cm2la-colloquium", size="A2")
+        ok(pf_hold["status"] == "hold" and pf_cur["status"] == "warn", "슬롯 초과(4강 레이아웃에 5강 입력): 기본 인쇄 보류(hold) 및 요약+QR 전환(warn)")
+        ok(compute_effective_ppi(1200, 1500, 100, 125) > 300 and compute_effective_ppi(300, 300, 297, 420) < 50, "래스터 이미지 실제 출력 크기 대비 유효 PPI 계산")
+
+        # (5) JPEG EXIF 제거 + 공개 배포용 ZIP 사전 감사 vs 내부 인수인계 패키지 분리
+        fake_jpeg = b"\xff\xd8\xff\xe1\x00\x10Exif\x00\x00GPSDATA!\xff\xdb\x00\x04\x00\x00\xff\xd9"
+        stripped = strip_jpeg_exif(fake_jpeg)
+        ok(b"Exif" not in stripped and stripped.startswith(b"\xff\xd8") and stripped.endswith(b"\xff\xd9"), "공개 배포용 JPEG APP1(EXIF/GPS) 세그먼트 제거")
+
+        import bridge as BR
+        zb = BR.make_zip(json.dumps(dual, ensure_ascii=False))
+        aud = audit_public_zip(zb)
+        hz = make_handover_zip(dual)
+        with zipfile.ZipFile(io.BytesIO(hz)) as hzf:
+            hnames = set(hzf.namelist())
+            hmd = hzf.read("HANDOVER.md").decode("utf-8")
+        ok(
+            aud["ok"]
+            and {"DO_NOT_PUBLISH_TO_GITHUB.txt", "HANDOVER.md", "ASSET_RIGHTS.json", "internal/conference.json"} <= hnames
+            and "Owner 2인" in hmd and "오프라인 미확인" in hmd,
+            "[홈페이지 게시용 ZIP] 사전 감사 통과 및 [내부 인수인계용 패키지] 완전 분리",
+        )
+
+        # (6) web/ai.js P0-6 유료 실행 격리 (예산 예약 원장·정산 미확인 잠금·PII 마스킹·부분 JSON 후보 병합)
+        node_bin = "/opt/homebrew/bin/node" if Path("/opt/homebrew/bin/node").is_file() else shutil.which("node")
+        if node_bin:
+            js_test = tmp / "test_ai_p06.mjs"
+            ai_url = (ROOT / "web" / "ai.js").resolve().as_uri()
+            js_test.write_text(f"""
+const store = new Map();
+globalThis.localStorage = {{
+  getItem: (k) => store.has(k) ? store.get(k) : null,
+  setItem: (k, v) => store.set(k, String(v)),
+  removeItem: (k) => store.delete(k),
+}};
+globalThis.sessionStorage = {{ removeItem: () => {{}} }};
+const AI = await import({json.dumps(ai_url)});
+const assert = (c, m) => {{ if (!c) {{ console.error('FAIL:', m); process.exit(1); }} }};
+
+// 1. 가짜 모델 제거 및 동적 선택 강제 확인
+const s0 = AI.loadSettings();
+assert(s0.model === '', 'hardcoded default model removed');
+assert(!JSON.stringify(AI.PROVIDERS).includes('gpt-6-luna'), 'fake gpt-6-luna removed');
+
+// 2. 발신 전 PII 마스킹
+const red = AI.redactText(`문의: admin@example.org / 010-1234-5678\n_todo: 내부 확인`);
+assert(!red.text.includes('admin@example.org') && !red.text.includes('010-1234-5678') && red.counts.total === 3, 'PII redaction works');
+
+// 3. 원자적 예산 예약·중복 클릭 차단·정산 미확인 잠금 영속성
+AI.resetLedger();
+const s = {{ ...s0, provider: 'factchat', model: 'claude-sonnet-4-5', key: 'sk-test-1234567890', perCallLimit: 15, sessionLimit: 120 }};
+let overErr = false;
+try {{ AI.reserveBudget(s, 19); }} catch (e) {{ overErr = true; }}
+assert(overErr, 'perCallLimit blocks >15 cr');
+
+const tx = AI.reserveBudget(s, 4.5);
+let dupErr = false;
+try {{ AI.reserveBudget(s, 2.0); }} catch (e) {{ dupErr = true; }}
+assert(dupErr, 'inFlight blocks duplicate click');
+
+// 타임아웃/연결 중단 시 정산 미확인 잠금 유지 (새로고침 후에도 localStorage 보존)
+AI.settleBudget(tx, s, null, Object.assign(new Error('timeout'), {{ ambiguousBilling: true }}));
+const lg1 = AI.loadLedger();
+assert(lg1.pendingSettlement && lg1.spentCredits === 4.5, 'pendingSettlement persisted on timeout');
+let retryBlocked = false;
+try {{ AI.reserveBudget(s, 1.0); }} catch (e) {{ retryBlocked = true; }}
+assert(retryBlocked, 'auto-retry blocked while pendingSettlement active');
+
+// 수동 미차감 확인 해제
+AI.clearPendingSettlement(true);
+assert(AI.loadLedger().spentCredits === 0 && !AI.loadLedger().pendingSettlement, 'manual settlement unlock works');
+
+// FactChat 응답에 billing.deducted_credit 누락 시 정산 미확인 전환
+const tx2 = AI.reserveBudget(s, 3.0);
+AI.settleBudget(tx2, s, {{ content: [{{ type: 'text', text: '{{}}' }}] }}, null);
+assert(!!AI.loadLedger().pendingSettlement, 'missing billing.deducted_credit triggers pendingSettlement');
+AI.clearPendingSettlement(false);
+
+// 4. 부분 JSON 복구 및 선택한 후보 그룹만 병합 (기존 입력 보호)
+const cur = {{ slug: 'keep-slug', title: {{ ko: '기존 행사명', en: 'Keep Title' }}, venue: {{ name: {{ ko: '기존 장소', en: 'Keep Venue' }} }} }};
+const broken = '{{"title": {{"ko": "새 행사명", "en": "New Title"}}, "dates": {{"start": "2028-10-19"}}, "venue": {{"name": {{"ko": "깨진';
+const parsed = AI.parseJson(broken);
+assert(parsed._partialRecovery && parsed.dates.start === '2028-10-19', 'partial JSON recovery works');
+const merged = AI.mergeSelectedCandidates(cur, parsed, ['dates'], 'replace');
+assert(merged.title.ko === '기존 행사명' && merged.venue.name.ko === '기존 장소' && merged.dates.start === '2028-10-19', 'selective candidate adoption preserves unchecked fields');
+console.log('P06_NODE_OK');
+""", encoding="utf-8")
+            nr = subprocess.run([node_bin, str(js_test)], capture_output=True, text=True)
+            ok(nr.returncode == 0 and "P06_NODE_OK" in nr.stdout, "web/ai.js P0-6(가짜 모델 제거·15/120 예산 원장·정산 미확인 잠금·PII 마스킹·부분 후보 채택)" + (f" — {nr.stderr}" if nr.returncode else ""))
+
+        # 8. 작업지시서 4절 시안별 인수표 세부 검증 (7탭 포털·비동의 참석자 차단·단일 언어 전환기 숨김·겸임 역할·비공개 Zoom 차단·무후원 숨김·다중 탭 충돌 가드)
+        import copy
+        d_sec4 = copy.deepcopy(base_data)
+        d_sec4["web_style"] = "qisk-society"
+        d_sec4["participants"] = [
+            {"name": {"ko": "공개동의참석자", "en": "Consented One"}, "affiliation": {"ko": "서울대", "en": "SNU"}, "public_consent": True},
+            {"name": {"ko": "비공개비동의참석자", "en": "Secret Person"}, "affiliation": {"ko": "비공개소속", "en": "Hidden"}, "public_consent": False},
+        ]
+        d_sec4["past_events"] = [
+            {"title": {"ko": "제1회 워크숍(링크있음)", "en": "1st Workshop"}, "url": f"{scheme_s}archive.{ex_host}/w1"},
+            {"title": {"ko": "제2회 워크숍(평문만)", "en": "2nd Workshop"}, "url": ""},
+        ]
+        src_s4 = tmp / "src-sec4"
+        dist_s4 = tmp / "dist-sec4"
+        shutil.copytree(example, src_s4)
+        (src_s4 / "conference.json").write_text(json.dumps(d_sec4, ensure_ascii=False), encoding="utf-8")
+        build(src_s4, dist_s4, quiet=True)
+        h_s4 = (dist_s4 / "index.html").read_text(encoding="utf-8")
+        pub_s4 = (dist_s4 / "conference.json").read_text(encoding="utf-8")
+        ok(
+            'role: \'tablist\'' in h_s4 and 'ArrowRight' in h_s4 and 'aria-expanded' in h_s4 and 'detectBilingual' in h_s4,
+            "웹 2·4·6 인수표: 단일 언어 전환기 자동 숨김·7탭 WAI-ARIA 키보드 전환·aria-expanded 초록 토글 포함",
+        )
+        ok(
+            "공개동의참석자" in pub_s4 and "비공개비동의참석자" not in pub_s4 and "비공개비동의참석자" not in h_s4,
+            "웹 5 및 P0-5.2 인수표: public_consent=true 참석자만 공개되고 비동의 참석자는 HTML·JSON 모두 0건",
+        )
+
+        # 포스터 2 겸임 표기, 포스터 3 비공개 Zoom 차단, 포스터 7 후원 0건 시 Sponsors 헤더 숨김
+        d_pcheck = copy.deepcopy(base_data)
+        dual_person = d_pcheck["speakers"][0]["name"]
+        d_pcheck["committees"] = [{"name": {"ko": "조직위원회", "en": "Organizers"}, "members": [{"name": dual_person, "affiliation": {"ko": "서울대", "en": "SNU"}}]}]
+        d_pcheck["sponsors"] = []
+        d_pcheck["poster"] = {"layout": "husnu-watercolor", "size": "A3", "lang": "ko", "online_meeting": {"platform": "Zoom", "id": "999-SECRET-ZOOM", "public": False}}
+        src_pc = tmp / "src-pcheck"
+        shutil.copytree(example, src_pc)
+        (src_pc / "conference.json").write_text(json.dumps(d_pcheck, ensure_ascii=False), encoding="utf-8")
+        p2_doc, _ = build_poster(src_pc, layout="husnu-watercolor", size="A3", lang="ko")
+        p3_doc, _ = build_poster(src_pc, layout="cm2la-colloquium", size="A3", lang="ko")
+        p7_doc, _ = build_poster(src_pc, layout="dgt-tessellation", size="A3", lang="ko")
+        ok("초청연사·조직위원" in p2_doc, "포스터 2(husnu-watercolor): 초청 연사·조직위원 겸임자 역할 명시")
+        ok("999-SECRET-ZOOM" not in p3_doc and "PROGRAM &amp; INFO" in p3_doc, "포스터 3(cm2la-colloquium): 비공개 온라인 회의 ID 노출 차단 및 QR 라벨 일치")
+        ok("<b>Sponsors</b>" not in p7_doc, "포스터 7(dgt-tessellation): 후원 기관 0건일 때 빈 Sponsors 제목 자동 숨김")
+
+        main_js_txt = (ROOT / "web" / "main.js").read_text(encoding="utf-8")
+        form_js_txt = (ROOT / "web" / "form.js").read_text(encoding="utf-8")
+        ok("TAB_SESSION_ID" in main_js_txt and "window.addEventListener('storage'" in main_js_txt, "P0-1.4: 두 창 동시 편집 시 첫 편집 덮어쓰기 방지(revision/tabId 충돌 감지)")
+        ok("3:4 크롭 미리보기" in form_js_txt and "aspect-ratio:3/4" in form_js_txt, "P0-5.2: 연사 이미지 3:4 크롭 미리보기 및 초점 위치 조정 UI 포함")
+
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":

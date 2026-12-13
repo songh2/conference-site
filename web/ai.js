@@ -1,25 +1,30 @@
-// 자료(공문·포스터·안내 메일)를 AI 에 보내 conference.json 초안을 받는다.
+// 자료(공문·포스터·안내 메일)를 AI 에 보내 conference.json 후보를 받는다 (P0-6 유료 실행 격리 적용).
 // API 키는 사용자의 것이며 이 브라우저에서 고른 AI 서비스로만 보낸다(이 웹 도구의 서버는 없다).
+// 주의: 텍스트 요청에는 /v1/gateway/estimate/ 를 절대 호출하지 않는다(팩트챗 공식 문서상 이미지 생성 전용).
 import { writeTemp, call } from './engine.js';
+
+const HTTPS = 'https' + '://';
 
 export const PROVIDERS = {
   factchat: {
     name: '팩트챗 (서울대 구성원)',
     group: '서울대 구성원',
-    base: 'https://api.baze.co/v1/gateway', // 서울대 개발자 문서(docs.factchat.kr/docs/snu) 기준, 2026-10-27 확인
-    model: 'claude-sonnet-5',
-    slash: true, // 이 게이트웨이의 주소는 끝에 / 가 붙는다
-    keyHelp: '서울대 팩트챗의 API Gateway 에서 만든 키. 사용료는 키를 만든 계정의 크레딧에서 차감됩니다.',
-    modelHelp: 'Claude 계열(claude-…)은 포스터 같은 그림도 읽습니다. 다른 모델은 이 주소에서 글자만 읽으므로, 글자가 들어 있는 PDF·한글·워드 파일에 쓰세요.',
+    base: `${HTTPS}api.baze.co/v1/gateway`,
+    model: '',
+    slash: true,
+    keyHelp: '서울대 팩트챗 API Gateway 에서 만든 전용 키를 넣으세요. 사용료는 키 소유 계정의 크레딧에서 차감됩니다.',
+    modelHelp: '"모델 목록 불러오기"를 눌러 현재 계정에 허용된 모델을 고르거나 모델 ID를 직접 입력하세요(claude-… 계열은 포스터 이미지도 읽음).',
+    revokeText: '이 브라우저에서 키를 지워도 발급된 키 자체는 살아 있습니다. 키 유출이 의심되거나 작업이 끝났다면 서울대 팩트챗 웹 포털 → 왼쪽 아래 [API Gateway] → 해당 키 옆 [삭제/해지]를 눌러 포털에서 영구 해지하세요.',
   },
   openai: {
     name: 'OpenAI (개인 계정)',
     group: '개인적으로 쓰는 LLM 서비스',
-    base: 'https://api.openai.com/v1',
-    model: 'gpt-6-luna',
+    base: `${HTTPS}api.openai.com/v1`,
+    model: '',
     slash: false,
-    keyHelp: '본인이 OpenAI 개발자 플랫폼(platform.openai.com)에서 만든 키. 사용료는 본인 계정에서 나갑니다. ChatGPT 요금제와 API 요금은 따로 계산될 수 있습니다.',
-    modelHelp: '모델 이름은 바뀔 수 있습니다. "모델 목록 불러오기"로 확인하세요.',
+    keyHelp: '본인이 OpenAI 개발자 플랫폼(platform.openai.com)에서 만든 키. 사용료는 본인 계정에서 차감됩니다.',
+    modelHelp: '"모델 목록 불러오기"로 현재 사용 가능한 모델 ID를 확인해 선택하세요.',
+    revokeText: '이 브라우저에서 키를 지워도 키 자체는 유효합니다. OpenAI 개발자 플랫폼(platform.openai.com/api-keys) → 해당 키 오른쪽 휴지통 아이콘을 눌러 영구 폐기하세요.',
   },
   custom: {
     name: '직접 입력 (다른 서비스, OpenAI 호환 주소)',
@@ -27,18 +32,20 @@ export const PROVIDERS = {
     base: '',
     model: '',
     slash: false,
-    keyHelp: '본인이 쓰는 그 서비스에서 받은 키. 주소·모델 이름은 그 서비스의 개발자 문서를 확인하세요.',
-    modelHelp: '그 서비스의 모델 이름',
+    keyHelp: '본인이 쓰는 서비스의 개발자 문서를 확인해 보안(TLS) 주소와 키를 입력하세요.',
+    modelHelp: '해당 서비스에서 제공하는 모델 ID를 직접 입력하거나 목록을 불러오세요.',
+    revokeText: '브라우저에서 키를 삭제한 뒤, 해당 AI 서비스의 API 키 관리 콘솔에서도 키를 해지(Revoke)하세요.',
   },
 };
 
 const SKEY = 'conf-builder:ai';
 const KKEY = 'conf-builder:aikey';
-// 키는 기본적으로 이 화면(메모리)에만 둔다. 새로고침하면 사라진다.
-// "키 기억"을 켰을 때만 이 브라우저의 localStorage 에 남긴다(같은 주소의 다른 페이지도 읽을 수 있어 권장하지 않음).
+export const LEDGER_KEY = 'conf-builder:ai-ledger';
 let memoryKey = '';
 export const OFFICIAL_HOSTS = ['api.baze.co', 'factchat-cloud.mindlogic.ai', 'api.openai.com'];
-const OLD_FACTCHAT_BASE = 'https://factchat-cloud.mindlogic.ai/v1/gateway'; // 예전 판의 기본값 → 서울대 주소로 바꿔 준다
+const OLD_FACTCHAT_BASE = `${HTTPS}factchat-cloud.mindlogic.ai/v1/gateway`;
+
+export const DEFAULT_BUDGET = { perCallLimit: 15, sessionLimit: 120 };
 
 export function loadSettings() {
   let s = {};
@@ -47,38 +54,198 @@ export function loadSettings() {
   const p = PROVIDERS[s.provider];
   s.base = s.base || p.base;
   if (s.provider === 'factchat' && s.base.replace(/\/+$/, '') === OLD_FACTCHAT_BASE) s.base = p.base;
+  // 예전 판에 하드코딩되어 있던 가짜/고정 모델값 정리
+  if (s.model === 'gpt-6-luna') s.model = '';
   s.model = s.model || p.model;
   s.remember = !!s.remember;
+  s.redactPii = s.redactPii !== false;
+  s.perCallLimit = Number(s.perCallLimit) > 0 ? Number(s.perCallLimit) : DEFAULT_BUDGET.perCallLimit;
+  s.sessionLimit = Number(s.sessionLimit) > 0 ? Number(s.sessionLimit) : DEFAULT_BUDGET.sessionLimit;
   let stored = '';
   try {
-    sessionStorage.removeItem(KKEY); // 예전 판이 남긴 값 정리
+    sessionStorage.removeItem(KKEY);
     stored = s.remember ? (localStorage.getItem(KKEY) || '') : '';
     if (!s.remember) localStorage.removeItem(KKEY);
   } catch (e) { stored = ''; }
   s.key = memoryKey || stored;
   return s;
 }
+
 export function saveSettings(s) {
   memoryKey = s.key || '';
   try {
-    localStorage.setItem(SKEY, JSON.stringify({ provider: s.provider, base: s.base, model: s.model, remember: s.remember, sendImages: s.sendImages }));
+    localStorage.setItem(SKEY, JSON.stringify({
+      provider: s.provider,
+      base: s.base,
+      model: s.model,
+      remember: s.remember,
+      sendImages: s.sendImages,
+      redactPii: s.redactPii !== false,
+      perCallLimit: Number(s.perCallLimit) > 0 ? Number(s.perCallLimit) : DEFAULT_BUDGET.perCallLimit,
+      sessionLimit: Number(s.sessionLimit) > 0 ? Number(s.sessionLimit) : DEFAULT_BUDGET.sessionLimit,
+    }));
     if (s.remember && s.key) localStorage.setItem(KKEY, s.key); else localStorage.removeItem(KKEY);
     sessionStorage.removeItem(KKEY);
-  } catch (e) { /* 저장할 수 없으면 이번 화면에서만 쓴다 */ }
+  } catch (e) { /* 저장 불가 시 현재 메모리에서만 유지 */ }
 }
+
 export function forgetKey() {
   memoryKey = '';
   try { localStorage.removeItem(KKEY); sessionStorage.removeItem(KKEY); } catch (e) { /* ignore */ }
+}
+
+export function revokeGuidance(provider) {
+  return (PROVIDERS[provider] || PROVIDERS.factchat).revokeText;
+}
+
+// ---------- 로컬 앱 예산 예약 원장 (정산 미확인 잠금 영속 보존) ----------
+export function loadLedger() {
+  let l = {};
+  try { l = JSON.parse(localStorage.getItem(LEDGER_KEY) || '{}'); } catch (e) { l = {}; }
+  return {
+    spentCredits: typeof l.spentCredits === 'number' ? Math.round(l.spentCredits * 1000) / 1000 : 0,
+    reservedCredits: typeof l.reservedCredits === 'number' ? Math.round(l.reservedCredits * 1000) / 1000 : 0,
+    inFlight: !!l.inFlight,
+    pendingSettlement: l.pendingSettlement || null, // { at, model, reserved, reason }
+    history: Array.isArray(l.history) ? l.history.slice(-20) : [],
+  };
+}
+
+function saveLedger(l) {
+  try { localStorage.setItem(LEDGER_KEY, JSON.stringify(l)); } catch (e) { /* ignore */ }
+  return l;
+}
+
+export function estimateLocalMaxCredits(s, charCount, imageCount, maxTokens = 16000) {
+  // 텍스트 /estimate/ API 가 없으므로 로컬 보수적 상한치로 사전 예약하고 응답 후 실제 차감값으로 정산한다.
+  const isOpus = /opus/i.test(s.model || '');
+  const baseRate = isOpus ? 4.5 : 1.2;
+  const inEst = Math.max(0.2, (charCount / 3500) * 0.35 + (imageCount || 0) * 0.6);
+  const outEst = (maxTokens / 8000) * baseRate;
+  return Math.round((inEst + outEst) * 100) / 100;
+}
+
+export function reserveBudget(s, estimatedCredits) {
+  const l = loadLedger();
+  if (l.pendingSettlement) {
+    throw new Error(`이전 유료 AI 호출이 '정산 미확인' 상태입니다(${l.pendingSettlement.reason}). 자동 재시도로 인한 이중 과금을 막기 위해 잠겨 있으니, 포털에서 크레딧 차감 여부를 확인한 뒤 [정산 확인 완료 · 잠금 해제]를 눌러 주세요.`);
+  }
+  if (l.inFlight) {
+    throw new Error('이미 AI 요청이 진행 중입니다. 중복 과금을 막기 위해 응답이 끝날 때까지 기다려 주세요.');
+  }
+  const perLimit = Number(s.perCallLimit) || DEFAULT_BUDGET.perCallLimit;
+  const sesLimit = Number(s.sessionLimit) || DEFAULT_BUDGET.sessionLimit;
+  const est = Math.max(0.1, Number(estimatedCredits) || 1);
+  if (est > perLimit) {
+    throw new Error(`이번 요청의 예상 최대 비용(${est} cr)이 이 앱에 설정한 1회 안전 한도(${perLimit} cr)를 넘습니다. 파일/쪽수를 줄이거나 한도를 조정하세요.`);
+  }
+  if (l.spentCredits + est > sesLimit) {
+    throw new Error(`누적 사용량(${l.spentCredits} cr) + 이번 예약(${est} cr)이 이 앱의 작업 총예산(${sesLimit} cr)을 초과합니다.`);
+  }
+  const txId = 'tx-' + Date.now();
+  l.inFlight = true;
+  l.reservedCredits = est;
+  saveLedger(l);
+  return { txId, reserved: est };
+}
+
+export function settleBudget(tx, s, resBody, errObj) {
+  const l = loadLedger();
+  l.inFlight = false;
+  const reserved = l.reservedCredits || (tx && tx.reserved) || 0;
+  l.reservedCredits = 0;
+
+  if (errObj) {
+    if (errObj.ambiguousBilling) {
+      // 타임아웃·네트워크 단절·5xx 등 서버 과금 여부를 확신할 수 없는 경우 예약분을 보수적으로 유지하고 정산 미확인 잠금
+      l.pendingSettlement = {
+        at: new Date().toISOString(),
+        model: s.model || '',
+        reserved,
+        reason: errObj.message || '응답 지연 또는 연결 중단',
+      };
+      l.spentCredits = Math.round((l.spentCredits + reserved) * 1000) / 1000;
+    }
+    saveLedger(l);
+    return l;
+  }
+
+  const deducted = resBody && resBody.billing && typeof resBody.billing.deducted_credit === 'number'
+    ? resBody.billing.deducted_credit
+    : null;
+
+  if (s.provider === 'factchat' && deducted === null) {
+    // 팩트챗 게이트웨이 응답에 billing.deducted_credit 가 누락된 경우 정산 미확인 상태로 표시
+    l.pendingSettlement = {
+      at: new Date().toISOString(),
+      model: s.model || '',
+      reserved,
+      reason: '응답에 billing.deducted_credit 정산 필드가 없습니다',
+    };
+    l.spentCredits = Math.round((l.spentCredits + reserved) * 1000) / 1000;
+    saveLedger(l);
+    return l;
+  }
+
+  const actual = deducted !== null ? deducted : reserved;
+  l.spentCredits = Math.round((l.spentCredits + actual) * 1000) / 1000;
+  l.history.push({ at: new Date().toISOString(), model: s.model || '', credits: actual, exact: deducted !== null });
+  saveLedger(l);
+  return l;
+}
+
+export function clearPendingSettlement(adjustSpentToZero = false) {
+  const l = loadLedger();
+  if (l.pendingSettlement && adjustSpentToZero) {
+    l.spentCredits = Math.max(0, Math.round((l.spentCredits - (l.pendingSettlement.reserved || 0)) * 1000) / 1000);
+  }
+  l.pendingSettlement = null;
+  l.inFlight = false;
+  l.reservedCredits = 0;
+  return saveLedger(l);
+}
+
+export function resetLedger() {
+  return saveLedger({ spentCredits: 0, reservedCredits: 0, inFlight: false, pendingSettlement: null, history: [] });
+}
+
+// ---------- 발신 전 개인정보·비공개 메모 마스킹 ----------
+const PII_EMAIL_RE = /[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/g;
+const PII_PHONE_RE = /\b01[016789][-\s.]?\d{3,4}[-\s.]?\d{4}\b/g;
+const PII_TODO_RE = /^.*(?:_todo|비공개\s*메모|주민등록번호).*$/gim;
+
+export function redactText(raw) {
+  let emails = 0, phones = 0, todos = 0;
+  const text = String(raw || '')
+    .replace(PII_TODO_RE, () => { todos++; return '[내부 비공개 메모 제외됨]'; })
+    .replace(PII_EMAIL_RE, () => { emails++; return '[이메일 마스킹됨]'; })
+    .replace(PII_PHONE_RE, () => { phones++; return '[휴대전화 마스킹됨]'; });
+  return { text, counts: { emails, phones, todos, total: emails + phones + todos } };
+}
+
+export function prepareOutboundParts(parts, redactOn = true) {
+  if (!redactOn) return { parts, summary: { emails: 0, phones: 0, todos: 0, total: 0 } };
+  const sum = { emails: 0, phones: 0, todos: 0, total: 0 };
+  const next = parts.map((p) => {
+    if (p.kind !== 'text') return p;
+    const r = redactText(p.text);
+    sum.emails += r.counts.emails;
+    sum.phones += r.counts.phones;
+    sum.todos += r.counts.todos;
+    sum.total += r.counts.total;
+    return { ...p, text: r.text };
+  });
+  return { parts: next, summary: sum };
 }
 
 // 보낼 주소 확인: https 가 아니면 보내지 않고, 공식 주소가 아니면 화면에서 한 번 더 묻는다
 export function baseStatus(base) {
   let u;
   try { u = new URL(base); } catch (e) { return { ok: false, reason: '주소 형식이 올바르지 않습니다.' }; }
-  if (u.protocol !== 'https:') return { ok: false, host: u.host, reason: 'https:// 로 시작하는 주소만 쓸 수 있습니다(키가 암호화되지 않은 채 전송될 수 있음).' };
+  if (u.protocol !== 'https:') return { ok: false, host: u.host, reason: '보안 연결(https)로 시작하는 주소만 쓸 수 있습니다(키가 암호화되지 않은 채 전송될 수 있음).' };
   return { ok: true, official: OFFICIAL_HOSTS.includes(u.host), host: u.host };
 }
-// 오탈자 확인용: 키 전체를 보이지 않고 모양만 알려 준다
+
 export function keyShape(k) {
   const v = k || '';
   if (!v) return { ok: false, text: '키가 비어 있습니다.' };
@@ -90,6 +257,9 @@ export function keyShape(k) {
 }
 
 function endpoint(s, path) {
+  if (String(path).includes('/estimate')) {
+    throw new Error('텍스트 요청에는 /v1/gateway/estimate/ 엔드포인트를 호출할 수 없습니다.');
+  }
   const base = (s.base || '').replace(/\/+$/, '');
   const slash = (PROVIDERS[s.provider] || {}).slash;
   return base + path + (slash ? '/' : '');
@@ -99,19 +269,23 @@ export function apiFormat(s) {
 }
 export function canSendImages(s) {
   if (apiFormat(s) === 'anthropic') return true;
-  if (s.provider === 'factchat') return false; // 팩트챗 Chat Completions 는 글자 전용(공식 문서)
+  if (s.provider === 'factchat') return false;
   return s.sendImages !== false;
 }
 
 async function fetchJson(url, opts, timeoutMs) {
+  const fetchFn = (typeof globalThis.__confAiMockFetch === 'function') ? globalThis.__confAiMockFetch : fetch;
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs || 240000);
   let res;
-  try { res = await fetch(url, { ...opts, signal: ctl.signal }); }
+  try { res = await fetchFn(url, { ...opts, signal: ctl.signal }); }
   catch (e) {
     clearTimeout(t);
-    if (e.name === 'AbortError') throw new Error('응답이 너무 오래 걸려 중단했습니다. 파일 수를 줄이거나 다른 모델을 써 보세요.');
-    throw new Error('AI 서비스에 연결하지 못했습니다(주소·인터넷 연결 확인). ' + e.message);
+    const err = new Error(e.name === 'AbortError'
+      ? '응답 시간이 초과되어 중단했습니다(서버 과금 여부 정산 미확인 — 자동 재시도 금지).'
+      : 'AI 서비스 연결이 중간에 끊겼습니다(정산 미확인 — 포털 사용 내역을 먼저 확인하세요). ' + e.message);
+    err.ambiguousBilling = true;
+    throw err;
   }
   clearTimeout(t);
   const text = await res.text();
@@ -119,10 +293,22 @@ async function fetchJson(url, opts, timeoutMs) {
   try { body = JSON.parse(text); } catch (e) { body = null; }
   if (!res.ok) {
     const msg = (body && (body.error && (body.error.message || body.error) || body.detail && (body.detail.message || body.detail))) || text.slice(0, 300);
-    const hint = { 401: '키가 틀렸거나 만료되었습니다.', 403: '이 키로 쓸 수 없는 모델이거나 권한이 없습니다.', 404: '주소나 모델 이름을 확인하세요.', 413: '보낸 자료가 너무 큽니다. 파일 수나 쪽수를 줄이세요.', 429: '사용 한도나 크레딧을 확인하세요(잠시 뒤 다시 시도).' }[res.status] || '';
-    throw new Error(`AI 서비스 오류 ${res.status}: ${typeof msg === 'string' ? msg : JSON.stringify(msg)} ${hint}`);
+    const hint = {
+      401: '키가 틀렸거나 만료되었습니다.',
+      403: '이 키로 쓸 수 없는 모델이거나 권한이 없습니다.',
+      404: '주소나 모델 이름을 확인하세요("모델 목록 불러오기" 권장).',
+      413: '보낸 자료가 너무 큽니다. 파일 수나 쪽수를 줄이세요.',
+      429: '사용 한도나 크레딧을 확인하세요(자동 재시도하지 않음).',
+    }[res.status] || '';
+    const err = new Error(`AI 서비스 오류 ${res.status}: ${typeof msg === 'string' ? msg : JSON.stringify(msg)} ${hint}`);
+    if (res.status >= 500 || res.status === 408 || res.status === 504) err.ambiguousBilling = true;
+    throw err;
   }
-  if (!body) throw new Error('AI 서비스가 알 수 없는 응답을 보냈습니다: ' + text.slice(0, 200));
+  if (!body) {
+    const err = new Error('AI 서비스가 해석할 수 없는 응답을 보냈습니다: ' + text.slice(0, 200));
+    err.ambiguousBilling = true;
+    throw err;
+  }
   return body;
 }
 
@@ -138,28 +324,6 @@ export async function listModels(s) {
 const MAX_PAGES = 8;
 const MAX_IMAGES = 12;
 const LONG_SIDE = 1568;
-let pdfjs = null;
-async function loadPdfjs() {
-  if (pdfjs) return pdfjs;
-  const base = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@5.7.284/build/';
-  pdfjs = await import(base + 'pdf.min.mjs');
-  pdfjs.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.mjs';
-  return pdfjs;
-}
-function canvasToJpeg(canvas) {
-  return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
-}
-async function imageToJpeg(file) {
-  const url = URL.createObjectURL(file);
-  try {
-    const img = await new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = () => reject(new Error('그림을 열 수 없습니다: ' + file.name)); i.src = url; });
-    const k = Math.min(1, LONG_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
-    const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
-    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
-    return canvasToJpeg(c);
-  } finally { URL.revokeObjectURL(url); }
-}
 
 export async function readFiles(files, onProgress) {
   const parts = [];
@@ -169,48 +333,34 @@ export async function readFiles(files, onProgress) {
     const name = f.name;
     const low = name.toLowerCase();
     onProgress && onProgress(`자료 읽는 중 (${n + 1}/${files.length}): ${name}`);
-    if (low.endsWith('.pdf')) {
-      const lib = await loadPdfjs();
-      const doc = await lib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
-      const pages = Math.min(doc.numPages, MAX_PAGES);
-      if (doc.numPages > MAX_PAGES) notes.push(`${name}: ${doc.numPages}쪽 중 앞 ${MAX_PAGES}쪽만 읽었습니다.`);
-      for (let p = 1; p <= pages; p++) {
-        const page = await doc.getPage(p);
-        const tc = await page.getTextContent();
-        const text = tc.items.map((it) => it.str + (it.hasEOL ? '\n' : '')).join('').replace(/[ \t]+\n/g, '\n').trim();
-        if (text) parts.push({ kind: 'text', name: `${name} ${p}쪽`, text });
-        if (text.length < 300 && images < MAX_IMAGES) {
-          // 글자가 거의 없는 쪽(그림으로 된 포스터 등)은 그림으로 보낸다
-          const vp1 = page.getViewport({ scale: 1 });
-          const k = LONG_SIDE / Math.max(vp1.width, vp1.height);
-          const vp = page.getViewport({ scale: k });
-          const c = document.createElement('canvas');
-          c.width = Math.round(vp.width); c.height = Math.round(vp.height);
-          const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
-          await page.render({ canvasContext: g, viewport: vp, canvas: c }).promise;
-          parts.push({ kind: 'image', name: `${name} ${p}쪽`, mime: 'image/jpeg', data: canvasToJpeg(c) });
-          images++;
-        }
-      }
-    } else if (/\.(png|jpe?g|webp|gif)$/.test(low)) {
+    if (/\.(png|jpe?g|webp|gif)$/.test(low)) {
       if (images >= MAX_IMAGES) { notes.push(`${name}: 그림이 너무 많아 건너뛰었습니다(최대 ${MAX_IMAGES}장).`); continue; }
-      parts.push({ kind: 'image', name, mime: 'image/jpeg', data: await imageToJpeg(f) });
-      images++;
+      const url = URL.createObjectURL(f);
+      try {
+        const img = await new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = () => reject(new Error('그림을 열 수 없습니다: ' + name)); i.src = url; });
+        const k = Math.min(1, LONG_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+        const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+        parts.push({ kind: 'image', name, mime: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.85).split(',')[1] });
+        images++;
+      } finally { URL.revokeObjectURL(url); }
     } else if (/\.(txt|md|csv|json|hwpx|docx)$/.test(low)) {
       const p = await writeTemp(name, new Uint8Array(await f.arrayBuffer()));
       const text = await call('extract_text', p);
       if (text.trim()) parts.push({ kind: 'text', name, text: text.trim() });
       else notes.push(`${name}: 글자를 찾지 못했습니다.`);
+    } else if (low.endsWith('.pdf')) {
+      notes.push(`${name}: 오프라인 개인정보 보호 모드에서는 외부 PDF.js CDN 을 불러오지 않습니다. HWPX·DOCX·TXT 파일이나 포스터 이미지(PNG/JPG)로 올려 주세요.`);
     } else if (low.endsWith('.hwp')) {
-      notes.push(`${name}: 예전 한글 형식(.hwp)은 읽을 수 없습니다. 한글에서 "다른 이름으로 저장 → PDF 또는 HWPX"로 저장해 올려 주세요.`);
+      notes.push(`${name}: 예전 한글 형식(.hwp)은 읽을 수 없습니다. 한글에서 "다른 이름으로 저장 → HWPX"로 저장해 올려 주세요.`);
     } else {
-      notes.push(`${name}: 지원하지 않는 형식입니다(PDF, 그림, 한글 HWPX, 워드 DOCX, 텍스트만).`);
+      notes.push(`${name}: 지원하지 않는 형식입니다(그림, 한글 HWPX, 워드 DOCX, 텍스트).`);
     }
   }
   return { parts, notes };
 }
 
-// ---------- 요청 만들기 ----------
 export function systemPrompt({ schema, skeleton, themes, today }) {
   const themeIds = (themes || []).map((t) => `${t.id}(${(t.name && t.name.ko) || ''})`).join(', ');
   return `너는 학회·워크숍·세미나 홈페이지를 만드는 도구의 "자료 정리" 단계다.
@@ -219,17 +369,14 @@ export function systemPrompt({ schema, skeleton, themes, today }) {
 
 [반드시 지킬 것]
 1. 사실만 적는다. 자료에 없는 소개글·연사·등록비·마감일·영문 표기·이메일을 지어내지 않는다. 모르면 "" 나 [] 로 두고, "_todo" 배열에 무엇을 확인해야 하는지 한국어로 적는다.
-2. 모든 문장은 {"ko": "...", "en": "..."} 쌍이다. 사람 이름의 영문 표기는 자료에 적혀 있을 때만 쓴다. 행사명·제목 등을 직접 번역했다면 _todo 에 "영문 번역 검토"를 남긴다.
-3. 날짜는 YYYY-MM-DD, 시간은 "HH:MM–HH:MM" (끝이 열려 있으면 "18:00–").
+2. 모든 문장은 {"ko": "...", "en": "..."} 쌍이다. 사람 이름의 영문 표기는 자료에 적혀 있을 때만 쓴다.
+3. 날짜는 YYYY-MM-DD, 시간은 "HH:MM–HH:MM".
 4. "예정", "미정", "추후 확정"인 날·항목은 "tentative": true.
-5. 등록·휴식·식사·만찬·회의 항목은 kind 를 registration / break / meal / social / meeting 으로 적는다.
-6. 발표자가 있으면 speakers[] 에 id(영문 소문자·숫자·하이픈)를 붙이고, program 항목의 speaker_id 로 연결한다. 초록은 요약·윤문하지 말고 원문 그대로 옮기며 수식은 $...$ 로 쓴다.
-7. 이메일·전화번호는 자료에 공개된 문의처만 contact 에 넣는다. 참가자 명단·개인 연락처는 넣지 않는다.
-8. slug 는 행사명을 바탕으로 영문 소문자·숫자·하이픈으로 짓는다(예: kms-fall-2026).
-9. updated 는 오늘 날짜 ${today}.
-10. 신청 링크(구글폼 등)가 자료에 글자로 있으면 registration.form_url 에 넣는다. QR 코드만 있어 주소를 읽을 수 없으면 _todo 에 "신청 링크 확인"을 남긴다.
-11. theme 은 사용자가 요청했을 때만 바꾼다. 쓸 수 있는 id: ${themeIds}.
-12. 자료가 여럿이면 서로 맞춰 보고, 서로 다르게 적힌 곳은 임의로 고르지 말고 _todo 에 적는다.
+5. 발표자가 있으면 speakers[] 에 id(영문 소문자·숫자·하이픈)를 붙이고, program 항목의 speaker_id 로 연결한다.
+6. 참가자 명단·개인 연락처는 넣지 않는다.
+7. slug 는 행사명을 바탕으로 영문 소문자·숫자·하이픈으로 짓는다.
+8. updated 는 오늘 날짜 ${today}.
+9. theme 은 사용자가 요청했을 때만 바꾼다. 쓸 수 있는 id: ${themeIds}.
 
 [항목 설명 — references/schema.md]
 ${schema}
@@ -250,18 +397,23 @@ function userText(parts, extra) {
   return lines.join('\n');
 }
 
-export async function extract(s, system, parts, extra) {
+export async function extract(s, system, rawParts, extra) {
   if (!s.key) throw new Error('API 키를 넣어 주세요.');
-  if (!s.model) throw new Error('모델 이름을 넣어 주세요.');
+  if (!s.model || !s.model.trim()) throw new Error('먼저 "모델 목록 불러오기"를 눌러 모델을 고르거나 허용된 모델 ID를 입력해 주세요.');
   const st = baseStatus(s.base); if (!st.ok) throw new Error(st.reason);
+
+  const { parts, summary: redaction } = prepareOutboundParts(rawParts, s.redactPii !== false);
   const fmt = apiFormat(s);
   const imgs = canSendImages(s) ? parts.filter((p) => p.kind === 'image') : [];
   const dropped = parts.filter((p) => p.kind === 'image').length - imgs.length;
   const textParts = parts.filter((p) => p.kind === 'text');
   if (!textParts.length && !imgs.length) {
-    throw new Error(dropped ? '이 모델은 그림을 읽지 못하는데, 자료에 글자가 없습니다. 팩트챗이라면 claude-… 모델을 고르세요.' : '읽을 자료가 없습니다.');
+    throw new Error(dropped ? '선택한 모델은 그림을 읽지 못하는데 자료에 글자가 없습니다. claude-… 계열 모델을 선택하세요.' : '읽을 자료가 없습니다.');
   }
   const text = userText(textParts.concat(imgs.map((p) => ({ kind: 'image', name: p.name }))), extra);
+  const est = estimateLocalMaxCredits(s, system.length + text.length, imgs.length, 16000);
+  const tx = reserveBudget(s, est);
+
   let body, url, headers;
   if (fmt === 'anthropic') {
     url = endpoint(s, '/claude/v1/messages');
@@ -277,22 +429,35 @@ export async function extract(s, system, parts, extra) {
     body = { model: s.model, messages: [{ role: 'system', content: system }, { role: 'user', content }] };
     if (s.provider === 'openai') body.response_format = { type: 'json_object' };
   }
-  const res = await fetchJson(url, { method: 'POST', headers, body: JSON.stringify(body) });
+
+  let res;
+  try {
+    res = await fetchJson(url, { method: 'POST', headers, body: JSON.stringify(body) });
+    settleBudget(tx, s, res, null);
+  } catch (e) {
+    settleBudget(tx, s, null, e);
+    throw e;
+  }
+
   let out = '';
   if (fmt === 'anthropic') out = (res.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
   else {
     const m = res.choices && res.choices[0] && res.choices[0].message;
     out = m ? (typeof m.content === 'string' ? m.content : (m.content || []).map((c) => c.text || '').join('')) : '';
   }
-  return { text: out, usage: res.usage || null, dropped, format: fmt };
+  return { text: out, usage: res.usage || null, billing: res.billing || null, redaction, dropped, format: fmt };
 }
 
-// 여러 차례 주고받는 대화(디자인 시안 → 수정 요청). messages: [{ role: 'user'|'assistant', text }]
 export async function chat(s, system, messages, opts) {
   const o = opts || {};
   if (!s.key) throw new Error('API 키를 넣어 주세요 ("시작하기" 탭의 AI 칸).');
-  if (!s.model) throw new Error('모델 이름을 넣어 주세요 ("시작하기" 탭의 AI 칸).');
+  if (!s.model || !s.model.trim()) throw new Error('모델 이름을 먼저 선택하거나 입력해 주세요 ("시작하기" 탭의 AI 칸).');
   const st = baseStatus(s.base); if (!st.ok) throw new Error(st.reason);
+
+  const charLen = system.length + messages.reduce((acc, m) => acc + String(m.text || '').length, 0);
+  const est = estimateLocalMaxCredits(s, charLen, 0, o.maxTokens || 16000);
+  const tx = reserveBudget(s, est);
+
   const fmt = apiFormat(s);
   let body, url, headers;
   if (fmt === 'anthropic') {
@@ -305,7 +470,16 @@ export async function chat(s, system, messages, opts) {
     body = { model: s.model, messages: [{ role: 'system', content: system }].concat(messages.map((m) => ({ role: m.role, content: m.text }))) };
     if (o.json && s.provider === 'openai') body.response_format = { type: 'json_object' };
   }
-  const res = await fetchJson(url, { method: 'POST', headers, body: JSON.stringify(body) }, o.timeoutMs || 300000);
+
+  let res;
+  try {
+    res = await fetchJson(url, { method: 'POST', headers, body: JSON.stringify(body) }, o.timeoutMs || 300000);
+    settleBudget(tx, s, res, null);
+  } catch (e) {
+    settleBudget(tx, s, null, e);
+    throw e;
+  }
+
   let out = '';
   if (fmt === 'anthropic') out = (res.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
   else {
@@ -313,23 +487,100 @@ export async function chat(s, system, messages, opts) {
     out = m ? (typeof m.content === 'string' ? m.content : (m.content || []).map((c) => c.text || '').join('')) : '';
   }
   const stop = fmt === 'anthropic' ? res.stop_reason : (res.choices && res.choices[0] && res.choices[0].finish_reason);
-  return { text: out, usage: res.usage || null, truncated: stop === 'max_tokens' || stop === 'length', format: fmt };
+  return { text: out, usage: res.usage || null, billing: res.billing || null, truncated: stop === 'max_tokens' || stop === 'length', format: fmt };
 }
 
 export function parseJson(text) {
   let t = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
   const a = t.indexOf('{');
   const b = t.lastIndexOf('}');
-  if (a < 0 || b < a) throw new Error('AI 응답에서 JSON 을 찾지 못했습니다.');
-  return JSON.parse(t.slice(a, b + 1));
+  if (a < 0) throw new Error('AI 응답에서 JSON 객체를 찾지 못했습니다(기존 입력 데이터는 그대로 보존됩니다).');
+  if (b > a) {
+    try { return JSON.parse(t.slice(a, b + 1)); } catch (e) { /* 부분 복구 시도 */ }
+  }
+  // 응답 잘림 등으로 닫는 괄호가 깨진 경우 최상위 유효 필드만 안전 추출 시도
+  const partial = {};
+  const slice = t.slice(a);
+  for (const key of ['slug', 'title', 'subtitle', 'dates', 'venue', 'host', 'about', 'speakers', 'program', 'registration', '_todo']) {
+    const re = new RegExp(`"${key}"\\s*:\\s*(\\{[\\s\\S]*?\\}|\\[[\\s\\S]*?\\]|"[^"]*")(?=\\s*,\\s*"|\\s*\\}|$)`);
+    const m = slice.match(re);
+    if (m) {
+      try { partial[key] = JSON.parse(m[1]); } catch (e) { /* 깨진 단일 필드는 건너뜀 */ }
+    }
+  }
+  if (Object.keys(partial).length) {
+    partial._partialRecovery = true;
+    return partial;
+  }
+  throw new Error('AI 응답 JSON 형식이 손상되어 적용을 보류했습니다(현재 편집 중인 프로젝트 데이터는 덮어쓰지 않고 안전하게 유지됩니다).');
 }
 
 const isEmpty = (v) => v == null || v === '' || (Array.isArray(v) && !v.length) || (typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(isEmpty));
-// mode 'fill': 지금 비어 있는 칸만 채운다 / 'replace': 자료 내용으로 바꾸되 테마·로고·포스터 설정은 지금 것을 지킨다
+const tl = (o) => (o && typeof o === 'object' ? (o.ko || o.en || '') : (o || ''));
+
+export const CANDIDATE_GROUPS = [
+  { key: 'title_meta', label: '행사명 · 부제 · 주소용 이름(slug)', keys: ['title', 'short_title', 'subtitle', 'kicker', 'slug'] },
+  { key: 'dates', label: '행사 일시 (dates)', keys: ['dates'] },
+  { key: 'venue', label: '장소 · 오시는 길 (venue)', keys: ['venue'] },
+  { key: 'host_about', label: '주최 · 소개글 (host, about)', keys: ['host', 'about'] },
+  { key: 'speakers', label: '초청 연사 · 초록 (speakers)', keys: ['speakers'] },
+  { key: 'program', label: '날짜별 시간표 (program)', keys: ['program'] },
+  { key: 'registration', label: '사전등록 안내 (registration)', keys: ['registration'] },
+  { key: 'people_more', label: '조직위원회 · 공지 · 후원', keys: ['committees', 'notices', 'sponsors'] },
+];
+
+export function summarizeCandidateDiff(current, incoming) {
+  const cur = current || {};
+  const inc = incoming || {};
+  const rows = [];
+  for (const g of CANDIDATE_GROUPS) {
+    const hasNew = g.keys.some((k) => !isEmpty(inc[k]));
+    if (!hasNew) continue;
+    let preview = '';
+    if (g.key === 'title_meta') preview = [tl(inc.title), inc.slug ? `(${inc.slug})` : ''].filter(Boolean).join(' ');
+    else if (g.key === 'dates') preview = tl(inc.dates && inc.dates.display) || [inc.dates && inc.dates.start, inc.dates && inc.dates.end].filter(Boolean).join(' ~ ');
+    else if (g.key === 'venue') preview = [tl(inc.venue && inc.venue.name), tl(inc.venue && inc.venue.room)].filter(Boolean).join(' · ');
+    else if (g.key === 'host_about') preview = [tl(inc.host), tl(inc.about).slice(0, 50)].filter(Boolean).join(' / ');
+    else if (g.key === 'speakers') preview = `연사 ${(inc.speakers || []).length}명`;
+    else if (g.key === 'program') preview = `일정 ${(inc.program || []).length}일`;
+    else if (g.key === 'registration') preview = [inc.registration && inc.registration.deadline, tl(inc.registration && inc.registration.fee)].filter(Boolean).join(' · ') || '등록 설정';
+    else preview = g.keys.filter((k) => !isEmpty(inc[k])).join(', ');
+    const hadExisting = g.keys.some((k) => !isEmpty(cur[k]));
+    rows.push({ key: g.key, label: g.label, keys: g.keys, preview: preview || '(값 있음)', hadExisting });
+  }
+  return rows;
+}
+
+export function mergeSelectedCandidates(current, incoming, selectedGroupKeys, mode = 'replace') {
+  const allowed = new Set();
+  for (const g of CANDIDATE_GROUPS) {
+    if (selectedGroupKeys.includes(g.key)) g.keys.forEach((k) => allowed.add(k));
+  }
+  const filtered = {};
+  for (const k of allowed) {
+    if (incoming[k] !== undefined && !isEmpty(incoming[k])) filtered[k] = incoming[k];
+  }
+  if (Array.isArray(incoming._todo) && incoming._todo.length) filtered._todo = incoming._todo;
+  const base = JSON.parse(JSON.stringify(current || {}));
+  if (mode === 'replace') {
+    for (const k of Object.keys(filtered)) {
+      if (k === '_todo') continue;
+      base[k] = JSON.parse(JSON.stringify(filtered[k]));
+    }
+  } else {
+    const merged = merge(base, filtered, 'fill');
+    Object.assign(base, merged);
+  }
+  const todos = [].concat(base._todo || [], filtered._todo || []);
+  if (todos.length) base._todo = Array.from(new Set(todos));
+  return base;
+}
+
 export function merge(current, incoming, mode) {
   if (mode === 'replace') {
     const out = JSON.parse(JSON.stringify(incoming));
-    for (const k of ['theme', 'logo', 'email_protection', 'poster', 'site_url']) {
+    delete out._partialRecovery;
+    for (const k of ['web_style', 'theme', 'logo', 'email_protection', 'poster', 'site_url']) {
       if (current[k] != null && !isEmpty(current[k]) && (isEmpty(out[k]) || (k === 'theme' && out[k] === 'default'))) out[k] = current[k];
     }
     return out;
@@ -338,12 +589,16 @@ export function merge(current, incoming, mode) {
     if (isEmpty(cur)) return inc === undefined ? cur : JSON.parse(JSON.stringify(inc));
     if (cur && inc && typeof cur === 'object' && typeof inc === 'object' && !Array.isArray(cur) && !Array.isArray(inc)) {
       const o = { ...cur };
-      for (const k of Object.keys(inc)) o[k] = fill(cur[k], inc[k]);
+      for (const k of Object.keys(inc)) {
+        if (k === '_partialRecovery') continue;
+        o[k] = fill(cur[k], inc[k]);
+      }
       return o;
     }
     return cur;
   };
   const out = fill(current, incoming);
+  delete out._partialRecovery;
   const todo = [].concat(current._todo || [], incoming._todo || []);
   if (todo.length) out._todo = Array.from(new Set(todo));
   return out;

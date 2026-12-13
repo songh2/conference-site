@@ -42,6 +42,22 @@ def protect_emails(data):
     out = copy.deepcopy(data)
     for k in [k for k in out if k.startswith("_")]:   # _todo 같은 내부 메모는 공개본에서 제외
         del out[k]
+    if "participants" in out:
+        if isinstance(out["participants"], list):
+            consented = [
+                p for p in out["participants"]
+                if isinstance(p, dict) and (p.get("public_consent") is True or p.get("public") is True)
+            ]
+            if consented:
+                out["participants"] = consented
+            else:
+                del out["participants"]
+    if isinstance(out.get("poster"), dict) and isinstance(out["poster"].get("online_meeting"), dict):
+        if out["poster"]["online_meeting"].get("public") is not True:
+            del out["poster"]["online_meeting"]
+    for sp in out.get("speakers") or []:
+        if isinstance(sp, dict) and sp.get("portrait_consent") is False:
+            sp.pop("photo", None)
     if (out.get("email_protection") or "captcha") == "none":
         return out, 0
     slug = out.get("slug", "site")
@@ -160,17 +176,30 @@ def build(site_dir, deploy_dir=None, quiet=False):
     # 이메일 보호: 공개본에는 난독화된 email_enc 만 남긴다
     public, n_protected = protect_emails(data)
 
+    from archetypes import WEB_ARCHETYPE_IDS, build_web_archetype
+    from ics_export import build_ics
+    from preflight import strip_jpeg_exif
+
+    want_ics = bool(data.get("calendar_ics")) or any(
+        isinstance(dl, dict) and dl.get("url") == "assets/conference.ics"
+        for dl in (data.get("downloads") or [])
+    )
+    web_style = str(data.get("web_style") or "default").strip()
+
     # JSON 을 <script> 안에 넣을 때 '</' 가 태그 종료로 해석되지 않도록 이스케이프
     data_json = json.dumps(public, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 
-    out = (template
-           .replace("{{LANG}}", lang)
-           .replace("{{TITLE}}", html.escape(title))
-           .replace("{{DESCRIPTION}}", html.escape(desc))
-           .replace("{{NOSCRIPT_INFO}}", html.escape(" · ".join(x for x in [date_range(data, lang), venue_txt] if x)))
-           .replace("{{CSS}}", css)
-           .replace("{{JS}}", js)
-           .replace("{{DATA_JSON}}", data_json))
+    if web_style in WEB_ARCHETYPE_IDS:
+        out = build_web_archetype(public, web_style, embedded_only=False, has_static_ics=want_ics)
+    else:
+        out = (template
+               .replace("{{LANG}}", lang)
+               .replace("{{TITLE}}", html.escape(title))
+               .replace("{{DESCRIPTION}}", html.escape(desc))
+               .replace("{{NOSCRIPT_INFO}}", html.escape(" · ".join(x for x in [date_range(data, lang), venue_txt] if x)))
+               .replace("{{CSS}}", css)
+               .replace("{{JS}}", js)
+               .replace("{{DATA_JSON}}", data_json))
 
     index_path = site_dir / "index.html"
     index_path.write_text(out, encoding="utf-8")
@@ -189,6 +218,13 @@ def build(site_dir, deploy_dir=None, quiet=False):
         assets = site_dir / "assets"
         if assets.is_dir():
             shutil.copytree(assets, deploy_dir / "assets", dirs_exist_ok=True)
+            for jpg in (deploy_dir / "assets").rglob("*"):
+                if jpg.is_file() and jpg.suffix.lower() in (".jpg", ".jpeg"):
+                    jpg.write_bytes(strip_jpeg_exif(jpg.read_bytes()))
+        if want_ics:
+            ics_dst = deploy_dir / "assets" / "conference.ics"
+            ics_dst.parent.mkdir(parents=True, exist_ok=True)
+            ics_dst.write_text(build_ics(public, lang=lang), encoding="utf-8")
         (deploy_dir / ".nojekyll").write_text("", encoding="utf-8")
         readme = site_dir / "README.md"
         if readme.exists():

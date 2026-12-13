@@ -155,7 +155,6 @@ article p { margin: 0 0 2.4mm; text-align: justify; }
 """
     doc = f"""<!DOCTYPE html>
 <html lang="{lang}"><head><meta charset="utf-8"><title>{esc(tx(data.get("title")))} — {esc(ui["book"])}</title>
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700&family=Noto+Serif+KR:wght@400;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="{KATEX}katex.min.css">
 <style>{css}</style></head><body>
 {"".join(cover)}

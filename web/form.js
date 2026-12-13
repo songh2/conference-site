@@ -563,12 +563,40 @@ function assetField(f, ctx, path, base) {
   const v = getPath(ctx.root(), path) || '';
   const input = h('input', { id, type: 'text', class: 'f-input', value: v, placeholder: '파일 올리기 버튼을 누르거나 웹 주소 입력' });
   const thumb = h('span', { class: 'thumb' });
+  const focusPos = () => {
+    const item = base ? getPath(ctx.root(), base) || {} : {};
+    const fc = item.photo_focus || 'center';
+    return fc === 'top' ? 'center 18%' : (fc === 'bottom' ? 'center 82%' : 'center 50%');
+  };
   const showThumb = () => {
     thumb.innerHTML = '';
     const p = input.value;
     const a = assets.get(p);
-    if (a && /^image\//.test(a.type)) thumb.appendChild(h('img', { src: assetUrl(p), alt: '' }));
-    else if (a) thumb.appendChild(h('span', { class: 'file-tag', text: '파일 준비됨 (' + (a.name || p) + ')' }));
+    if (a && /^image\//.test(a.type)) {
+      if ((f.crop34 || f.dir === 'speakers') && base) {
+        const img = h('img', {
+          src: assetUrl(p),
+          alt: '3:4 크롭 미리보기',
+          style: `width:78px;height:104px;aspect-ratio:3/4;object-fit:cover;object-position:${focusPos()};border-radius:6px;border:1px solid #cbd5e1;display:inline-block;vertical-align:middle`,
+        });
+        const ctrls = h('span', { style: 'display:inline-flex;gap:4px;margin-left:8px;vertical-align:middle;align-items:center' }, [
+          h('span', { style: 'font-size:0.78rem;color:#475569', text: '3:4 크롭 위치:' }),
+          ...[['top', '위'], ['center', '중앙'], ['bottom', '아래']].map(([pos, lab]) => h('button', {
+            type: 'button',
+            class: 'mini',
+            text: lab,
+            onclick: () => {
+              setPath(ctx.root(), base.concat(['photo_focus']), pos);
+              img.style.objectPosition = focusPos();
+              onEdit(ctx, base.concat(['photo_focus']), input);
+            },
+          })),
+        ]);
+        thumb.append(img, ctrls);
+      } else {
+        thumb.appendChild(h('img', { src: assetUrl(p), alt: '' }));
+      }
+    } else if (a) thumb.appendChild(h('span', { class: 'file-tag', text: '파일 준비됨 (' + (a.name || p) + ')' }));
     else if (p.startsWith('assets/')) thumb.appendChild(h('span', { class: 'file-tag warn', text: '파일 없음 — 올려 주세요' }));
   };
   showThumb();

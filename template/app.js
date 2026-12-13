@@ -53,7 +53,7 @@
       time: '시간', session: '내용',
       reg_title: '사전등록', reg_open: '사전등록 바로가기', reg_closed: '사전등록이 마감되었습니다.',
       reg_soon: '사전등록 폼은 준비 중입니다. 곧 이 자리에 링크가 게시됩니다.',
-      reg_ended: '행사가 종료되어 등록을 받지 않습니다.',
+      reg_ended: '행사가 종료되어 등록을 받지 않습니다.', reg_not_required: '별도 사전등록 없이 현장 참석 가능합니다.',
       reg_deadline: '등록 마감', reg_fee: '등록비', tba: '추후 공지',
       map: '지도에서 보기', address: '주소', directions: '찾아오시는 길', accommodation: '숙박 안내',
       map_embed: '행사장 위치 지도',
@@ -115,7 +115,7 @@
       time: 'Time', session: 'Session',
       reg_title: 'Registration', reg_open: 'Go to registration form', reg_closed: 'Registration is closed.',
       reg_soon: 'The registration form is being prepared and will be linked here soon.',
-      reg_ended: 'Registration is closed as the event has concluded.',
+      reg_ended: 'Registration is closed as the event has concluded.', reg_not_required: 'No advance registration is required.',
       reg_deadline: 'Deadline', reg_fee: 'Fee', tba: 'To be announced',
       map: 'Open in maps', address: 'Address', directions: 'Getting there', accommodation: 'Accommodation',
       map_embed: 'Venue map',
@@ -546,7 +546,7 @@
   }
   function registrationStatus(d) {
     var r = d.registration || {};
-    if (r.status === 'open' || r.status === 'closed' || r.status === 'soon') return r.status;
+    if (r.status === 'open' || r.status === 'closed' || r.status === 'soon' || r.status === 'not_required') return r.status;
     if (eventEnded(d)) return 'ended';
     var dl = parseISO(r.deadline);
     if (dl && today() > dl) return 'closed';
@@ -1197,6 +1197,8 @@
       if (r.embed) box.appendChild(h('iframe', { class: 'reg-embed', src: r.form_url, title: t('reg_title'), loading: 'lazy' }));
     } else if (status === 'closed') {
       box.appendChild(h('p', { class: 'reg-status closed', text: t('reg_closed') }));
+    } else if (status === 'not_required') {
+      box.appendChild(h('p', { class: 'reg-status tba', text: t('reg_not_required') }));
     } else if (status === 'ended') {
       box.appendChild(h('p', { class: 'reg-status closed', text: t('reg_ended') }));
     } else {

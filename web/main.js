@@ -1,5 +1,5 @@
 // conference-site 웹 도구 — 화면 연결
-import { TABS, WIZARD_STEPS, POSTER_LAYOUTS } from './fields.js';
+import { TABS, WIZARD_STEPS, WEB_STYLES, POSTER_LAYOUTS, POSTER_SIZES } from './fields.js';
 import { renderFields, getPath, setPath, makeAutoSlug, makeAutoSpeakerId, h } from './form.js';
 import { renderPasteHelper, explainCheckItem, findAssetOwnerPath } from './paste.js';
 import { renderPrepChecklist, renderSheetGuide, renderDeployGuide } from './guide.js';
@@ -14,8 +14,9 @@ const DRAFT_KEY = 'conf-builder:draft';
 const REPO = 'https://github.com/songh2/conference-site';
 const MODE_KEY = 'conf-builder:mode';
 const SPLIT_KEY = 'conf-builder:split';
+const TAB_SESSION_ID = 'tab-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
 const ICON_CHECK_ORB = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
-const state = { data: null, mode: 'wizard', tab: 'wiz-basic', previewHash: '#home', openSet: new Set(), themes: [], check: null, savedAt: null, aiResult: null, device: 'pc', split: 'even', navFilter: '' };
+const state = { data: null, mode: 'wizard', tab: 'wiz-basic', previewHash: '#home', openSet: new Set(), themes: [], check: null, savedAt: null, draftRev: 0, externalConflict: false, aiResult: null, device: 'pc', split: 'even', navFilter: '' };
 const $ = (sel) => document.querySelector(sel);
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const tl = (o) => (o && typeof o === 'object' ? (o.ko || o.en || '') : (o || ''));
@@ -90,16 +91,47 @@ function loadDraft() {
     if (!raw) return null;
     const v = JSON.parse(raw);
     state.savedAt = v.savedAt || null;
+    state.draftRev = Number(v.rev) || 0;
+    state.externalConflict = false;
     return v.data || null;
   } catch (e) { return null; }
 }
-function saveNow() {
+function saveNow(forceOverwrite = false) {
   try {
+    const curRaw = localStorage.getItem(DRAFT_KEY);
+    if (curRaw && !forceOverwrite) {
+      const cur = JSON.parse(curRaw);
+      const diskRev = Number(cur.rev) || 0;
+      if (cur.tabId && cur.tabId !== TAB_SESSION_ID && diskRev > state.draftRev) {
+        state.externalConflict = true;
+        $('#saved').textContent = '⚠ 다른 탭에서 편집됨 — 덮어쓰기 보류 중';
+        if (confirm('다른 브라우저 창(또는 탭)에서 이 행사 정보가 방금 수정되었습니다.\n첫 편집을 조용히 덮어쓰지 않도록 자동 저장을 멈췄습니다.\n\n[확인]을 누르면 이 창의 내용으로 덮어쓰고, [취소]를 누르면 상단 "원본 저장"으로 별도 보관하거나 새로고침해 최신본을 볼 수 있습니다.')) {
+          state.externalConflict = false;
+        } else {
+          return;
+        }
+      }
+      state.draftRev = Math.max(state.draftRev, diskRev) + 1;
+    } else {
+      state.draftRev = (state.draftRev || 0) + 1;
+    }
     state.savedAt = new Date().toISOString();
-    localStorage.setItem(DRAFT_KEY, JSON.stringify({ data: state.data, savedAt: state.savedAt }));
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({ data: state.data, savedAt: state.savedAt, rev: state.draftRev, tabId: TAB_SESSION_ID }));
     $('#saved').textContent = '자동 저장 ' + new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
   } catch (e) { $('#saved').textContent = '자동 저장 안 됨(브라우저 저장 공간 문제) — 원본 저장을 이용하세요'; }
 }
+window.addEventListener('storage', (ev) => {
+  if (ev.key !== DRAFT_KEY || !ev.newValue) return;
+  try {
+    const incoming = JSON.parse(ev.newValue);
+    if (incoming.tabId && incoming.tabId !== TAB_SESSION_ID && Number(incoming.rev) > state.draftRev) {
+      state.externalConflict = true;
+      const el = $('#saved');
+      if (el) el.textContent = '⚠ 다른 창에서 새 저장 감지됨 (덮어쓰기 주의)';
+      toast('다른 창/탭에서 행사 정보가 수정되었습니다. 덮어쓰지 않으려면 한쪽 창만 사용하거나 새로고침해 최신본을 불러오세요.', 'bad');
+    }
+  } catch (e) { /* ignore */ }
+});
 const saveDraft = debounce(saveNow, 400);
 
 function setData(d, why) {
@@ -318,28 +350,46 @@ function refreshQuickPillBar() {
   setSeg('who', s.whoVal, s.whoFilled);
 }
 
+const WEB_SAMPLE_META = [
+  { id: 'kias-symposia', tag: '샘플 1 · 수리·이론 심포지엄', title: 'KIAS 심포지엄 다크 배너형', desc: '네이비 기하 배너 + 상단 단일 사전등록 CTA + 일자별 프로그램·초록 표준 구성', swatch: ['#0d2240', '#173b6c', '#0b5cab'] },
+  { id: 'fomas-editorial', tag: '샘플 2 · 연구센터·콜로키움', title: 'FoMAS 에디토리얼 매거진형', desc: '따뜻한 오프화이트 지면 + 명조 대형 타이틀 + 일자 필터 알약 버튼', swatch: ['#faf7f2', '#181615', '#8f2d1e'] },
+  { id: 'fepw-international', tag: '샘플 3 · 영문·국제 학술대회', title: '국제 워크숍 스플릿 히어로형', desc: '좌측 타이틀·CTA + 우측 핵심 일정 요약 카드 2단 구성', swatch: ['#0c3b49', '#13586b', '#f3f6f7'] },
+  { id: 'qisk-society', tag: '샘플 4 · 학회 정기총회·다중 세션', title: '정기학술대회 포털·트랙형', desc: '병렬 트랙/세션 태그 표 + 공지사항 보드 + 등록비·마감 안내 박스', swatch: ['#141e46', '#1c4ed8', '#f4f6fb'] },
+  { id: 'husnu-monograph', tag: '샘플 5 · 대학 간 공동 심포지엄', title: '한·일 공동 심포지엄 모노그래프형', desc: '차분한 미색 학술지 조판 + 중앙 정렬 헤더 + 초청 연사·조직위 2단 명단', swatch: ['#f7f3eb', '#243746', '#dcd4c6'] },
+  { id: 'dgt-modern', tag: '샘플 6 · 현대 수학·물리 워크숍', title: '현대 기하·역학 테셀레이션형', desc: '코발트 기하 테셀레이션 헤더 + 깔끔한 스위스 그리드 시간표', swatch: ['#163b73', '#2558a5', '#f6f8fc'] },
+  { id: 'default', tag: '기본 표준형', title: '4탭 분리 표준형 (서울대·일반 배색 지원)', desc: '홈·프로그램·등록·오시는 길 4개 탭 분리형 (내장 구글 시트 등록 폼 지원)', swatch: ['#0f2a46', '#173a5e', '#c69214'] },
+];
+
 function designSpecBanner() {
-  const isAirbnb = state.data && state.data.theme === 'airbnb';
-  return h('div', { class: 'design-spec-card' }, [
-    h('div', { class: 'design-spec-copy' }, [
-      h('b', { text: 'DESIGN.md 및 프론트엔드 디자인 스킬 내장' }),
-      h('span', { text: '순백 배경과 둥근 카드, 단일 코랄 포인트 배색을 홈페이지에 바로 적용하거나 아래 AI 디자인 추천에서 함께 활용할 수 있습니다.' }),
-    ]),
-    h('div', { class: 'design-spec-actions' }, [
-      h('button', {
-        type: 'button',
-        class: isAirbnb ? 'btn-sm ghost' : 'btn-sm',
-        text: isAirbnb ? '에어비앤비 웜 화이트 적용됨 ✓' : '에어비앤비 웜 화이트 바로 적용',
-        onclick: () => {
-          state.data.theme = 'airbnb';
-          saveNow();
-          renderNav(); renderTab();
-          refreshPreview(); refreshCheck();
-          toast('에어비앤비 웜 화이트(DESIGN.md) 배색을 홈페이지에 적용했습니다.');
-        },
-      }),
-      h('a', { class: 'btn-sm ghost', href: 'DESIGN.md', target: '_blank', rel: 'noopener', style: 'text-decoration:none;display:inline-flex;align-items:center;', text: 'DESIGN.md 보기 ↗' }),
-    ]),
+  const curStyle = (state.data && state.data.web_style) || 'default';
+  const cards = WEB_SAMPLE_META.map((m) => {
+    const on = curStyle === m.id;
+    return h('button', {
+      type: 'button',
+      class: 'theme-card' + (on ? ' on' : ''),
+      'aria-pressed': on ? 'true' : 'false',
+      style: 'text-align:left;padding:12px;display:flex;flex-direction:column;gap:6px;min-height:112px;',
+      onclick: () => {
+        state.data.web_style = m.id;
+        if (m.id !== 'default' && state.data.calendar_ics === undefined) state.data.calendar_ics = true;
+        saveNow();
+        renderNav(); renderTab();
+        refreshPreview(); refreshCheck();
+        toast(`"${m.title}" 레이아웃을 적용했습니다. 입력하신 행사 정보는 그대로 유지됩니다.`);
+      },
+    }, [
+      h('div', { style: 'display:flex;justify-content:space-between;align-items:center;width:100%;gap:6px' }, [
+        h('span', { class: 'ts', style: 'font-weight:700', text: m.tag }),
+        h('span', { class: 'sw' }, m.swatch.map((c) => h('i', { style: `background:${c}` }))),
+      ]),
+      h('b', { style: 'font-size:0.95rem;color:#111827', text: m.title + (on ? ' ✓' : '') }),
+      h('span', { style: 'font-size:0.81rem;color:#4b5563;line-height:1.4', text: m.desc }),
+    ]);
+  });
+  return h('div', { class: 'box', style: 'margin-bottom:16px' }, [
+    h('h3', { text: '완성형 학회 홈페이지 샘플 선택 (클릭 즉시 우측 미리보기 반영)' }),
+    h('p', { class: 'f-help', text: '단과대학 색상만 바꾸는 대신 실제 학회 홈페이지 수준의 6가지 완성형 조판 샘플 중 마음에 드는 것을 고르세요. 샘플을 바꿔도 입력한 행사명·일정·연사 데이터는 절대 덮어써지지 않습니다.' }),
+    h('div', { class: 'theme-grid', style: 'grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin-top:10px' }, cards),
   ]);
 }
 
@@ -524,16 +574,30 @@ async function downloadZip() {
     return toast('점검에서 발견된 필수 누락 항목을 먼저 채워 주세요.', 'bad');
   }
   try {
+    const audit = await E.callJson('audit_zip', JSON.stringify(state.data));
+    state.lastZipAudit = audit;
+    if (!audit.ok) {
+      renderTab();
+      return toast('공개 배포용 ZIP 사전 감사에서 보완 항목이 발견되었습니다: ' + audit.errors[0], 'bad');
+    }
     const bytes = await E.call('make_zip', JSON.stringify(state.data));
-    save(bytes, `${state.data.slug || 'site'}-homepage.zip`, 'application/zip');
-    toast(state.mode === 'wizard'
-      ? '공개용 홈페이지 ZIP 파일을 내려받았습니다. 아래 GitHub 공개 순서대로 올리세요.'
-      : '배포용 ZIP 을 내려받았습니다. "GitHub에 올리기" 탭의 순서대로 올리세요.');
+    save(bytes, `${state.data.slug || 'site'}-public-homepage.zip`, 'application/zip');
+    renderTab();
+    toast(`[홈페이지 게시용 ZIP]을 내려받았습니다 (${audit.file_count}개 파일 · ${(audit.total_bytes / 1024).toFixed(1)} KB · 비공개 메모/평문 이메일 0건 확인).`);
   } catch (e) { toast('ZIP 을 만들지 못했습니다: ' + e.message, 'bad'); }
 }
+async function downloadHandover() {
+  if (!E.isReady()) return downloadOriginal();
+  try {
+    const bytes = await E.call('make_handover', JSON.stringify(state.data));
+    save(bytes, `${state.data.slug || 'site'}-INTERNAL-HANDOVER-DO-NOT-PUBLISH.zip`, 'application/zip');
+    toast('[내부 인수인계용 패키지]를 저장했습니다(원본 JSON + 권리확인표 + 인수인계서). 절대 공개 GitHub 저장소에 올리지 마세요.');
+  } catch (e) { toast('인수인계 패키지를 만들지 못했습니다: ' + e.message, 'bad'); }
+}
 function downloadOriginal() {
-  save(JSON.stringify(state.data, null, 2) + '\n', `${state.data.slug || 'site'}-conference.json`, 'application/json');
-  toast('수정용 원본 파일을 저장했습니다. 이메일 보호 전 상태이니 인터넷에 올리지 말고 내 컴퓨터·학과 폴더에 보관하세요.');
+  const clean = JSON.parse(JSON.stringify(state.data || {}));
+  save(JSON.stringify(clean, null, 2) + '\n', `${state.data.slug || 'site'}-internal-conference.json`, 'application/json');
+  toast('수정용 내부 원본 JSON 파일을 저장했습니다. 평문 이메일과 메모가 들어 있으니 공개 GitHub 저장소에 절대 올리지 마세요.');
 }
 
 // ---------------------------------------------------------------- 불러오기
@@ -1026,24 +1090,13 @@ const CUSTOM = {
   wizFinish() {
     const wrap = h('div', { class: 'custom' });
     wrap.appendChild(checkResults());
-    wrap.appendChild(h('div', { class: 'export-cards' }, [
-      h('div', { class: 'box' }, [
-        h('h3', { text: '① 공개용 홈페이지 파일 받기 (ZIP)' }),
-        h('p', { text: '인터넷(GitHub Pages)에 바로 올릴 수 있는 완성 파일 묶음입니다. 입력한 이메일 주소는 자동으로 수집 방지 숫자로 바뀌어 안전합니다.' }),
-        h('button', { type: 'button', class: 'btn', text: '배포용 ZIP 받기', onclick: downloadZip }),
-      ]),
-      h('div', { class: 'box' }, [
-        h('h3', { text: '② 수정용 원본 파일 보관하기' }),
-        h('p', { text: '다음에 일정이나 연사를 고칠 때 1단계의 "보관 파일 열기"로 다시 불러오는 파일입니다. 내 컴퓨터나 학과 공유 폴더에 따로 저장해 두세요(인터넷 공개 저장소 업로드 금지).' }),
-        h('button', { type: 'button', class: 'btn ghost', text: '수정용 원본 저장', onclick: downloadOriginal }),
-      ]),
-    ]));
+    wrap.appendChild(renderExportSeparatedCards());
 
     const posterTab = TABS.find((t) => t.id === 'poster');
     const pubPosterField = posterTab && posterTab.fields ? posterTab.fields.find((f) => f.key === 'published_poster') : null;
     const posterSec = h('details', { class: 'f-group f-collapse', open: true }, [
       h('summary', { class: 'f-collapse-sum' }, [
-        h('span', { class: 'f-collapse-title', text: '인쇄용 학회 포스터 바로 만들기 (A1~A4 · 명단형 등 5종)' }),
+        h('span', { class: 'f-collapse-title', text: '인쇄용 학술 포스터 바로 만들기 (완성형 샘플 7종 + 기본 5종 · A1~A4/와이드/+3mm 재단선)' }),
         h('span', { class: 'badge ok', text: '인쇄·PDF' }),
       ]),
       h('div', { class: 'f-collapse-body' }, [CUSTOM.poster()]),
@@ -1191,7 +1244,7 @@ const CUSTOM = {
     const p = state.data.poster || {};
     const sel = (opts, v) => { const s = h('select', { class: 'f-input f-short' }, opts.map(([a, b]) => h('option', { value: a, text: b }))); s.value = v; return s; };
     const lay = sel(POSTER_LAYOUTS, p.layout || 'auto');
-    const size = sel([['A2', 'A2'], ['A1', 'A1'], ['A3', 'A3'], ['A4', 'A4']], (p.size || 'A2').toUpperCase());
+    const size = sel(POSTER_SIZES, (p.size || 'A2').toUpperCase());
     const lang = sel([['both', '한국어 + 영어'], ['ko', '한국어'], ['en', 'English']], p.lang || 'both');
     const th = sel([['', '홈페이지와 같은 배색']].concat(state.themes.map((t) => [t.id, (t.name && t.name.ko) || t.id])), '');
     box.appendChild(h('div', { class: 'poster-controls' }, [h('label', {}, ['배치 ', lay]), h('label', {}, ['크기 ', size]), h('label', {}, ['언어 ', lang]), h('label', {}, ['배색 ', th])]));
@@ -1245,18 +1298,7 @@ const CUSTOM = {
   export() {
     const box = h('div', { class: 'custom' });
     box.appendChild(checkResults());
-    box.appendChild(h('div', { class: 'export-cards' }, [
-      h('div', { class: 'box' }, [
-        h('h3', { text: '① 배포용 ZIP' }),
-        h('p', { text: '홈페이지 파일(index.html), 공개본 conference.json(이메일 난독화, 확인 필요 메모 제거), 사진·PDF. 이 ZIP 을 풀어 GitHub 저장소에 올립니다.' }),
-        h('button', { type: 'button', class: 'btn', text: '배포용 ZIP 받기', onclick: downloadZip }),
-      ]),
-      h('div', { class: 'box' }, [
-        h('h3', { text: '② 원본 conference.json (보관용)' }),
-        h('p', { text: '나중에 고칠 때 "불러오기"로 여는 파일. 이메일이 평문으로 들어 있으니 공개 저장소에 올리지 말고 학과 공유 폴더 등에 보관하세요. (사진은 들어 있지 않으니 사진 원본도 함께 보관)' }),
-        h('button', { type: 'button', class: 'btn ghost', text: '원본 저장', onclick: downloadOriginal }),
-      ]),
-    ]));
+    box.appendChild(renderExportSeparatedCards());
     box.appendChild(renderPrepChecklist({
       getRoot: () => state.data,
       onJump: jumpToPath,
@@ -1474,10 +1516,51 @@ function aiPanel() {
     ]),
     h('div', { class: 'row' }, [
       h('span', { class: 'chip' }, [remember, h('label', { for: 'ai-remember', text: '이 브라우저에 키 기억 (권장하지 않음)' })]),
-      h('button', { type: 'button', class: 'btn-sm ghost', text: '키 지우기', onclick: () => { AI.forgetKey(); key.value = ''; remember.checked = false; persist(); updShape(); setShown(false); toast('키를 지웠습니다. (발급한 곳의 키 자체는 그곳에서 삭제해야 합니다)'); } }),
+      h('button', { type: 'button', class: 'btn-sm ghost', text: '이 브라우저/PC에서 키 삭제', onclick: () => { AI.forgetKey(); key.value = ''; remember.checked = false; persist(); updShape(); setShown(false); toast('이 브라우저 메모리·저장소에서 키를 삭제했습니다. 포털의 키 자체는 살아 있으니 필요 시 옆의 포털 해지 안내를 확인하세요.'); } }),
+      h('button', { type: 'button', class: 'btn-sm ghost', text: '포털에서 키 영구 해지 안내', onclick: () => alert(AI.revokeGuidance(prov.value)) }),
       h('button', { type: 'button', class: 'btn-sm ghost', text: '모델 목록 불러오기', onclick: async () => { persist(); if (!guardBase(s)) return; try { const ms = await AI.listModels(s); models.innerHTML = ''; ms.forEach((m) => models.appendChild(h('option', { value: m.id }))); toast(`모델 ${ms.length}개를 불러왔습니다. 모델 칸을 누르면 고를 수 있습니다.`); } catch (e) { toast(e.message, 'bad'); } } }),
     ]),
-    h('label', { class: 'f-label' }, ['자료 파일 (여러 개 가능)', files]),
+    (() => {
+      const ledgerBox = h('div', { class: 'msg', style: 'background:#f8fafc;border:1px solid #cbd5e1;color:#0f172a' });
+      const paintLedger = () => {
+        const lg = AI.loadLedger();
+        ledgerBox.innerHTML = '';
+        const redactCb = h('input', { type: 'checkbox', id: 'ai-redact-pii' });
+        redactCb.checked = s.redactPii !== false;
+        redactCb.addEventListener('change', () => { s.redactPii = redactCb.checked; AI.saveSettings(s); });
+        const perIn = h('input', { type: 'number', min: '1', max: '500', class: 'f-input f-short', style: 'width:80px', value: String(s.perCallLimit || 15) });
+        const sesIn = h('input', { type: 'number', min: '1', max: '2000', class: 'f-input f-short', style: 'width:90px', value: String(s.sessionLimit || 120) });
+        perIn.addEventListener('change', () => { s.perCallLimit = Number(perIn.value) || 15; AI.saveSettings(s); });
+        sesIn.addEventListener('change', () => { s.sessionLimit = Number(sesIn.value) || 120; AI.saveSettings(s); });
+        ledgerBox.append(
+          h('div', { style: 'display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:center' }, [
+            h('b', { text: `이 앱의 로컬 안전 예산 (포털 전체 잔액과 별도): 누적 ${lg.spentCredits} / ${s.sessionLimit || 120} cr` }),
+            h('div', { class: 'row' }, [
+              h('label', { style: 'font-size:0.84rem' }, ['1회 상한(cr) ', perIn]),
+              h('label', { style: 'font-size:0.84rem' }, ['작업 총예산(cr) ', sesIn]),
+              h('button', { type: 'button', class: 'mini', text: '누적 원장 초기화', onclick: () => { if (confirm('로컬 누적 크레딧 기록을 0으로 초기화할까요?')) { AI.resetLedger(); paintLedger(); } } }),
+            ]),
+          ]),
+          h('div', { style: 'margin-top:6px' }, [
+            h('span', { class: 'chip' }, [redactCb, h('label', { for: 'ai-redact-pii', text: '발신 전 이메일·휴대전화·비공개 메모(_todo) 자동 마스킹 (권장)' })]),
+          ]),
+        );
+        if (lg.pendingSettlement) {
+          ledgerBox.appendChild(h('div', { class: 'msg bad', style: 'margin-top:8px' }, [
+            h('b', { text: `[정산 미확인 잠금] ${lg.pendingSettlement.reason} (예약 ${lg.pendingSettlement.reserved} cr)` }),
+            h('div', { style: 'font-size:0.84rem;margin:4px 0', text: '자동 재시도로 인한 이중 과금을 막기 위해 유료 호출이 일시 잠겼습니다. 팩트챗/OpenAI 포털 사용 내역에서 실제 차감 여부를 먼저 확인하세요.' }),
+            h('div', { class: 'row' }, [
+              h('button', { type: 'button', class: 'btn-sm', text: '포털에서 차감 확인됨 · 잠금 해제', onclick: () => { AI.clearPendingSettlement(false); paintLedger(); toast('정산 미확인 잠금을 해제했습니다(예약분 유지).'); } }),
+              h('button', { type: 'button', class: 'btn-sm ghost', text: '포털 미차감 확인 · 예약분 취소 후 해제', onclick: () => { AI.clearPendingSettlement(true); paintLedger(); toast('예약 크레딧을 되돌리고 잠금을 해제했습니다.'); } }),
+            ]),
+          ]));
+        }
+      };
+      state._paintAiLedger = paintLedger;
+      paintLedger();
+      return ledgerBox;
+    })(),
+    h('label', { class: 'f-label' }, ['자료 파일 (여러 개 가능 · HWPX/DOCX/TXT/포스터 이미지)', files]),
     h('label', { class: 'f-label' }, ['추가 요청', extra]),
     h('div', { class: 'row' }, [mode, h('button', {
       type: 'button', class: 'btn', text: '자료에서 채우기',
@@ -1498,8 +1581,12 @@ function aiPanel() {
           const merged = AI.merge(state.data, got, mode.value);
           const secs = Math.round((Date.now() - t0) / 1000);
           status.textContent = `완료 (${secs}초)` + usageText(r.usage);
-          showAiResult(result, merged, got, notes.concat(r.dropped ? [`이 모델이 그림을 읽지 못해 그림 ${r.dropped}개를 보내지 않았습니다.`] : []));
-        } catch (e) { status.textContent = ''; result.appendChild(h('div', { class: 'msg bad', text: e.message })); }
+          if (state._paintAiLedger) state._paintAiLedger();
+          const extraNotes = notes.slice();
+          if (r.redaction && r.redaction.total) extraNotes.push(`외부 전송 전 개인정보 마스킹 완료: 이메일 ${r.redaction.emails}건 · 전화번호 ${r.redaction.phones}건 · 내부메모 ${r.redaction.todos}건 제외`);
+          if (r.dropped) extraNotes.push(`이 모델이 그림을 읽지 못해 그림 ${r.dropped}개를 보내지 않았습니다.`);
+          showAiResult(result, merged, got, extraNotes, mode.value);
+        } catch (e) { if (state._paintAiLedger) state._paintAiLedger(); status.textContent = ''; result.appendChild(h('div', { class: 'msg bad', text: e.message })); }
         finally { btn.disabled = false; }
       },
     })]),
@@ -1576,27 +1663,70 @@ function guardBase(s) {
   }
   return true;
 }
-function showAiResult(box, merged, got, notes) {
-  const sp = (merged.speakers || []).length;
-  const days = (merged.program || []).length;
-  const items = (merged.program || []).reduce((n, d) => n + ((d && d.items) || []).length, 0);
-  const todo = Array.isArray(got._todo) ? got._todo : [];
-  box.append(
-    h('div', { class: 'box ok-box' }, [
-      h('h4', { text: 'AI 가 정리한 내용 (아직 적용 전)' }),
-      h('table', { class: 'kv' }, [
-        ['행사명', tl(merged.title)], ['일시', tl(merged.dates && merged.dates.display) || [merged.dates && merged.dates.start, merged.dates && merged.dates.end].filter(Boolean).join(' ~ ')],
-        ['장소', [tl(merged.venue && merged.venue.name), tl(merged.venue && merged.venue.room)].filter(Boolean).join(' ')], ['주최', tl(merged.host)],
-        ['연사', sp + '명'], ['프로그램', `${days}일, ${items}개 항목`], ['주소용 이름', merged.slug || ''],
-      ].map(([k, v]) => h('tr', {}, [h('th', { text: k }), h('td', { text: v || '(비어 있음)' })]))),
-      todo.length ? h('div', {}, [h('b', { text: `확인 필요 ${todo.length}건` }), h('ul', { class: 'todo' }, todo.map((t) => h('li', { text: t })))]) : null,
-      ...notes.map((n) => h('div', { class: 'msg warn', text: n })),
-      h('p', { class: 'f-help', text: 'AI 는 틀릴 수 있습니다. 적용한 뒤 각 탭에서 원문과 한 줄씩 대조하세요.' }),
+function renderExportSeparatedCards() {
+  const audit = state.lastZipAudit;
+  return h('div', { class: 'export-cards' }, [
+    h('div', { class: 'box' }, [
+      h('h3', { text: '① [홈페이지 게시용 ZIP] (공개 GitHub 업로드 전용)' }),
+      h('p', { text: 'index.html, 공개용 conference.json(이메일 수집 방지 난독화 · _todo 내부 메모 0건 · 사진 GPS/EXIF 자동 제거), 참조된 assets/ 파일만 담깁니다. GitHub 파일당 25 MiB · 웹 업로드 100개 한도와 대소문자 불일치를 사전 점검합니다.' }),
+      audit ? h('div', { class: 'msg ' + (audit.ok ? 'ok' : 'bad'), style: 'margin-bottom:10px' }, [
+        h('b', { text: audit.ok ? `사전 감사 통과: 총 ${audit.file_count}개 파일 (${(audit.total_bytes / 1024).toFixed(1)} KB)` : '사전 감사 보류' }),
+        h('div', { style: 'font-size:0.82rem;margin-top:4px', text: (audit.files || []).map((f) => `${f.path} (${(f.bytes / 1024).toFixed(1)}KB)`).slice(0, 8).join(', ') + ((audit.files || []).length > 8 ? ' …' : '') }),
+      ]) : null,
+      h('button', { type: 'button', class: 'btn', text: '홈페이지 게시용 ZIP 받기', onclick: downloadZip }),
+    ]),
+    h('div', { class: 'box', style: 'border-color:#f59e0b' }, [
+      h('h3', { text: '② [내부 인수인계용 패키지] (공개 저장소 업로드 금지)' }),
+      h('p', { text: '차기 담당자를 위한 수정용 원본(internal/conference.json), 이미지·초상권 권리 확인표(ASSET_RIGHTS.json), 비밀값 없는 인수인계 안내서(HANDOVER.md: Organization 개인 계정 2인 Owner · 폼+시트 동시 이전 · 배포 4상태)가 함께 묶입니다.' }),
       h('div', { class: 'row' }, [
-        h('button', { type: 'button', class: 'btn', text: '적용하기', onclick: () => { setData(merged, 'AI 가 정리한 내용을 적용했습니다. 확인 필요 항목을 꼭 확인하세요.'); } }),
-        h('button', { type: 'button', class: 'btn ghost', text: '버리기', onclick: () => { box.innerHTML = ''; } }),
+        h('button', { type: 'button', class: 'btn ghost', text: '내부 인수인계용 패키지(ZIP) 받기', onclick: downloadHandover }),
+        h('button', { type: 'button', class: 'btn-sm ghost', text: '원본 JSON만 저장', onclick: downloadOriginal }),
+      ]),
+    ]),
+  ]);
+}
+
+function showAiResult(box, _merged, got, notes, applyMode = 'replace') {
+  const cands = AI.summarizeCandidateDiff(state.data, got);
+  const selected = new Set(cands.map((c) => c.key));
+  const todo = Array.isArray(got._todo) ? got._todo : [];
+  const listWrap = h('div', { style: 'display:grid;gap:8px;margin:10px 0' });
+  cands.forEach((c) => {
+    const cb = h('input', { type: 'checkbox', checked: true });
+    cb.checked = true;
+    cb.addEventListener('change', () => { if (cb.checked) selected.add(c.key); else selected.delete(c.key); });
+    listWrap.appendChild(h('label', { style: 'display:flex;gap:8px;align-items:flex-start;padding:8px 10px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;cursor:pointer' }, [
+      cb,
+      h('div', {}, [
+        h('div', { style: 'font-weight:700;font-size:0.9rem' }, [
+          c.label,
+          h('span', { class: 'badge warn', style: 'margin-left:6px', text: c.hadExisting ? '검토 대기 · 기존값 있음' : '검토 대기 · 신규' }),
+        ]),
+        h('div', { style: 'font-size:0.84rem;color:#475569', text: c.preview }),
       ]),
     ]));
+  });
+  box.append(
+    h('div', { class: 'box ok-box' }, [
+      h('h4', { text: 'AI 추출 후보 검토 (선택한 항목만 반영 · 기존 데이터 보호)' }),
+      got._partialRecovery ? h('div', { class: 'msg warn', text: 'AI 응답 일부가 잘려 유효하게 복구된 항목만 후보로 표시했습니다. 체크하지 않은 기존 입력값은 그대로 보존됩니다.' }) : null,
+      cands.length ? listWrap : h('p', { class: 'f-help', text: '새로 추출된 유효 항목이 없습니다.' }),
+      todo.length ? h('div', {}, [h('b', { text: `확인 필요 메모 ${todo.length}건` }), h('ul', { class: 'todo' }, todo.map((t) => h('li', { text: t })))]) : null,
+      ...notes.map((n) => h('div', { class: 'msg warn', text: n })),
+      h('p', { class: 'f-help', text: '체크한 항목만 현재 문서에 반영하며, 체크를 해제한 항목은 기존 입력값을 절대 덮어쓰지 않습니다.' }),
+      h('div', { class: 'row' }, [
+        h('button', {
+          type: 'button', class: 'btn', text: '선택한 후보 항목만 반영하기',
+          onclick: () => {
+            if (!selected.size) return toast('반영할 항목을 하나 이상 선택해 주세요.', 'bad');
+            const next = AI.mergeSelectedCandidates(state.data, got, Array.from(selected), applyMode);
+            setData(next, `선택한 ${selected.size}개 그룹의 AI 추출 후보를 반영했습니다. 원문과 한 줄씩 대조해 주세요.`);
+          },
+        }),
+        h('button', { type: 'button', class: 'btn ghost', text: '반영 안 함 (버리기)', onclick: () => { box.innerHTML = ''; } }),
+      ]),
+    ].filter(Boolean)),
+  );
 }
 
 // ---------------------------------------------------------------- 알림

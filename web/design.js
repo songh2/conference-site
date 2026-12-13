@@ -144,12 +144,9 @@ export function finishPoster(rawHtml, { paper, qr, slotUrls }) {
   const head = doc.head;
   const csp = doc.createElement('meta');
   csp.setAttribute('http-equiv', 'Content-Security-Policy');
-  csp.setAttribute('content', "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src data:");
+  csp.setAttribute('content', "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:");
   const cs = doc.createElement('meta'); cs.setAttribute('charset', 'utf-8');
-  const font = doc.createElement('link');
-  font.setAttribute('rel', 'stylesheet');
-  font.setAttribute('href', 'https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&family=Noto+Serif+KR:wght@400;600;700;900&display=swap');
-  head.prepend(cs, csp, font);
+  head.prepend(cs, csp);
   const host = doc.createElement('style');
   host.textContent = `@page { size: ${w}mm ${h}mm; margin: 0; }
 html, body { margin: 0; padding: 0; }

@@ -32,6 +32,8 @@ import make_abstract_book as MAB  # noqa: E402
 import make_registration_script as MR  # noqa: E402
 import export_open_design as EOD  # noqa: E402
 import themes as T  # noqa: E402
+import archetypes as ARCH  # noqa: E402
+import preflight as PF  # noqa: E402
 
 SITE_README = """# {title}
 
@@ -385,3 +387,37 @@ def import_zip(path):
                 dst.write_bytes(z.read(n))
                 got.append("assets/" + rel)
     return json.dumps({"json": text, "assets": got}, ensure_ascii=False)
+
+
+def archetypes_list():
+    """완성형 홈페이지 샘플 6종(+기본형) 및 학술 포스터 샘플 7종 목록."""
+    return json.dumps({
+        "web": [{"id": k, "label": lab} for k, lab in ARCH.WEB_ARCHETYPE_LIST],
+        "poster": [{"id": k, "label": lab} for k, lab in ARCH.POSTER_ARCHETYPE_LIST],
+    }, ensure_ascii=False)
+
+
+def poster_preflight(data_json, layout="", size=""):
+    """인쇄 전 유효 PPI, 슬롯 초과, 신청/안내 QR 분리·만료 점검."""
+    data = _loads(data_json)
+    site = _site(data, "preflight")
+    lay = layout or (data.get("poster") or {}).get("layout") or "program"
+    if lay == "auto":
+        lay = MP.pick_layout(data)
+    sz = size or (data.get("poster") or {}).get("size") or "A2"
+    res = PF.check_poster_preflight(data, site_dir=site, layout=lay, size=sz)
+    return json.dumps(res, ensure_ascii=False)
+
+
+def audit_zip(data_json):
+    """[홈페이지 게시용 ZIP] 생성 전 포함 파일 목록·GitHub 25MiB/100개 한도·비공개/이메일/EXIF 감사."""
+    zb = make_zip(data_json)
+    return json.dumps(PF.audit_public_zip(zb), ensure_ascii=False)
+
+
+def make_handover(data_json):
+    """[내부 인수인계용 패키지] ZIP(bytes): internal/conference.json + ASSET_RIGHTS.json + HANDOVER.md."""
+    data = _loads(data_json)
+    site = _site(data, "handover-src")
+    return PF.make_handover_zip(data, assets_dir=site / "assets")
+

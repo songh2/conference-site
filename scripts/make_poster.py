@@ -41,9 +41,11 @@ TEMPLATE_DIR = ROOT / "template"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from themes import resolve_theme, DEFAULTS  # noqa: E402
 from validate import validate  # noqa: E402
+from preflight import PAPER_MM as PAPER, check_poster_preflight, crop_marks_svg, make_qr_svg, resolve_poster_qrs  # noqa: E402
+from archetypes import POSTER_ARCHETYPE_IDS, build_poster_archetype  # noqa: E402
 
-PAPER = {"A1": (594, 841), "A2": (420, 594), "A3": (297, 420), "A4": (210, 297)}
-LAYOUTS = ("program", "speakers", "lecture", "photo", "classic")
+BASE_LAYOUTS = ("program", "speakers", "lecture", "photo", "classic")
+LAYOUTS = BASE_LAYOUTS + tuple(POSTER_ARCHETYPE_IDS)
 SANS = '"Noto Sans KR", "Noto Sans CJK KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif'
 SERIF = '"Noto Serif KR", "Noto Serif CJK KR", "Nanum Myeongjo", serif'
 
@@ -109,15 +111,7 @@ def data_uri(site_dir, ref, warnings, what):
 
 
 def qr_svg(url, warnings):
-    if not url:
-        return ""
-    try:
-        import segno  # noqa: WPS433 (선택 의존성)
-    except ImportError:
-        warnings.append("QR 코드: segno 가 없어 생략했습니다 (pip install segno 후 다시 실행하면 들어갑니다). 주소는 글자로 들어갑니다")
-        return ""
-    q = segno.make(url, error="m")
-    return q.svg_inline(dark="#111111", light=None, border=0, omitsize=True)
+    return make_qr_svg(url, warnings=warnings, dark="#111111")
 
 
 def background_svg(seed):
@@ -236,6 +230,8 @@ def build_poster(site_dir, layout=None, size=None, lang=None, theme=None, draft=
         raise SystemExit(f"size 는 {', '.join(PAPER)} 중 하나입니다 → {size}")
     if lang not in ("ko", "en", "both"):
         raise SystemExit("lang 은 ko, en, both 중 하나입니다")
+    if layout in POSTER_ARCHETYPE_IDS:
+        return build_poster_archetype(site_dir, data, layout, size, lang, theme_vars(data, theme), data_uri, draft=draft)
     T = Text(lang)
     w_mm, h_mm = PAPER[size]
     speakers = {s.get("id"): s for s in data.get("speakers") or [] if s.get("id")}
@@ -453,9 +449,6 @@ def build_poster(site_dir, layout=None, size=None, lang=None, theme=None, draft=
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(page_title)}</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;800&display=swap" rel="stylesheet">
 <style>
 @page {{ size: {w_mm}mm {h_mm}mm; margin: 0; }}
 :root {{ --paper-w: {w_mm}mm; --paper-h: {h_mm}mm; {vars_css}; }}

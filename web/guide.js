@@ -425,10 +425,12 @@ export function renderSheetGuide({ getRoot, onChanged, makeScript, saveFile, onJ
     ]));
 
     wrap.appendChild(h('div', { class: 'guide-callout' }, [
-      h('b', { text: '시작 전 계정 선택 기준: ' }),
-      '담당자 개인 구글 계정은 인사이동 시 인수인계가 어렵고 개인 드라이브에 참가자 정보가 남으므로 피하세요. ',
-      h('b', { text: '학과·부서 공용 Gmail 계정' }),
-      '(2단계 인증 + 복구 코드 인쇄 보관)을 권장합니다. 학교 구글 워크스페이스 공용 계정은 외부 "모든 사용자" 웹 앱 공개 허용 여부가 기관 설정마다 다르므로(미확인), 4단계에서 "모든 사용자" 선택지가 보이지 않으면 부서 공용 Gmail 계정을 쓰세요.',
+      h('b', { text: '시작 전 인수인계·보안 기준: ' }),
+      '담당자 개인 드라이브 단독 보관은 인사이동 시 권한 단절 위험이 큽니다. ',
+      h('b', { text: '학과·기관 Google 공유 드라이브(Shared Drive)' }),
+      '에 신청 폼(Google Forms)과 연결된 응답 시트(Google Sheets) 두 파일을 함께 두고 정·부 담당자 2인 이상에게 편집 권한을 부여하세요. 배포 직후 반드시 ',
+      h('b', { text: '시크릿(사생활 보호) 창' }),
+      '에서 신청 링크를 열어 외부 비로그인 참석자가 바로 열람·제출할 수 있는지 확인하세요.',
     ]));
 
     if (!optCount || !hasPrivacy) {
@@ -687,7 +689,9 @@ export function renderDeployGuide({ getRoot, onChanged, downloadZip, downloadOri
       h('div', { class: 'f-collapse-body' }, [
         h('ul', { class: 'guide-ul' }, [
           h('li', {}, [h('b', { text: '나중에 일정·연사를 수정할 때: ' }), '이 웹 도구에서 보관해 둔 원본 conference.json을 열고(사진·PDF가 있으면 다시 올린 뒤) 내용을 고쳐 새 배포용 ZIP을 받습니다. GitHub 저장소에서 "Add file → Upload files"로 다시 끌어다 올리면 같은 이름 파일이 자동 덮어쓰기됩니다(안 바뀌어 보이면 Ctrl+F5 / Cmd+Shift+R 새로고침).']),
-          h('li', {}, [h('b', { text: '주소에 개인 아이디 대신 학과 이름 쓰기(권장): ' }), 'GitHub 오른쪽 위 ＋ → New organization → "Create a free organization"(무료 조직, 유료 체험 버튼 누르지 않음)으로 학과 조직(예: snu-math-events)을 만들고, People에서 공동 관리자(Owner)를 2명 이상 지정해 두면 담당자가 바뀌어도 안전하게 인수인계됩니다.']),
+          h('li', {}, [h('b', { text: '학과·연구단 GitHub Organization & 개인 계정 Owner 2인 원칙(필수 권장): ' }), '공용 아이디 하나를 돌려 쓰지 말고 무료 Organization을 만든 뒤 정·부 담당자 2인 이상을 각자의 개인 GitHub 계정으로 Organization Owner에 등록하고 각자 개별 2단계 인증(2FA)을 켜세요(공용 OTP·복구코드 위치 공유 금지).']),
+          h('li', {}, [h('b', { text: '이전 연도 저장소 이름 변경(Rename) 절대 금지: ' }), '차기 연도 행사를 열 때 작년 저장소 이름을 바꾸면 이미 인쇄·배포된 포스터 QR 코드와 공문 링크가 모두 깨집니다. 반드시 새 연도 저장소를 새로 만드세요.']),
+          h('li', {}, [h('b', { text: '배포 상태 4단계 구분 확인: ' }), '① 배포 중(1~3분 대기) · ② 확인 완료(시크릿 창 접속 및 휴대폰 QR 스캔 확인) · ③ 오류(404·대소문자 불일치·파일 누락) · ④ 오프라인 미확인(로컬 ZIP만 생성하고 아직 웹에 게시하지 않음) 중 현재 상태를 인수인계서에 기록하세요.']),
           h('li', {}, [h('b', { text: '주소를 열었을 때 404 화면이 뜸: ' }), '① 배포 직후 1~3분 대기 전이거나, ② index.html이 저장소 맨 위가 아니라 하위 폴더 안에 들어갔거나, ③ Pages에서 main / /(root) Save가 빠진 경우입니다.']),
           h('li', {}, [h('b', { text: '저장소 Settings에 Pages 메뉴가 안 보임: ' }), '저장소가 비공개(Private) 상태입니다. Settings → General 맨 아래 Danger Zone → Change repository visibility에서 Public으로 바꾸세요(공개 저장소에는 원본 conference.json이나 참가자 명단을 절대 올리지 마세요).']),
           h('li', {}, [h('b', { text: '실수로 Unpublish site를 눌렀을 때: ' }), '파일은 지워지지 않았으므로 Pages 화면에서 다시 Branch main / /(root)를 고르고 Save하면 복구됩니다.']),

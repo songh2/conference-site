@@ -227,6 +227,9 @@ def validate(data):
         for j, it in enumerate(day.get("items") or []):
             p = f"program[{i}].items[{j}]"
             check_bilingual(f"{p}.title", it.get("title"), errors, warnings, required=True)
+            for opt_bi in ("track", "room"):
+                if isinstance(it.get(opt_bi), dict):
+                    check_bilingual(f"{p}.{opt_bi}", it.get(opt_bi), errors, warnings)
             tm = it.get("time", "")
             if tm and not TIME.match(tm):
                 warnings.append(f"{p}.time: 'HH:MM–HH:MM' 형식을 권장합니다 → {tm!r}")
@@ -234,22 +237,31 @@ def validate(data):
             if sid and sid not in speaker_ids:
                 errors.append(f"{p}.speaker_id {sid!r} 에 해당하는 speakers[].id 가 없습니다")
 
+    from archetypes import POSTER_ARCHETYPE_IDS, WEB_ARCHETYPE_IDS
+    from preflight import HTTPS_PREFIX, PAPER_MM, is_admin_edit_url, is_http_url
+
+    ws = data.get("web_style")
+    if ws not in (None, "", "default") and ws not in WEB_ARCHETYPE_IDS:
+        errors.append(f"web_style 은 default 또는 {', '.join(WEB_ARCHETYPE_IDS)} 중 하나여야 합니다 → {ws!r}")
+
     r = data.get("registration") or {}
     check_iso("registration.deadline", r.get("deadline"), errors)
     check_url("registration.form_url", r.get("form_url"), warnings)
-    if not r.get("form_url"):
+    if r.get("form_url") and is_admin_edit_url(r.get("form_url")):
+        errors.append("registration.form_url 에 편집용(/edit) 관리자 주소가 들어 있습니다. 응답자용 공개 링크(viewform)로 바꾸세요")
+    if not r.get("form_url") and r.get("status") != "not_required":
         warnings.append("registration.form_url 이 비어 있어 '사전등록 폼 준비 중'으로 표시됩니다")
-    if r.get("status") not in (None, "", "auto", "open", "closed", "soon"):
-        errors.append("registration.status 는 auto/open/closed/soon 중 하나여야 합니다")
+    if r.get("status") not in (None, "", "auto", "open", "closed", "soon", "not_required"):
+        errors.append("registration.status 는 auto/open/closed/soon/not_required 중 하나여야 합니다")
 
     # 홈페이지 안 등록 양식 (구글 시트 + Apps Script)
     endpoint = r.get("endpoint") or ""
     options = r.get("attendance_options") or []
     if endpoint:
-        if not endpoint.startswith("https://"):
-            errors.append(f"registration.endpoint 는 https:// 로 시작해야 합니다 → {endpoint!r}")
+        if not str(endpoint).startswith(HTTPS_PREFIX):
+            errors.append(f"registration.endpoint 는 보안 웹 주소여야 합니다 → {endpoint!r}")
         elif "script.google.com" not in endpoint or not endpoint.rstrip("/").endswith("/exec"):
-            warnings.append("registration.endpoint 가 Apps Script 웹 앱 주소(https://script.google.com/macros/s/…/exec) 모양이 아닙니다. 배포 화면의 '웹 앱 URL'을 그대로 붙여 넣었는지 확인하세요")
+            warnings.append("registration.endpoint 가 Apps Script 웹 앱 주소(…/exec) 모양이 아닙니다. 배포 화면의 '웹 앱 URL'을 그대로 붙여 넣었는지 확인하세요")
         if not options:
             errors.append("registration.endpoint 를 쓰려면 registration.attendance_options 가 1개 이상 필요합니다")
         if not is_bilingual(r.get("privacy_notice")) or not ((r["privacy_notice"].get("ko") or "").strip() or (r["privacy_notice"].get("en") or "").strip()):
@@ -323,8 +335,10 @@ def validate(data):
 
     # 홈페이지 주소 (포스터 QR 코드에 쓰임)
     su = data.get("site_url")
-    if su and not str(su).startswith(("https://", "http://")):
-        errors.append(f"site_url 은 http(s):// 로 시작하는 주소여야 합니다 → {su!r}")
+    if su and not is_http_url(su):
+        errors.append(f"site_url 은 웹 주소여야 합니다 → {su!r}")
+    elif su and is_admin_edit_url(su):
+        errors.append(f"site_url 에 편집용(/edit) 관리자 주소가 들어 있습니다 → {su!r}")
 
     # 연사 사진·구분 (포스터에서 사용)
     for i, s in enumerate(data.get("speakers") or []):
@@ -334,17 +348,22 @@ def validate(data):
             check_bilingual(f"speakers[{i}].group", s.get("group"), errors, warnings)
 
     # 포스터 설정 (scripts/make_poster.py)
+    valid_poster_layouts = (None, "", "auto", "program", "speakers", "lecture", "photo", "classic") + tuple(POSTER_ARCHETYPE_IDS)
     poster = data.get("poster")
     if poster not in (None, {}):
         if not isinstance(poster, dict):
             errors.append("poster 는 객체여야 합니다")
         else:
-            if poster.get("layout") not in (None, "", "auto", "program", "speakers", "lecture", "photo", "classic"):
-                errors.append("poster.layout 은 auto, program, speakers, lecture, photo, classic 중 하나입니다")
-            if str(poster.get("size") or "A2").upper() not in ("A1", "A2", "A3", "A4"):
-                errors.append("poster.size 는 A1, A2, A3, A4 중 하나입니다")
+            if poster.get("layout") not in valid_poster_layouts:
+                errors.append("poster.layout 은 허용된 배치 이름 중 하나여야 합니다")
+            if str(poster.get("size") or "A2").upper() not in PAPER_MM:
+                errors.append(f"poster.size 는 {', '.join(PAPER_MM)} 중 하나입니다")
             if poster.get("lang") not in (None, "", "ko", "en", "both"):
                 errors.append("poster.lang 은 ko, en, both 중 하나입니다")
+            if poster.get("bleed_mm") not in (None, "", 0, 3, "0", "3"):
+                errors.append("poster.bleed_mm 은 0 또는 3 이어야 합니다")
+            if poster.get("overflow_mode") not in (None, "", "hold", "curated_with_full_qr"):
+                errors.append("poster.overflow_mode 는 hold 또는 curated_with_full_qr 이어야 합니다")
             for k in ("headline", "kicker", "note"):
                 if k in poster:
                     check_bilingual(f"poster.{k}", poster.get(k), errors, warnings)
@@ -358,8 +377,15 @@ def validate(data):
             if poster.get("image"):
                 check_url("poster.image", poster.get("image"), warnings)
             if poster.get("url"):
-                if not str(poster["url"]).startswith(("https://", "http://")):
-                    errors.append("poster.url 은 http(s):// 로 시작해야 합니다")
+                if not is_http_url(poster["url"]):
+                    errors.append("poster.url 은 웹 주소여야 합니다")
+                elif is_admin_edit_url(poster["url"]):
+                    errors.append("poster.url 에 편집용(/edit) 관리자 주소가 들어 있습니다")
+            if poster.get("registration_url"):
+                if not is_http_url(poster["registration_url"]):
+                    errors.append("poster.registration_url 은 웹 주소여야 합니다")
+                elif is_admin_edit_url(poster["registration_url"]):
+                    errors.append("poster.registration_url 에 편집용(/edit) 관리자 주소가 들어 있습니다")
             if poster.get("speaker_id") and poster["speaker_id"] not in {s.get("id") for s in data.get("speakers") or []}:
                 errors.append(f"poster.speaker_id {poster['speaker_id']!r} 에 해당하는 speakers[].id 가 없습니다")
             if not (poster.get("url") or su):
