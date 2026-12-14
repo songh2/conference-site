@@ -650,8 +650,13 @@ def selftest_work_order_v2():
         # (6) web/ai.js P0-6 유료 실행 격리 (예산 예약 원장·정산 미확인 잠금·PII 마스킹·부분 JSON 후보 병합)
         node_bin = "/opt/homebrew/bin/node" if Path("/opt/homebrew/bin/node").is_file() else shutil.which("node")
         if node_bin:
-            js_test = tmp / "test_ai_p06.mjs"
-            ai_url = (ROOT / "web" / "ai.js").resolve().as_uri()
+            esm_dir = tmp / "web_esm"
+            esm_dir.mkdir(exist_ok=True)
+            (esm_dir / "package.json").write_text('{"type":"module"}', encoding="utf-8")
+            for _jf in ("ai.js", "engine.js"):
+                (esm_dir / _jf).write_text((ROOT / "web" / _jf).read_text(encoding="utf-8"), encoding="utf-8")
+            js_test = esm_dir / "test_ai_p06.mjs"
+            ai_url = (esm_dir / "ai.js").resolve().as_uri()
             js_test.write_text(f"""
 const store = new Map();
 globalThis.localStorage = {{
@@ -1109,26 +1114,30 @@ def selftest_redesign_2026_12():
             "공식 지정색 대비 보정(본문·버튼·강조 링크 모두 >= 4.5:1) 및 포스터 배색(theme) 독립 유지",
         )
 
-        # (14.3) 추천 우선순위(사진+다일 -> C, 긴 제목/인문 -> B, 나머지 -> A) + 최소 입력(행사명·일시·장소만) + 기존 8종+신규 3종 호환
-        rec_c = WD.recommend_web_style({
-            "title": {"ko": "서울 시스템 포럼", "en": "Seoul Forum"},
-            "dates": {"start": "2027-05-10", "end": "2027-05-12"},
+        # (14.3) v2.0 원고 기반 장면 추천('사진=C 자동 규칙' 폐기 확인) + 최소 입력 + 기존 11종 및 v2 scene 호환
+        rec_nt = WD.recommend_web_style({
+            "title": {"ko": "정기 정수론 학회 2027", "en": "Annual Number Theory Conference 2027"},
+            "dates": {"start": "2027-02-10", "end": "2027-02-12"},
+            "venue": {"name": {"ko": "서울대학교", "en": "Seoul National University"}},
             "hero": {"image": "assets/venue.jpg"},
         })
-        rec_b = WD.recommend_web_style({
-            "title": {"ko": "도시의 기억과 공공의 공간\n동아시아 근현대 문학과 역사 아카이브 공동 심포지엄", "en": ""},
-            "dates": {"start": "2027-06-01"},
+        rec_coast = WD.recommend_web_style({
+            "title": {"ko": "제6회 한국양자광학 정기학술대회", "en": "6th Annual Congress"},
+            "dates": {"start": "2027-06-23", "end": "2027-06-26"},
+            "venue": {"name": {"ko": "강릉 컨벤션센터", "en": "Gangneung"}},
         })
-        rec_a = WD.recommend_web_style({
-            "title": {"ko": "곡률과 흐름 워크숍", "en": "Curvature and Flow"},
-            "dates": {"start": "2027-07-15"},
+        rec_tbd = WD.recommend_web_style({
+            "title": {"ko": "비선형 편미분방정식 연구회", "en": "International Workshop on Nonlinear Partial Differential Equations"},
+            "dates": {"start": "2027-11-15"},
+            "venue": {"name": {"ko": "장소 미정", "en": "TBD"}},
         })
         ok(
-            rec_c["style"] == "field-forum"
-            and rec_b["style"] == "editorial-index"
-            and rec_a["style"] == "form-study"
-            and all(r["reason"].endswith("다.") for r in (rec_c, rec_b, rec_a)),
-            "추천 우선순위: (대표 사진+다일 -> field-forum) · (긴 제목/인문 -> editorial-index) · (기본 -> form-study) 및 한 문장 한국어 이유",
+            rec_nt["style"] == "scene"
+            and rec_nt["scene_mode"] == "ford-copperplate"
+            and rec_coast["scene_mode"] == "coastal-congress-horizon"
+            and rec_tbd["scene_mode"] == "architectural-typographic"
+            and rec_nt["why_subject_scene"] != rec_nt["why_place_scene"],
+            "v2.0 원고 기반 장면 의사결정: 사진 유무로 C(field-forum)를 강제하지 않고 주제·장소·계절별 독립 장면 및 이유 도출",
         )
 
         # 최소 입력(행사명·일시·장소만 제공): API 없이 0 오류 완성, 허구 소개·연사·가짜 등록 버튼 없음
@@ -1163,7 +1172,7 @@ def selftest_redesign_2026_12():
         importlib.reload(BR)
         (web_work / "assets").mkdir(parents=True, exist_ok=True)
 
-        all_11_styles = list(dict.fromkeys(["default"] + [k for k, _ in AR.WEB_ARCHETYPE_LIST] + list(WD.NEW_WEB_STYLE_IDS)))
+        all_11_styles = list(dict.fromkeys(["scene", "default"] + [k for k, _ in AR.WEB_ARCHETYPE_LIST] + list(WD.NEW_WEB_STYLE_IDS)))
         resume_ok = True
         for st_id in all_11_styles:
             d_st = copy.deepcopy(base)
@@ -1181,7 +1190,7 @@ def selftest_redesign_2026_12():
         pv_compare = BR.preview(json.dumps({**copy.deepcopy(base), "web_style": "form-study"}, ensure_ascii=False), "editorial-index", True)
         ok(
             resume_ok
-            and len(all_11_styles) == 11
+            and len(all_11_styles) == 12
             and re.sub(r'<script id="site-data"[^>]*>.*?</script>', "", pv_default, flags=re.S) == re.sub(r'<script id="site-data"[^>]*>.*?</script>', "", pv_exp_def, flags=re.S)
             and "comp-form-study" not in pv_default
             and "comp-editorial-index" in pv_compare
@@ -1561,6 +1570,161 @@ async function makeDom(dataObj, artObj, comparePreview, nowIso, transportFn) {
             and "docs/manual-github-pages.html" in main_js
             and len(ghp_html) > 5000,
             "3절 지침 정리(AGENTS·SKILL·DESIGN) + 부록 1~12장 운영 매뉴얼 통합 + 단계별/전체 편집 양방향 매뉴얼 연결",
+        )
+
+        # (15) 재작업 지시서 2.0 통합 검증: Commons 무료 사진 검색 · Nano Banana 3 어댑터 · 삭제 파일 목록 · 공개 키 입력창 미생성
+        import commons_search as CS
+        import nano_banana as NB
+        import scene_engine as SE
+
+        # (15.1) Wikimedia Commons 검색 상태 구분(empty / network_blocked / filtered_out / ok) · 노이즈/해상도/BY-SA 필터 · SSRF 차단
+        res_empty = CS.search_wikimedia_commons("없는검색어", fetch_fn=lambda u, t: b'{"query":{"pages":[]}}')
+        def _raise_net(u, t):
+            raise OSError("offline simulated")
+        res_blocked = CS.search_wikimedia_commons("서울대학교", fetch_fn=_raise_net)
+        sample_api_payload = json.dumps({
+            "query": {
+                "pages": [
+                    {
+                        "title": "File:Seoul_Subway_Station_Platform.jpg",
+                        "imageinfo": [{"mime": "image/jpeg", "width": 4000, "height": 2600, "url": "https://upload.wikimedia.org/wikipedia/commons/a/a1/sub.jpg", "extmetadata": {"Artist": {"value": "<a>Kim</a>"}, "LicenseShortName": {"value": "CC BY 4.0"}, "LicenseUrl": {"value": "https://creativecommons.org/licenses/by/4.0"}}}],
+                    },
+                    {
+                        "title": "File:Campus_LowRes.jpg",
+                        "imageinfo": [{"mime": "image/jpeg", "width": 480, "height": 320, "url": "https://upload.wikimedia.org/wikipedia/commons/a/a2/low.jpg", "extmetadata": {"Artist": {"value": "Lee"}, "LicenseShortName": {"value": "CC BY 4.0"}, "LicenseUrl": {"value": "https://creativecommons.org/licenses/by/4.0"}}}],
+                    },
+                    {
+                        "title": "File:SNU_Campus_BYSA.jpg",
+                        "imageinfo": [{"mime": "image/jpeg", "width": 5428, "height": 3616, "url": "https://upload.wikimedia.org/wikipedia/commons/a/a3/bysa.jpg", "extmetadata": {"Artist": {"value": "<b>서어현</b>"}, "LicenseShortName": {"value": "CC BY-SA 4.0"}, "LicenseUrl": {"value": "https://creativecommons.org/licenses/by-sa/4.0"}}}],
+                    },
+                    {
+                        "title": "File:Gwanak_Campus_CCBY.jpg",
+                        "imageinfo": [{"mime": "image/jpeg", "width": 4800, "height": 3200, "url": "https://upload.wikimedia.org/wikipedia/commons/a/a4/ccby.jpg", "extmetadata": {"Artist": {"value": "<span>Park</span>"}, "LicenseShortName": {"value": "CC BY 4.0"}, "LicenseUrl": {"value": "https://creativecommons.org/licenses/by/4.0"}}}],
+                    },
+                ]
+            }
+        }).encode("utf-8")
+        res_strict = CS.search_wikimedia_commons("관악캠퍼스", allow_bysa=False, fetch_fn=lambda u, t: sample_api_payload)
+        res_bysa = CS.search_wikimedia_commons("관악캠퍼스", allow_bysa=True, fetch_fn=lambda u, t: sample_api_payload)
+        res_filt_only = CS.parse_commons_imageinfo_payload(json.loads(sample_api_payload.decode("utf-8")) if False else {"query": {"pages": json.loads(sample_api_payload)["query"]["pages"][:3]}}, allow_by_sa=False)
+        ssrf_blocked = False
+        try:
+            CS.download_selected_candidate({"url": "https://evil.example.org/payload.jpg", "thumb_url": "https://evil.example.org/payload.jpg"}, tmp / "bad.jpg")
+        except ValueError:
+            ssrf_blocked = True
+        ok(
+            res_empty["status"] == "empty"
+            and res_blocked["status"] == "network_blocked"
+            and res_filt_only["status"] == "filtered_out"
+            and res_strict["status"] == "ok"
+            and len(res_strict["candidates"]) == 1
+            and res_strict["candidates"][0]["artist"] == "Park"
+            and len(res_bysa["candidates"]) == 2
+            and ssrf_blocked,
+            "Wikimedia Commons 검색: empty/network_blocked/filtered_out/ok 분리, HTML 정제, 역/저해상도/BY-SA 필터 및 외부 임의 호스트(SSRF) 차단",
+        )
+
+        # (15.2) Nano Banana 3(gemini-nano-banana-3): 기본 꺼짐·키 없음·예산 0·잘못된 응답·호출 실패(무단 타 모델 전환/자동 재시도 금지)·캐시·문구 수정 0회·상한 도달·PII 차단·키 유출 스캔
+        est_4k = NB.estimate_image_output_cost({"1K": 3, "4K": 1})
+        est_8k = NB.estimate_image_output_cost({"1K": 3, "8K": 1})
+        pii_sample = {
+            "title": {"ko": "정기 정수론 학회 2027", "en": "NTC 2027"},
+            "dates": {"start": "2027-02-10", "end": "2027-02-12"},
+            "venue": {"name": {"ko": "서울대학교", "en": "SNU"}},
+            "contact": [{"name": {"ko": "비공개담당자"}, "email": "secret-admin@snu.ac.kr", "phone": "010-9999-8888"}],
+            "participants": [{"name": {"ko": "홍길동"}, "email": "hong@example.com"}],
+            "_todo": ["내부 비공개 예산 메모"],
+        }
+        san_blob = json.dumps(NB.sanitize_manuscript_for_artwork(pii_sample), ensure_ascii=False)
+        nb_cache = tmp / "nb-cache"
+
+        # (a) 기본 꺼짐
+        ad_off = NB.NanoBananaAdapter(nb_cache, enabled=False)
+        r_off = ad_off.generate_or_get_cached(pii_sample, "겨울 산 판화")
+        # (b) live 모드 + 키 없음
+        ad_nokey = NB.NanoBananaAdapter(nb_cache, enabled=True, mode="live", max_calls=2, max_images=2, budget_usd=1.0, api_key="")
+        r_nokey = ad_nokey.generate_or_get_cached(pii_sample, "겨울 산 판화")
+        # (c) 예산 0 차단
+        ad_zero = NB.NanoBananaAdapter(nb_cache, enabled=True, mode="mock", max_calls=2, max_images=2, budget_usd=0.0)
+        r_zero = ad_zero.generate_or_get_cached(pii_sample, "겨울 산 판화", resolution="2K")
+        # (d) 잘못된 응답 & 타임아웃 실패 시 자동 재시도 0회·타 모델 전환 0회
+        sdk_calls = []
+        class _MalformedClient:
+            class interactions:
+                @staticmethod
+                def create(**kw):
+                    sdk_calls.append(kw.get("model"))
+                    return {"output_image": {"data": "NOT_BASE64!!"}}
+        ad_mal = NB.NanoBananaAdapter(nb_cache, enabled=True, mode="live", max_calls=3, max_images=3, budget_usd=1.0, api_key="test-local-only", sdk_client=_MalformedClient())
+        r_mal = ad_mal.generate_or_get_cached(pii_sample, "겨울 산 판화 A", resolution="1K")
+
+        timeout_calls = []
+        class _TimeoutClient:
+            class interactions:
+                @staticmethod
+                def create(**kw):
+                    timeout_calls.append(kw.get("model"))
+                    raise TimeoutError("simulated gateway timeout")
+        ad_to = NB.NanoBananaAdapter(nb_cache, enabled=True, mode="live", max_calls=3, max_images=3, budget_usd=1.0, api_key="test-local-only", sdk_client=_TimeoutClient())
+        r_to = ad_to.generate_or_get_cached(pii_sample, "겨울 산 판화 B", resolution="1K")
+
+        # (e) 정상 생성 -> 동일 원고 캐시 적중(0회) -> 시간표·전화번호 문구 수정 후에도 재생성 0회 -> 새 프롬프트 시 상한 도달 차단 -> 이전 원안 되돌리기
+        ad_ok = NB.NanoBananaAdapter(nb_cache, enabled=True, mode="mock", max_calls=2, max_images=2, budget_usd=0.20)
+        p_prompt = NB.build_artwork_prompt(pii_sample)
+        r_gen1 = ad_ok.generate_or_get_cached(pii_sample, p_prompt, resolution="1K")
+        calls_after_1 = ad_ok.calls_made
+        # 문구(시간표·연락처·공지) 수정
+        edited_manuscript = copy.deepcopy(pii_sample)
+        edited_manuscript["contact"][0]["phone"] = "02-880-1234"
+        edited_manuscript["notices"] = [{"date": "2027-01-15", "text": {"ko": "강의실 변경 안내", "en": "Room update"}}]
+        edited_manuscript["program"] = [{"date": "2027-02-10", "items": [{"time": "15:00", "title": {"ko": "시간 변경"}, "kind": "talk"}]}]
+        r_text_edit = ad_ok.generate_or_get_cached(edited_manuscript, p_prompt, resolution="1K")
+        calls_after_text_edit = ad_ok.calls_made
+        # 두 번째 다른 시안 생성 (2/2 호출 도달) 후 되돌리기 및 세 번째 상한 차단
+        r_gen2 = ad_ok.generate_or_get_cached(edited_manuscript, p_prompt + " 두 번째 구도", resolution="1K")
+        reverted = ad_ok.revert_to_previous()
+        r_cap = ad_ok.generate_or_get_cached(edited_manuscript, p_prompt + " 세 번째 구도", resolution="1K")
+
+        fake_g_key = "AIza" + "SyDummyKeyForLeakDetectionTest1234567"
+        leaks_detected = NB.scan_text_for_api_keys(f"url?key={fake_g_key}")
+        studio_files_blob = (ROOT / "index.html").read_text(encoding="utf-8") + chr(10) + (ROOT / "web" / "main.js").read_text(encoding="utf-8")
+        no_repo_key_leak = len(NB.scan_text_for_api_keys(studio_files_blob)) == 0
+        no_public_nb_key_input = 'id="nano-banana-key"' not in studio_files_blob and 'placeholder="GEMINI_API_KEY' not in studio_files_blob
+
+        ok(
+            est_4k["estimated_output_usd"] == 0.2138
+            and est_8k["estimated_output_usd"] == 0.4410
+            and "secret-admin" not in san_blob and "010-9999-8888" not in san_blob and "홍길동" not in san_blob and "내부 비공개" not in san_blob
+            and not r_off["ok"] and r_off["error_code"] == "disabled_by_default"
+            and not r_nokey["ok"] and r_nokey["error_code"] == "missing_api_key"
+            and not r_zero["ok"] and r_zero["error_code"] == "budget_exceeded"
+            and not r_mal["ok"] and r_mal["error_code"] == "malformed_response" and sdk_calls == [NB.MODEL_ID]
+            and not r_to["ok"] and len(timeout_calls) == 1
+            and r_gen1["ok"] and calls_after_1 == 1
+            and r_text_edit["ok"] and r_text_edit.get("from_cache") is True and calls_after_text_edit == 1
+            and r_gen2["ok"] and reverted is not None and reverted["cache_key"] == r_gen1["cache_key"]
+            and not r_cap["ok"] and r_cap["error_code"] == "call_cap_reached"
+            and len(leaks_detected) == 1 and no_repo_key_leak and no_public_nb_key_input,
+            "Nano Banana 3 어댑터: 단가($0.2138/$0.4410)·기본 꺼짐·무키/예산0/오류/타임아웃 재시도 0회·문구 수정 시 0회 호출·상한·되돌리기·PII 차단·키 노출 0건",
+        )
+
+        # (15.3) 사진 교체 시 GitHub 삭제 필요 파일 계산 & _design_record 공개 제거 / 내부 인수인계 보존
+        d_rec_test = copy.deepcopy(base)
+        d_rec_test["web_style"] = "scene"
+        SE.ensure_internal_design_record(d_rec_test, locked=True)
+        from build import protect_emails
+        pub_rec, _ = protect_emails(d_rec_test)
+        ho_bytes = PF.make_handover_zip(d_rec_test)
+        with zipfile.ZipFile(io.BytesIO(ho_bytes)) as hzf:
+            ho_internal = json.loads(hzf.read("internal/conference.json").decode("utf-8"))
+        zb_cur = BR.make_zip(json.dumps(d_rec_test, ensure_ascii=False))
+        rem_diff = PF.compute_removed_github_files(["assets/old-campus-photo.jpg", "assets/keep.svg"], zb_cur)
+        ok(
+            "_design_record" not in pub_rec
+            and isinstance(ho_internal.get("_design_record"), dict)
+            and ho_internal["_design_record"].get("locked") is True
+            and "assets/old-campus-photo.jpg" in rem_diff,
+            "내부 디자인 기록(_design_record) 공개본 제거·인계본 보존 및 사진 교체 시 GitHub 잔여 삭제 목록 산출",
         )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

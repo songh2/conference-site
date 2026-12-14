@@ -102,7 +102,7 @@ def validate(data):
     hero = data.get("hero") or {}
     if hero.get("image"):
         check_url("hero.image", hero.get("image"), warnings)
-    elif str(data.get("web_style") or "default").strip() not in ("form-study", "editorial-index", "field-forum"):
+    elif str(data.get("web_style") or "default").strip() not in ("scene", "form-study", "editorial-index", "field-forum"):
         warnings.append("hero.image 가 비어 있어 대표 사진 대신 기본 그라데이션 배경이 사용됩니다")
 
     # 좌표 (지도 삽입용)
@@ -239,13 +239,15 @@ def validate(data):
 
     from archetypes import POSTER_ARCHETYPE_IDS, WEB_ARCHETYPE_IDS
     from preflight import HTTPS_PREFIX, PAPER_MM, is_admin_edit_url, is_http_url
+    from scene_engine import SCENE_STYLE_ID, validate_scene_design
     from web_design import NEW_WEB_STYLE_IDS, validate_registration_timezone, validate_web_design
 
-    allowed_web_styles = list(NEW_WEB_STYLE_IDS) + list(WEB_ARCHETYPE_IDS)
+    allowed_web_styles = [SCENE_STYLE_ID] + list(NEW_WEB_STYLE_IDS) + list(WEB_ARCHETYPE_IDS)
     ws = data.get("web_style")
     if ws not in (None, "", "default") and ws not in allowed_web_styles:
         errors.append(f"web_style 은 default 또는 {', '.join(allowed_web_styles)} 중 하나여야 합니다 → {ws!r}")
     validate_web_design(data.get("web_design"), errors, warnings)
+    validate_scene_design(data.get("scene_design"), errors, warnings)
 
     r = data.get("registration") or {}
     validate_registration_timezone(r, errors)
@@ -358,7 +360,7 @@ def validate(data):
             check_bilingual(f"speakers[{i}].group", s.get("group"), errors, warnings)
 
     # 포스터 설정 (scripts/make_poster.py)
-    valid_poster_layouts = (None, "", "auto", "program", "speakers", "lecture", "photo", "classic") + tuple(POSTER_ARCHETYPE_IDS)
+    valid_poster_layouts = (None, "", "auto", "scene", "program", "speakers", "lecture", "photo", "classic") + tuple(POSTER_ARCHETYPE_IDS)
     poster = data.get("poster")
     if poster not in (None, {}):
         if not isinstance(poster, dict):

@@ -35,6 +35,9 @@ import themes as T  # noqa: E402
 import archetypes as ARCH  # noqa: E402
 import web_design as WD  # noqa: E402
 import preflight as PF  # noqa: E402
+import scene_engine as SE  # noqa: E402
+import commons_search as CS  # noqa: E402
+import nano_banana as NB  # noqa: E402
 
 SITE_README = """# {title}
 
@@ -442,3 +445,59 @@ def make_handover(data_json):
     site = _site(data, "handover-src")
     return PF.make_handover_zip(data, assets_dir=site / "assets")
 
+
+
+def design_brief(data_json, lock_design=None):
+    """원고 기반 디자인 의사결정 브리프(_design_record)를 계산해 반환한다 (5.1·6절)."""
+    data = _loads(data_json)
+    brief = SE.derive_design_brief(data)
+    rec = SE.ensure_internal_design_record(data, locked=lock_design)
+    return json.dumps({"brief": brief, "record": rec}, ensure_ascii=False)
+
+
+def commons_queries(data_json):
+    """행사 장소·계절로부터 Wikimedia Commons 검색어 묶음과 요청 URL 목록을 생성한다 (5.2절)."""
+    data = _loads(data_json)
+    queries = CS.build_venue_queries(data)
+    urls = [
+        {"query": q, "api_url": CS.build_commons_api_url(q, limit=10, thumb_width=800) + "&origin=*"}
+        for q in queries
+    ]
+    return json.dumps({"queries": queries, "requests": urls}, ensure_ascii=False)
+
+
+def commons_parse_response(api_json, box_w_mm=420.0, box_h_mm=297.0, allow_by_sa=False):
+    """브라우저가 받아 온 MediaWiki Imageinfo JSON 을 정제·노이즈 제거·권리/PPI 평가해 반환한다 (5.2절)."""
+    raw = json.loads(api_json)
+    parsed = CS.parse_commons_imageinfo_payload(
+        raw,
+        box_w_mm=float(box_w_mm or 420.0),
+        box_h_mm=float(box_h_mm or 297.0),
+        allow_by_sa=bool(allow_by_sa),
+    )
+    return json.dumps(parsed, ensure_ascii=False)
+
+
+def nano_banana_prompt_export(data_json, edit_note=""):
+    """비공개 개인정보·연락처·참가자 명단을 모두 제외한 순수 원화 생성용 프롬프트와 단가 견적을 내보낸다 (5.3절 — 공개 페이지 키 입력 없음)."""
+    data = _loads(data_json)
+    sanitized = NB.sanitize_manuscript_for_artwork(data)
+    prompt = NB.build_artwork_prompt(data, edit_instruction=str(edit_note or ""))
+    est_4k = NB.estimate_image_output_cost({"1K": 3, "4K": 1})
+    est_8k = NB.estimate_image_output_cost({"1K": 3, "8K": 1})
+    return json.dumps({
+        "model": NB.MODEL_ID,
+        "sanitized_brief": sanitized,
+        "prompt": prompt,
+        "pricing_usd": NB.STANDARD_IMAGE_OUTPUT_USD,
+        "budget_example_4k": est_4k,
+        "budget_example_8k": est_8k,
+    }, ensure_ascii=False)
+
+
+def deleted_github_files(previous_paths_json, data_json):
+    """이전 자산 목록과 현재 공개 ZIP 을 비교해 GitHub 저장소에서 수동 삭제해야 할 잔여 파일 목록을 계산한다 (6절)."""
+    prev = json.loads(previous_paths_json or "[]")
+    zb = make_zip(data_json)
+    removed = PF.compute_removed_github_files(prev, zb)
+    return json.dumps({"removed": removed}, ensure_ascii=False)

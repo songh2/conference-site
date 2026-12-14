@@ -39,6 +39,7 @@ PAPER_MM = {
 }
 
 SLOT_LIMITS = {
+    "scene": 32,
     "program": 28,
     "speakers": 30,
     "lecture": 1,
@@ -844,7 +845,7 @@ def render_handover_markdown(data):
 def scrub_secrets_for_handover(data):
     """내부 인수인계 원본에서도 실수로 들어간 API 키/토큰 형태 필드는 제거한다."""
     clean = json.loads(json.dumps(data, ensure_ascii=False))
-    for bad_key in ("api_key", "apiKey", "factchat_key", "openai_key", "secret", "token"):
+    for bad_key in ("api_key", "apiKey", "factchat_key", "openai_key", "gemini_api_key", "GEMINI_API_KEY", "secret", "token"):
         clean.pop(bad_key, None)
     return clean
 
@@ -869,3 +870,25 @@ def make_handover_zip(data, assets_dir=None):
                         rel = "internal/assets/" + f.relative_to(adir).as_posix()
                         zf.writestr(rel, f.read_bytes())
     return buf.getvalue()
+
+
+def compute_removed_github_files(previous_paths, current_paths_or_zip):
+    """이전 배포본(또는 교체 전 자산 목록)에는 있었으나 새 공개 배포본에서 제거된 파일 목록을 반환한다.
+    GitHub 웹 화면에서 새 ZIP 파일을 드래그 업로드할 때 저장소에 남는 옛 사진·자산을 삭제하도록 안내할 때 쓴다.
+    """
+    prev_set = {
+        str(p).strip().lstrip("./")
+        for p in (previous_paths or [])
+        if str(p).strip() and not str(p).strip().endswith("/")
+    }
+    if isinstance(current_paths_or_zip, (bytes, bytearray)):
+        with zipfile.ZipFile(io.BytesIO(current_paths_or_zip)) as zf:
+            cur_set = {inf.filename for inf in zf.infolist() if not inf.is_dir()}
+    else:
+        cur_set = {
+            str(p).strip().lstrip("./")
+            for p in (current_paths_or_zip or [])
+            if str(p).strip() and not str(p).strip().endswith("/")
+        }
+    removed = sorted(p for p in (prev_set - cur_set) if p.startswith("assets/"))
+    return removed

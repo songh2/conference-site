@@ -526,46 +526,24 @@ def _has_humanities_cue(data):
 
 
 def recommend_web_style(data):
-    """우선순위: 대표 사진 + 다일 행사면 C → 긴 제목(실제 줄 수 보정)·인문/심포지엄 주제면 B → 나머지는 A.
-
-    이유를 디자인 전문 용어 없이 한 문장으로 돌려준다.
+    """원고의 주제·장소·계절·인물 구조에서 대표 장면(scene)을 추천한다.
+    (재작업 지시서 2.0 1·5.1절: 이전의 '사진이 있으면 C(field-forum) 자동 추천' 및 고정 3안 강제 규칙 폐기)
     """
-    d = data or {}
-    lang = d.get("lang_default") if d.get("lang_default") in ("ko", "en") else "ko"
-    hero_img = str(((d.get("hero") or {}).get("image")) or "").strip()
-    multiday = _is_multiday(d)
-    title_txt = _tx(d.get("title"), lang) or _tx(d.get("title"), "ko") or _tx(d.get("title"), "en")
-    est_lines = estimate_title_lines(title_txt)
-    humanities = _has_humanities_cue(d)
-
-    if hero_img and multiday:
-        return {
-            "style": "field-forum",
-            "estimated_lines": est_lines,
-            "reason": "대표 사진과 여러 날 일정을 함께 보여 주고 날짜별로 바로 찾아볼 수 있어 이 안을 추천합니다.",
-        }
-    if est_lines >= 3 or (est_lines >= 2 and len(title_txt.replace("\n", "").strip()) >= 16) or humanities:
-        return {
-            "style": "editorial-index",
-            "estimated_lines": est_lines,
-            "reason": "긴 제목의 줄바꿈과 발표 순서를 학술지 표지와 목차처럼 또렷하게 읽을 수 있어 이 안을 추천합니다.",
-        }
-    if hero_img:
-        return {
-            "style": "form-study",
-            "estimated_lines": est_lines,
-            "reason": "대표 사진과 시간 흐름에 따른 강연 일정을 한눈에 정돈해 보여 줄 수 있어 이 안을 추천합니다.",
-        }
+    import scene_engine as SE
+    brief = SE.derive_design_brief(data)
+    title_obj = (data or {}).get("title") or {}
+    lang = (data or {}).get("lang_default") if (data or {}).get("lang_default") in ("ko", "en") else "ko"
+    raw_t = title_obj.get(lang) or title_obj.get("ko") or title_obj.get("en") or "" if isinstance(title_obj, dict) else str(title_obj)
     return {
-        "style": "form-study",
-        "estimated_lines": est_lines,
-        "reason": "사진이 없어도 연구 주제를 선으로 표현하고 시간 순서대로 일정을 읽을 수 있어 이 안을 추천합니다.",
+        "style": SE.SCENE_STYLE_ID,
+        "scene_mode": brief["scene_mode"],
+        "body_mode": brief["body_mode"],
+        "estimated_lines": estimate_title_lines(raw_t),
+        "why_subject_scene": brief["why_subject_scene"],
+        "why_place_scene": brief["why_place_scene"],
+        "reason": brief["why_subject_scene"],
     }
 
-
-# ---------------------------------------------------------------------------
-# Single-File HTML Composition Builder (Section 5.3)
-# ---------------------------------------------------------------------------
 def _date_range_text(data, lang):
     d = (data or {}).get("dates") or {}
     disp = _tx(d.get("display"), lang)

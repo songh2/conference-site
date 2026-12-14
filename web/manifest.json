@@ -1,5 +1,5 @@
 {
-  "version": "3737c9ede36f",
+  "version": "731a0626a138",
   "files": [
     "scripts/build.py",
     "scripts/validate.py",
@@ -7,6 +7,9 @@
     "scripts/emailcodec.py",
     "scripts/archetypes.py",
     "scripts/web_design.py",
+    "scripts/scene_engine.py",
+    "scripts/commons_search.py",
+    "scripts/nano_banana.py",
     "scripts/preflight.py",
     "scripts/ics_export.py",
     "scripts/make_poster.py",

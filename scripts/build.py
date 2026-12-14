@@ -162,7 +162,8 @@ def build(site_dir, deploy_dir=None, quiet=False):
 
     from archetypes import WEB_ARCHETYPE_IDS, build_web_archetype
     from ics_export import build_ics
-    from preflight import SITE_README_TEMPLATE, inspect_public_asset_policy, stage_public_site, sync_staged_to_deploy
+    from preflight import SITE_README_TEMPLATE, compute_removed_github_files, inspect_public_asset_policy, stage_public_site, sync_staged_to_deploy
+    from scene_engine import SCENE_STYLE_ID, build_scene_web_html
     from web_design import NEW_WEB_STYLE_IDS, build_web_composition
 
     disk_policy = inspect_public_asset_policy(data, site_dir=site_dir)
@@ -184,7 +185,9 @@ def build(site_dir, deploy_dir=None, quiet=False):
     # JSON 을 <script> 안에 넣을 때 '</' 가 태그 종료로 해석되지 않도록 이스케이프
     data_json = json.dumps(public, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 
-    if web_style in NEW_WEB_STYLE_IDS:
+    if web_style == SCENE_STYLE_ID:
+        out = build_scene_web_html(public, embedded_only=False, compare_preview=False, has_static_ics=want_ics)
+    elif web_style in NEW_WEB_STYLE_IDS:
         out = build_web_composition(public, web_style, embedded_only=False, compare_preview=False, has_static_ics=want_ics)
     elif web_style in WEB_ARCHETYPE_IDS:
         out = build_web_archetype(public, web_style, embedded_only=False, has_static_ics=want_ics)
@@ -224,6 +227,19 @@ def build(site_dir, deploy_dir=None, quiet=False):
             for sw in skipped_warns:
                 if not quiet:
                     print(f"WARN  {sw}")
+            prev_deploy_assets = []
+            if Path(deploy_dir).is_dir() and (Path(deploy_dir) / "assets").is_dir():
+                prev_deploy_assets = [
+                    "assets/" + p.relative_to(Path(deploy_dir) / "assets").as_posix()
+                    for p in (Path(deploy_dir) / "assets").rglob("*") if p.is_file()
+                ]
+            cur_stage_assets = [
+                "assets/" + p.relative_to(Path(stage_dir) / "assets").as_posix()
+                for p in (Path(stage_dir) / "assets").rglob("*") if p.is_file()
+            ] if (Path(stage_dir) / "assets").is_dir() else []
+            removed_gh = compute_removed_github_files(prev_deploy_assets, cur_stage_assets)
+            if removed_gh and not quiet:
+                print("INFO  교체·제거되어 기존 GitHub 저장소에서 삭제해야 할 파일: " + ", ".join(removed_gh))
             try:
                 sync_staged_to_deploy(stage_dir, deploy_dir, site_dir=site_dir)
             except ValueError as exc:

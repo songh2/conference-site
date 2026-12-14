@@ -5,17 +5,16 @@
 ## 1. 작업 유형 구분
 
 ### 유형 A · 개별 행사 작성 및 수정 (`sites/<slug>/conference.json`)
-- 행사 작성 시 원문 사실을 지키고 미정 사항은 `_todo`(내부 확인 목록)에 둔다.
-- 실제 입력으로 추천안을 보여 주고 사용자가 명시한 디자인(`web_style`, `web_design`, `theme`)과 브랜드를 존중한다.
-- 기관명이나 학과명만 보고 배색 프리셋을 자동으로 찾아 넣지 않는다. 공식 지정색·로고를 요청받으면 사용자가 제공한 색상값과 사용 권한이 확인된 로고 파일만 적용하고, 가독성이 낮으면 강조 면에 색을 쓰고 글자는 읽히도록 조정한다.
-- 원본(`conference.json` 및 비공개 자료)을 보존하고 공개 가능한 정보와 허용된 파일만 내보낸다. 신규 연사 사진은 명시적 초상권 동의(`portrait_consent: true`)만 공개본에 포함한다.
-- 생성된 `index.html`을 수동 편집하지 않으며, 개별 행사 하나 때문에 공유 템플릿(`template/`)이나 스크립트(`scripts/`)를 고치지 않는다.
+- 원문 사실을 단일 원본(`conference.json`)으로 지키고 미정 사항은 `_todo`(내부 확인 목록)에 둔다. 없는 사실, 가짜 인물 사진, 추측성 영문 성명을 지어내지 않는다.
+- 원고의 주제·장소·계절·인물 구조를 분석해 그 행사를 구별하는 대표 장면(`web_style: "scene"`, `scene_design`)과 본문 편집을 조판하고, 실제 렌더링된 웹 화면과 포스터 PDF를 직접 열어 시각적 결함을 수정한다.
+- 기존 행사를 열었을 때는 저장된 디자인을 임의로 변환하지 않으며, 승인된 디자인은 날짜·시간표·연락처 수정 시 그대로 유지한다.
+- 공개 배포본(`dist/<slug>/`)에는 공개 허용 필드에서 참조된 로컬 자산만 내보내고, 사진 교체로 빠진 이전 자산은 GitHub 저장소 삭제 필요 목록으로 안내한다. 생성된 `index.html`을 수동 편집하지 않는다.
 
 ### 유형 B · 생성기 및 편집기 개발 (`template/`, `scripts/`, `web/`, `docs/`)
-- 생성기 개발 시 공유 템플릿(`template/`, `template/web/`), 스크립트(`scripts/`), 브라우저 스튜디오(`index.html`, `web/`)를 개선할 수 있으며, 기존 행사 호환성(`default`·기존 7종·신규 3종)과 공개본 안전을 검증한다.
-- 홈페이지·검사·포스터·초록집·등록 스크립트의 핵심 로직은 `scripts/*.py`에 두고, 브라우저 도구(`web/bridge.py`)는 같은 모듈을 Pyodide에서 호출한다.
-- `scripts/`·`template/`·`themes/`를 수정한 뒤에는 반드시 `python3 scripts/make_web_manifest.py`로 `web/manifest.json`을 갱신한다.
-- `themes/` 프리셋을 수정한 경우에만 `python3 scripts/export_open_design.py --repo`를 실행한다(서울대 단과대학 색상 재수집은 중단함).
+- 핵심 조판·검증·무료 사진 검색·선택형 원화 어댑터 로직은 `scripts/*.py`(`scene_engine.py`, `commons_search.py`, `nano_banana.py`, `build.py`, `make_poster.py`, `preflight.py`, `validate.py`)에 두고, 브라우저 스튜디오(`web/bridge.py`)는 Pyodide에서 동일 모듈을 호출한다.
+- 공개 GitHub Pages 편집기에는 유료 이미지 생성 API 키 입력창을 두지 않는다(로컬 `GEMINI_API_KEY` 전용 + 브라우저는 원화 지시문 내보내기/완성 원화 가져오기 지원).
+- 편집기 UI 규격(`DESIGN.md`)이 학술 행사 출력물 디자인에 자동 주입되지 않도록 분리하고, 기존 행사 호환성(`default`, 이전 3안, 기존 7종 샘플)을 유지한다.
+- `scripts/`·`template/`·`themes/` 수정 후에는 반드시 `python3 scripts/make_web_manifest.py`로 `web/manifest.json`을 갱신한다.
 
 ## 2. 필수 검증 명령
 
@@ -24,7 +23,8 @@ python3 scripts/make_web_manifest.py
 python3 scripts/validate.py sites/example-2027
 python3 scripts/build.py sites/example-2027 --deploy dist/example-2027
 python3 scripts/selftest.py
+python3 scripts/package_skill.py --out /tmp/conference-site.zip
 git diff --check
 ```
 
-- 참고 문서: `SKILL.md`(일상 작업 원칙), `DESIGN.md`(편집기 UI와 행사 출력물 규격 구분), `references/schema.md`(데이터 계약), `docs/manual-github-pages.md`(게시·수정·복구·인수인계 운영 매뉴얼).
+- 참고 문서: `SKILL.md`(실행 원칙), `DESIGN.md`(스튜디오 편집기 UI 전용 규격 — 행사 산출물 주입 금지), `references/schema.md`(데이터 계약), `docs/manual-github-pages.md`(운영 매뉴얼).

@@ -7,9 +7,10 @@ const KIND = [['talk', '강연'], ['registration', '등록'], ['break', '휴식'
 const ROUTE_ICONS = [['subway', '지하철'], ['bus', '버스'], ['taxi', '택시'], ['plane', '공항·비행기'], ['walk', '도보'], ['pin', '기타 (위치 핀)']];
 const ROUTE_ICON_LABEL = Object.fromEntries(ROUTE_ICONS);
 export const NEW_WEB_STYLES = [
-  ['form-study', '추천 A · 연구의 형태 (시간축 · 규칙 선 작도)'],
-  ['editorial-index', '추천 B · 학술지 표지 (목차형 · 명조 표지)'],
-  ['field-forum', '추천 C · 현장 중심 (날짜 탐색 · 대표 사진)'],
+  ['scene', '행사 맞춤 대표 장면 · 편집 조판 (v2 기본)'],
+  ['form-study', '호환 A · 연구의 형태 (시간축 · 규칙 선 작도)'],
+  ['editorial-index', '호환 B · 학술지 표지 (목차형 · 명조 표지)'],
+  ['field-forum', '호환 C · 현장 중심 (날짜 탐색 · 대표 사진)'],
 ];
 
 export const LEGACY_WEB_SAMPLE_IDS = [
@@ -30,7 +31,8 @@ export const WEB_STYLES = [
 ];
 
 export const POSTER_LAYOUTS = [
-  ['auto', '자동 추천'],
+  ['auto', '자동 추천 (홈페이지 장면과 통일)'],
+  ['scene', '행사 맞춤 장면 포스터 (세로 인쇄 재조판)'],
   ['qisk-landmark', '학술 샘플 1 · 정기학술대회 랜드마크형'],
   ['husnu-watercolor', '학술 샘플 2 · 공동 심포지엄 수채 일러스트형'],
   ['cm2la-colloquium', '학술 샘플 3 · 4강 콜로키움 카드 그리드형'],
@@ -521,8 +523,8 @@ export const WIZARD_STEPS = [
     step: 3,
     icon: '3',
     title: '디자인 선택',
-    sub: '추천 시안 3종 비교 · 사진·로고',
-    lead: '방금 입력하신 제목과 일정으로 만든 세 가지 시안 중 하나를 고르세요. 다른 시안을 눌러도 입력한 원고는 그대로 남습니다.',
+    sub: '추천안 보기 · 다른 이미지 찾기 · 이 디자인 유지',
+    lead: '입력하신 주제·장소·계절에 맞춰 대표 장면과 본문 편집을 설계합니다. "이 디자인 유지"를 누르면 이후 시간표나 문구만 고쳐도 그림과 구도가 바뀌지 않습니다.',
     custom: 'wizTheme',
   },
   {

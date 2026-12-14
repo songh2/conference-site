@@ -33,7 +33,7 @@ def main():
                 continue
             if p.is_dir() or p.suffix in EXCLUDE_SUFFIX:
                 continue
-            z.write(p, Path(ROOT.name) / rel)
+            z.write(p, Path("conference-site") / rel)
             count += 1
     print(f"OK    {out}  ({count} files)  — claude.ai(설정 → Skills) 또는 ChatGPT(Skills → Create → Upload) 에 올리세요.")
 

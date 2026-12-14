@@ -43,9 +43,10 @@ from themes import resolve_theme, DEFAULTS  # noqa: E402
 from validate import validate  # noqa: E402
 from preflight import PAPER_MM as PAPER, check_poster_preflight, crop_marks_svg, make_qr_svg, resolve_poster_qrs  # noqa: E402
 from archetypes import POSTER_ARCHETYPE_IDS, build_poster_archetype  # noqa: E402
+from scene_engine import POSTER_SERIES_ROLES, SCENE_STYLE_ID, build_scene_poster_html  # noqa: E402
 
 BASE_LAYOUTS = ("program", "speakers", "lecture", "photo", "classic")
-LAYOUTS = BASE_LAYOUTS + tuple(POSTER_ARCHETYPE_IDS)
+LAYOUTS = (SCENE_STYLE_ID,) + BASE_LAYOUTS + tuple(POSTER_ARCHETYPE_IDS)
 SANS = '"Noto Sans KR", "Noto Sans CJK KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif'
 SERIF = '"Noto Serif KR", "Noto Serif CJK KR", "Nanum Myeongjo", serif'
 
@@ -167,6 +168,8 @@ def pick_layout(data):
     lay = poster.get("layout") or "auto"
     if lay != "auto":
         return lay
+    if str(data.get("web_style") or "").strip() == SCENE_STYLE_ID or isinstance(data.get("scene_design"), dict):
+        return SCENE_STYLE_ID
     speakers = [s for s in data.get("speakers") or [] if isinstance(s, dict) and s.get("name")]
     items = sum(1 for d in data.get("program") or [] if isinstance(d, dict) for it in d.get("items") or [] if filled_item(it))
     if (data.get("hero") or {}).get("image") or poster.get("image"):
@@ -186,7 +189,7 @@ def paragraphs(text):
     return "".join(f"<p>{esc(p)}</p>" for p in parts)
 
 
-def build_poster(site_dir, layout=None, size=None, lang=None, theme=None, draft=False):
+def build_poster(site_dir, layout=None, size=None, lang=None, theme=None, draft=False, series_role=""):
     """draft=True: 샘플(시안) 포스터. 아직 채우지 않은 필수 항목이 있어도 만들고, 빈 칸은 '미정'으로, 모서리에 '시안' 표시를 넣는다.
     (홈페이지가 다 만들어지기 전에 주관자에게 보여 줄 시안용. 자료에 없는 내용을 지어 넣지는 않는다.)"""
     data = json.loads((site_dir / "conference.json").read_text(encoding="utf-8"))
@@ -230,6 +233,33 @@ def build_poster(site_dir, layout=None, size=None, lang=None, theme=None, draft=
         raise SystemExit(f"size 는 {', '.join(PAPER)} 중 하나입니다 → {size}")
     if lang not in ("ko", "en", "both"):
         raise SystemExit("lang 은 ko, en, both 중 하나입니다")
+    if layout == SCENE_STYLE_ID:
+        d_inlined = copy.deepcopy(data)
+        if isinstance(d_inlined.get("hero"), dict) and d_inlined["hero"].get("image"):
+            u = data_uri(site_dir, d_inlined["hero"]["image"], warnings, "hero.image")
+            if u:
+                d_inlined["hero"]["image"] = u
+        for idx, sp in enumerate(d_inlined.get("speakers") or []):
+            if isinstance(sp, dict) and sp.get("photo") and sp.get("portrait_consent") is True:
+                u = data_uri(site_dir, sp["photo"], warnings, f"speakers[{idx}].photo")
+                if u:
+                    sp["photo"] = u
+        sd = d_inlined.get("scene_design") if isinstance(d_inlined.get("scene_design"), dict) else {}
+        role = series_role or sd.get("series_role") or "overview"
+        doc_html = build_scene_poster_html(d_inlined, size=size, lang=lang, scene_override=sd.get("scene_mode") or "", series_role=role)
+        qr_info = resolve_poster_qrs(data)
+        url_used = qr_info.get("info_url") or qr_info.get("registration_url") or ""
+        return doc_html, {
+            "layout": layout,
+            "size": size,
+            "lang": lang,
+            "series_role": role,
+            "warnings": warnings,
+            "paper_mm": PAPER[size],
+            "url": url_used,
+            "qr": bool(url_used),
+            "draft": bool(draft),
+        }
     if layout in POSTER_ARCHETYPE_IDS:
         return build_poster_archetype(site_dir, data, layout, size, lang, theme_vars(data, theme), data_uri, draft=draft)
     T = Text(lang)
@@ -483,7 +513,29 @@ def export(html_path, info, want_pdf=True, want_png=True):
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
-        return {"pdf": None, "png": None, "overflow": None, "note": "Playwright 가 없어 PDF 는 만들지 않았습니다. HTML 을 Chrome 으로 열고 인쇄 → PDF로 저장(여백 없음, 배경 그래픽 켜기)하세요"}
+        try:
+            import weasyprint
+            out = {"pdf": None, "png": None, "overflow": False, "note": ""}
+            pdf_path = html_path.with_suffix(".pdf")
+            if want_pdf or want_png:
+                weasyprint.HTML(filename=str(html_path), base_url=str(html_path.parent.resolve())).write_pdf(str(pdf_path))
+                if want_pdf:
+                    out["pdf"] = pdf_path
+            if want_png and pdf_path.is_file():
+                try:
+                    import pypdfium2 as pdfium
+                    pdoc = pdfium.PdfDocument(str(pdf_path))
+                    pim = pdoc[0].render(scale=2.0).to_pil()
+                    png_path = html_path.with_suffix(".png")
+                    pim.save(png_path)
+                    out["png"] = png_path
+                except ImportError:
+                    pass
+                if not want_pdf and pdf_path.is_file():
+                    pdf_path.unlink()
+            return out
+        except ImportError:
+            return {"pdf": None, "png": None, "overflow": None, "note": "Playwright/WeasyPrint 가 없어 PDF 는 만들지 않았습니다. HTML 을 Chrome 으로 열고 인쇄 → PDF로 저장(여백 없음, 배경 그래픽 켜기)하세요"}
     w_mm, h_mm = info["paper_mm"]
     out = {"pdf": None, "png": None, "overflow": None, "math": None, "note": ""}
     with sync_playwright() as p:
@@ -524,6 +576,7 @@ def main():
     ap.add_argument("--all", action="store_true", help="네 가지 배치를 모두 만든다")
     ap.add_argument("--out", help="결과 폴더 (기본 dist/<slug>/poster)")
     ap.add_argument("--no-pdf", action="store_true")
+    ap.add_argument("--series-role", choices=list(POSTER_SERIES_ROLES), default="", help="연작 포스터 역할 (overview / program / public-lecture)")
     ap.add_argument("--draft", action="store_true", help="샘플(시안): 빈 칸이 있어도 만들고 '미정'·'시안' 표시")
     args = ap.parse_args()
     site = Path(args.site_dir)
@@ -532,8 +585,9 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     layouts = list(LAYOUTS) if args.all else [args.layout or None]
     for lay in layouts:
-        doc, info = build_poster(site, lay, args.size, args.lang, args.theme, draft=args.draft)
-        name = f"poster-{info['layout']}-{info['size']}-{info['lang']}{'-draft' if args.draft else ''}.html"
+        doc, info = build_poster(site, lay, args.size, args.lang, args.theme, draft=args.draft, series_role=args.series_role)
+        role_sfx = f"-{args.series_role}" if args.series_role else ""
+        name = f"poster-{info['layout']}{role_sfx}-{info['size']}-{info['lang']}{'-draft' if args.draft else ''}.html"
         path = out_dir / name
         path.write_text(doc, encoding="utf-8")
         res = {"pdf": None, "png": None, "overflow": None, "note": ""} if args.no_pdf else export(path, info)
