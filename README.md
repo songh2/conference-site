@@ -17,7 +17,7 @@
 | 발표자·초록 | 이름 → 초록 카드 연결, 수식(`$...$`) 렌더링, 발표자료 PDF 링크 |
 | 홈페이지 안 등록 양식 | 이름·소속·이메일·참석 구분 → 구글 시트. 참가자 명단(이름·소속, 동의자만) 자동 표시 |
 | 이메일 보호 | 위원·발표자 이메일은 그림 속 확인 코드를 입력해야 보임 (수집 방지) |
-| 테마 | `"theme": "snu-science"` 처럼 한 줄로 배색 변경. **서울대학교 공통 + 16개 단과대학·학부 프리셋** 과 범용 5종. 공개 후 주소에 `?theme=<id>` 를 붙여 미리보기 |
+| 구도와 디자인 | 같은 원고로 서로 다른 첫 화면·본문 리듬을 만드는 추천 3종(`form-study` 연구의 형태 · `editorial-index` 학술지 표지 · `field-forum` 현장 중심)과 기존 기본 4탭형(`default`, `themes/` 프리셋)·샘플 7종 지원. 공식 지정색 입력 시 가독성(4.5:1) 자동 보정 |
 | 인쇄 | 메뉴·버튼 제외, 일정·초록·위원·명단이 문서로 출력 |
 | **포스터** | 같은 `conference.json` 으로 **A1~A4 인쇄용 포스터(PDF·PNG)**. 일정표형·연사형·강연형·사진형, 테마 배색, QR 코드, 글자 크기 자동 맞춤. **홈페이지 주소만으로 샘플(시안) 포스터**(덜 채워진 홈페이지도 가능, 빈 칸은 "미정") → `docs/poster.md` |
 | OpenDesign 연계 | **웹 도구 안에서** OpenDesign 디자인 규칙 + 이 행사의 디자인 시스템으로 AI 포스터 시안 만들기·고치기, 홈페이지 배색·첫 화면 그림 제안(본인 API 키 — 서울대는 팩트챗 크레딧). 브리프·디자인 시스템을 [OpenDesign](https://github.com/nexu-io/open-design) 앱으로 내보내기도 가능 → `docs/open-design.md` |
@@ -28,7 +28,7 @@
 ## 빨리 시작하기
 
 ### 웹 도구 (설치 없음, 가장 쉬움)
-**https://songh2.github.io/conference-site/** 를 Chrome·Edge 로 엽니다 → 예시로 둘러보기 또는 새로 만들기 → 칸 채우기(오른쪽에 바로 미리보기) → 배포용 ZIP 받기 → "GitHub에 올리기" 탭 순서대로. 공문·포스터를 올리면 AI 가 칸을 채우는 기능도 있습니다(본인 API 키 — 서울대 구성원은 팩트챗에서 발급, 개인적으로 LLM 서비스를 쓰는 분은 그 서비스의 키). 입력 내용은 그 브라우저에만 저장됩니다. → `docs/manual-web.md`
+**https://songh2.github.io/conference-site/** 를 Chrome·Edge 로 엽니다 → 예시 채워 보기 또는 빈 양식으로 초기화 → 1 기본 정보 · 2 일정·연사 → 3 디자인 선택(실제 제목으로 추천 시안 3종 비교) → 4 결과물·배포에서 실제 포함 파일 목록 확인 후 **홈페이지 게시용 ZIP 받기** 및 **내부 인수인계용 패키지(ZIP) 받기**(`docs/manual-github-pages.md`). 공문·포스터를 올리면 AI 가 칸을 채우는 기능도 있습니다(본인 API 키 — 서울대 구성원은 팩트챗에서 발급, 개인적으로 LLM 서비스를 쓰는 분은 그 서비스의 키). 입력 내용은 그 브라우저에만 저장됩니다. → `docs/manual-web.md`
 
 ### AI 도우미에게 시키기
 | 도구 | 설정 방법 |
@@ -59,7 +59,7 @@ python3 scripts/build.py sites/my-workshop-2027 --deploy dist/my-workshop-2027  
 | 문서 | 내용 |
 |---|---|
 | `docs/manual-web.md` | **웹 도구**(설치 없음) 사용법 — 채우기, AI 자동 채우기(팩트챗·OpenAI), ZIP 받기, 저장 위치, 문제 해결 |
-| `docs/manual-github-pages.md` | **GitHub 가입 → 조직 → 저장소 → 업로드 → Pages 켜기 → 수정 → 인수인계** (초보자용, 클릭만) |
+| `docs/manual-github-pages.md` | **GitHub Pages 운영 매뉴얼 (1~12장 · 내부 운영대장 · 게시 직전 최종 확인표)** 및 브라우저용 `docs/manual-github-pages.html` |
 | `docs/manual-google-sheet.md` | 등록 양식용 **구글 계정 선택(개인/학교/부서 공용)**, 시트·Apps Script 만들기, 계정 옮기기, 개인정보 운영 |
 | `docs/manual-chatgpt.md` | ChatGPT(Edu) Skills·프로젝트·Codex 에서 쓰기, 파이썬 없이 쓰기 |
 | `docs/manual-claude.md` | claude.ai·Claude Code 에서 쓰기 |
@@ -82,8 +82,8 @@ python3 scripts/build.py sites/my-workshop-2027 --deploy dist/my-workshop-2027  
 conference-site/            ← 이 폴더 자체가 스킬 (SKILL.md 가 있는 폴더)
 ├── SKILL.md                AI 가 읽는 작업 지시서 (Claude·ChatGPT·Codex 공통)
 ├── AGENTS.md               Codex 등 코딩 에이전트용 안내
-├── template/               홈페이지 틀 (index.template.html, style.css, app.js, registration.gs, conference.skeleton.json)
-│                           + 포스터 틀 (poster.css, poster.js)
+├── template/               공유 홈페이지 코어 (template/web/: index.template.html, base.css, compositions.css, core.js)
+│                           + 기본 4탭·포스터 틀 (index.template.html, style.css, app.js, poster.css, poster.js)
 ├── themes/                 배색 프리셋 (snu + 서울대 단과대학 16종, 범용 5종, _template)
 ├── scripts/                파이썬 스크립트 (new_site, validate, build, import_speakers, import_participants,
 │                           make_registration_script, encode_email, theme_gallery, make_poster, fetch_site, export_open_design,
@@ -113,7 +113,6 @@ python3 scripts/selftest.py
 예시 사이트 빌드, 모든 테마 빌드, 빈 템플릿 생성, 공개본 평문 이메일 검사, 테마 값 검증, 포스터, 웹 도구 연결 모듈(결과가 build.py 와 같은지)을 확인합니다. `scripts/`·`template/`·`themes/` 를 고치면 `python3 scripts/make_web_manifest.py` 로 웹 도구 파일 목록도 갱신합니다. 브라우저 동작 시험(언어 전환, 등록 양식, 이메일 창, 인쇄)은 개발 중 Chromium 으로 확인했으며 저장소에는 포함하지 않았습니다.
 
 ## 개선 아이디어
-- 단과대학 프리셋을 공식 색상 값으로 교체 (현재 대부분 홈페이지 화면에서 읽은 값 — 공식 수치를 아시면 기여 환영)
 - 포스터: 도련(재단 여유) 옵션, SNS 정사각·세로 이미지, 현수막 비율
 - 참가자 수 자동 집계 표시, 명찰 PDF 생성 (초록집 PDF 는 `scripts/make_abstract_book.py` 로 만들 수 있음)
 - 영문 성명 조회 보조 (확인은 사람이)

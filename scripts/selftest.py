@@ -277,6 +277,8 @@ def main():
     selftest_work_order_v2()
     print("13. 공개 파일 화이트리스트 파이프라인 (초상권 거부/재확인/충돌·심볼릭링크·잔여파일·CLI=브라우저 일치)")
     selftest_public_asset_pipeline()
+    print("14. 2026-12 재설계 (공유 코어 3종 구도·추천/스키마/대비·Asia/Seoul 5상태 등록·최소 입력·문서 정합성)")
+    selftest_redesign_2026_12()
     print("FAILED %d" % fails if fails else "ALL PASSED")
     sys.exit(1 if fails else 0)
 
@@ -966,6 +968,602 @@ def selftest_public_asset_pipeline():
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
+
+
+
+def selftest_redesign_2026_12():
+    """2026-12 재설계 작업지시서(3~6절·부록) 통합 회귀시험."""
+    import copy
+    import importlib
+    import io
+    import shutil
+    import subprocess
+    import tempfile
+    import zipfile
+
+    import archetypes as AR
+    import preflight as PF
+    import web_design as WD
+    from build import build
+    from validate import validate
+
+    tmp = Path(tempfile.mkdtemp(prefix="conf-redesign-2026-12-"))
+    PNG_1X1 = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc`\x00\x01"
+        b"\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    try:
+        example = ROOT / "sites" / "example-2027"
+        base = json.loads((example / "conference.json").read_text(encoding="utf-8"))
+
+        # (14.1) 공유 코어 3종 구도(form-study, editorial-index, field-forum) 빌드·외부 폰트 0건·모티프/시드 결정론 검증
+        html_by_style = {}
+        for sid in WD.NEW_WEB_STYLE_IDS:
+            sdir = tmp / f"comp-{sid}"
+            ddir = tmp / f"dist-{sid}"
+            shutil.copytree(example, sdir)
+            d = copy.deepcopy(base)
+            d["web_style"] = sid
+            d["web_design"] = {
+                "version": 1,
+                "motif": "flow",
+                "seed": 27,
+                "accent": "",
+                "focal_point": [0.45, 0.35],
+            }
+            if sid == "field-forum":
+                (sdir / "assets" / "hero-test.png").write_bytes(PNG_1X1)
+                d["hero"] = {
+                    "image": "assets/hero-test.png",
+                    "credit": {"ko": "학회 사무국 촬영", "en": "Photo by Secretariat"},
+                }
+            (sdir / "conference.json").write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+            e_comp, _ = validate(d)
+            build(sdir, ddir, quiet=True)
+            htxt = (ddir / "index.html").read_text(encoding="utf-8")
+            html_by_style[sid] = htxt
+            z_audit = PF.audit_public_zip(PF.pack_dir_to_zip_bytes(ddir))
+            ok(
+                not e_comp
+                and z_audit["ok"]
+                and f"comp-{sid}" in htxt
+                and 'id="site-art"' in htxt
+                and 'id="site-data"' in htxt
+                and not PF.EXTERNAL_FONT_RE.search(htxt)
+                and not PF.EMAIL_RE.search(htxt),
+                f"신규 구도 '{sid}': 단일 빌드·외부 폰트 0건·평문 이메일 0건·audit_public_zip 통과",
+            )
+
+        # form-study: 로컬 파라메트릭 곡선 다발이 날짜 변경에도 변하지 않고(seed 고정), 모티프 3종(flow/link/layer)이 서로 다른 도형을 생성하는지
+        svg_flow_27 = WD.generate_parametric_svgs("flow", 27)
+        svg_link_27 = WD.generate_parametric_svgs("link", 27)
+        svg_layer_27 = WD.generate_parametric_svgs("layer", 27)
+        pub_d1 = copy.deepcopy(PF.scrub_private_fields(base))
+        pub_d1["web_style"] = "form-study"
+        pub_d1["web_design"] = {"version": 1, "motif": "flow", "seed": 27}
+        pub_d1["dates"]["start"] = "2027-03-10"
+        pub_d2 = copy.deepcopy(pub_d1)
+        pub_d2["dates"]["start"] = "2028-11-22"
+        art1 = json.loads(re.search(r'<script id="site-art" type="application/json">(.*?)</script>', WD.build_web_composition(pub_d1, "form-study"), re.S).group(1))
+        art2 = json.loads(re.search(r'<script id="site-art" type="application/json">(.*?)</script>', WD.build_web_composition(pub_d2, "form-study"), re.S).group(1))
+        ok(
+            art1["desktop_svg"] == art2["desktop_svg"]
+            and "<svg" in svg_flow_27["desktop_svg"]
+            and "<svg" in svg_flow_27["mobile_svg"]
+            and "<svg" in svg_flow_27["divider_svg"]
+            and svg_flow_27["desktop_svg"] != svg_link_27["desktop_svg"]
+            and svg_link_27["desktop_svg"] != svg_layer_27["desktop_svg"]
+            and svg_flow_27["desktop_svg"] != svg_layer_27["desktop_svg"],
+            "연구의 형태(form-study): 날짜 변경 시 곡선 불변(seed 고정) + 모티프 3종(flow·link·layer) 작도 구별 + 모바일 전용 viewBox",
+        )
+
+        # editorial-index: 한·영·한자 제목 보존 및 장식 윤곽 글자 추출
+        glyph_cjk = WD.extract_outline_glyph({"title": {"ko": "都市의 기억과 공공의 공간", "en": "Memory of the City"}}, "ko")
+        ok(
+            bool(glyph_cjk) and len(glyph_cjk) == 1,
+            f"학술지 표지(editorial-index): 국문·한자·영문 제목 대표 윤곽 글자 추출('{glyph_cjk}')",
+        )
+
+        # (14.2) web_design 스키마·범위·인젝션 차단 및 공식 지정색 명도 대비(>=4.5:1) 자동 보정 + 포스터 theme 분리
+        bad_cases = [
+            {"version": 2, "motif": "flow", "seed": 1},
+            {"version": 1, "motif": "particles", "seed": 1},
+            {"version": 1, "motif": "flow", "seed": 9999999},
+            {"version": 1, "motif": "flow", "seed": 1, "accent": "url(evil)"},
+            {"version": 1, "motif": "flow", "seed": 1, "focal_point": [1.4, -0.2]},
+        ]
+        bad_caught = 0
+        for bad_wd in bad_cases:
+            d_bad = copy.deepcopy(base)
+            d_bad["web_style"] = "form-study"
+            d_bad["web_design"] = bad_wd
+            errs_b, _ = validate(d_bad)
+            if errs_b:
+                bad_caught += 1
+        d_bad_tz = copy.deepcopy(base)
+        d_bad_tz["registration"]["timezone"] = "Mars/Olympus_Mons;DROP"
+        errs_tz, _ = validate(d_bad_tz)
+        ok(
+            bad_caught == len(bad_cases) and bool(errs_tz),
+            f"web_design 및 registration.timezone 검증: 범위 이탈·미등록 모티프·CSS 주입 {bad_caught}/{len(bad_cases)}건 및 잘못된 시간대 차단",
+        )
+
+        # 가독성 낮은 공식 지정색(예: 연한 베이지 #dcdab2, 노랑 #f7e600, 짙은 남색 #0f0f70) 입력 시 대비 4.5:1 이상 자동 보정 & 포스터 배색 불변
+        contrast_all_ok = True
+        for sid in WD.NEW_WEB_STYLE_IDS:
+            for low_hex in ("#dcdab2", "#f7e600", "#0f0f70"):
+                vmap, adjusted, ratios = WD.compute_accent_vars(sid, low_hex)
+                if ratios["accent_text_on_bg"] < 4.5 or ratios["accent_text_on_surface"] < 4.5 or ratios["button_ink_on_accent"] < 4.5:
+                    contrast_all_ok = False
+        d_poster_iso = copy.deepcopy(base)
+        d_poster_iso["theme"] = "forest"
+        d_poster_iso["web_style"] = "editorial-index"
+        d_poster_iso["web_design"] = {"version": 1, "motif": "link", "seed": 11, "accent": "#dcdab2", "focal_point": [0.5, 0.4]}
+        p_iso_dir = tmp / "poster-iso"
+        shutil.copytree(example, p_iso_dir)
+        (p_iso_dir / "conference.json").write_text(json.dumps(d_poster_iso, ensure_ascii=False), encoding="utf-8")
+        p_html, _p_info = build_poster(p_iso_dir, layout="program", size="A4", lang="ko")
+        ok(
+            contrast_all_ok and "#dcdab2" not in p_html and d_poster_iso["theme"] == "forest",
+            "공식 지정색 대비 보정(본문·버튼·강조 링크 모두 >= 4.5:1) 및 포스터 배색(theme) 독립 유지",
+        )
+
+        # (14.3) 추천 우선순위(사진+다일 -> C, 긴 제목/인문 -> B, 나머지 -> A) + 최소 입력(행사명·일시·장소만) + 기존 8종+신규 3종 호환
+        rec_c = WD.recommend_web_style({
+            "title": {"ko": "서울 시스템 포럼", "en": "Seoul Forum"},
+            "dates": {"start": "2027-05-10", "end": "2027-05-12"},
+            "hero": {"image": "assets/venue.jpg"},
+        })
+        rec_b = WD.recommend_web_style({
+            "title": {"ko": "도시의 기억과 공공의 공간\n동아시아 근현대 문학과 역사 아카이브 공동 심포지엄", "en": ""},
+            "dates": {"start": "2027-06-01"},
+        })
+        rec_a = WD.recommend_web_style({
+            "title": {"ko": "곡률과 흐름 워크숍", "en": "Curvature and Flow"},
+            "dates": {"start": "2027-07-15"},
+        })
+        ok(
+            rec_c["style"] == "field-forum"
+            and rec_b["style"] == "editorial-index"
+            and rec_a["style"] == "form-study"
+            and all(r["reason"].endswith("다.") for r in (rec_c, rec_b, rec_a)),
+            "추천 우선순위: (대표 사진+다일 -> field-forum) · (긴 제목/인문 -> editorial-index) · (기본 -> form-study) 및 한 문장 한국어 이유",
+        )
+
+        # 최소 입력(행사명·일시·장소만 제공): API 없이 0 오류 완성, 허구 소개·연사·가짜 등록 버튼 없음
+        min_data = json.loads((ROOT / "template" / "conference.skeleton.json").read_text(encoding="utf-8"))
+        min_data["slug"] = "minimal-2027"
+        min_data["title"] = {"ko": "수리물리 세미나", "en": ""}
+        min_data["dates"] = {"start": "2027-09-10", "end": "", "display": {"ko": "", "en": ""}}
+        min_data["venue"]["name"] = {"ko": "자연과학관 101호", "en": ""}
+        min_data["committees"] = []
+        min_data["program"] = []
+        min_data["speakers"] = []
+        min_errs, _ = validate(min_data)
+        min_src = tmp / "min-src"
+        min_dist = tmp / "min-dist"
+        min_src.mkdir()
+        (min_src / "assets").mkdir()
+        (min_src / "conference.json").write_text(json.dumps(min_data, ensure_ascii=False, indent=2), encoding="utf-8")
+        build(min_src, min_dist, quiet=True)
+        min_html = (min_dist / "index.html").read_text(encoding="utf-8")
+        ok(
+            not min_errs and "수리물리 세미나" in min_html and (min_dist / "conference.json").exists(),
+            "최소 입력(행사명·일시·장소만 제공): API 없이 검증·빌드 완성",
+        )
+
+        # 기존 8개 유형(default + 샘플 7종) + 신규 3개 유형 저장·재개 및 web_style 누락 시 default 호환
+        web_work = tmp / "bridge-redesign"
+        os.environ["CONF_SITE_ROOT"] = str(ROOT)
+        os.environ["CONF_SITE_WORK"] = str(web_work)
+        if str(ROOT / "web") not in sys.path:
+            sys.path.insert(0, str(ROOT / "web"))
+        import bridge as BR
+        importlib.reload(BR)
+        (web_work / "assets").mkdir(parents=True, exist_ok=True)
+
+        all_11_styles = list(dict.fromkeys(["default"] + [k for k, _ in AR.WEB_ARCHETYPE_LIST] + list(WD.NEW_WEB_STYLE_IDS)))
+        resume_ok = True
+        for st_id in all_11_styles:
+            d_st = copy.deepcopy(base)
+            d_st["web_style"] = st_id
+            es, _ = validate(d_st)
+            pv_html = BR.preview(json.dumps(d_st, ensure_ascii=False))
+            if es or ("<!doctype html>" not in pv_html.lower()):
+                resume_ok = False
+        d_no_style = copy.deepcopy(base)
+        d_no_style.pop("web_style", None)
+        pv_default = BR.preview(json.dumps(d_no_style, ensure_ascii=False))
+        d_exp_def = copy.deepcopy(base)
+        d_exp_def["web_style"] = "default"
+        pv_exp_def = BR.preview(json.dumps(d_exp_def, ensure_ascii=False))
+        pv_compare = BR.preview(json.dumps({**copy.deepcopy(base), "web_style": "form-study"}, ensure_ascii=False), "editorial-index", True)
+        ok(
+            resume_ok
+            and len(all_11_styles) == 11
+            and re.sub(r'<script id="site-data"[^>]*>.*?</script>', "", pv_default, flags=re.S) == re.sub(r'<script id="site-data"[^>]*>.*?</script>', "", pv_exp_def, flags=re.S)
+            and "comp-form-study" not in pv_default
+            and "comp-editorial-index" in pv_compare
+            and "data-compare-preview" in pv_compare,
+            "기존 8종(default+7종)과 신규 3종(총 11종) 저장·재개·미리보기 및 비교용 미니 미리보기(data-compare-preview) 격리",
+        )
+
+        # package_skill.py 패키지에 새 모듈·템플릿·매뉴얼이 포함되는지 검증
+        pkg_zip = tmp / "skill-check.zip"
+        rp = subprocess.run([sys.executable, str(ROOT / "scripts" / "package_skill.py"), "--out", str(pkg_zip)], capture_output=True, text=True)
+        with zipfile.ZipFile(pkg_zip) as pzf:
+            pnames = set(pzf.namelist())
+        ok(
+            rp.returncode == 0
+            and "conference-site/scripts/web_design.py" in pnames
+            and "conference-site/template/web/index.template.html" in pnames
+            and "conference-site/template/web/core.js" in pnames
+            and "conference-site/docs/manual-github-pages.md" in pnames,
+            "package_skill.py: 공유 코어(scripts/web_design.py, template/web/*) 및 운영 매뉴얼 포함 확인",
+        )
+
+        # (14.4) Node 런타임으로 core.js 구문·Asia/Seoul 자정 경계·5상태 등록·외부/내장 접수 모의 시험·비교 화면 제출 차단 검증
+        node_bin = shutil.which("node") or ("/opt/homebrew/bin/node" if Path("/opt/homebrew/bin/node").is_file() else ("/usr/local/bin/node" if Path("/usr/local/bin/node").is_file() else None))
+        if node_bin:
+            core_js_path = ROOT / "template" / "web" / "core.js"
+            chk = subprocess.run([node_bin, "--check", str(core_js_path)], capture_output=True, text=True)
+            ok(chk.returncode == 0, f"template/web/core.js JS 문법 검사 (node --check){': ' + chk.stderr if chk.returncode else ''}")
+
+            # Node 가상 DOM/타임존 하네스로 Asia/Seoul 자정 경계 및 내장/외부/미설정/비교차단 등록 동작 시험
+            node_test_js = """
+const fs = require('fs');
+const vm = require('vm');
+const coreCode = fs.readFileSync(process.argv[1], 'utf8');
+
+async function makeDom(dataObj, artObj, comparePreview, nowIso, transportFn) {
+  function makeEl(tag) {
+    let _inner = '';
+    const el = {
+      tagName: String(tag || 'div').toUpperCase(),
+      attributes: {},
+      style: {},
+      children: [],
+      get childNodes() { return this.children; },
+      get firstChild() { return this.children[0] || null; },
+      parentNode: null,
+      textContent: '',
+      value: '',
+      checked: false,
+      disabled: false,
+      className: '',
+      id: '',
+      listeners: {},
+      get innerHTML() { return _inner; },
+      set innerHTML(v) { _inner = String(v || ''); if (!_inner) this.children = []; },
+      setAttribute(k, v) {
+        this.attributes[k] = String(v);
+        if (k === 'id') this.id = String(v);
+        if (k === 'class') this.className = String(v);
+      },
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null; },
+      hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attributes, k); },
+      removeAttribute(k) { delete this.attributes[k]; },
+      appendChild(c) {
+        if (!c) return c;
+        if (c.nodeType === 11 && c.children) {
+          c.children.slice().forEach(ch => this.appendChild(ch));
+          return c;
+        }
+        c.parentNode = this;
+        this.children.push(c);
+        return c;
+      },
+      removeChild(c) {
+        const i = this.children.indexOf(c);
+        if (i >= 0) { this.children.splice(i, 1); c.parentNode = null; }
+        return c;
+      },
+      addEventListener(ev, fn) {
+        (this.listeners[ev] = this.listeners[ev] || []).push(fn);
+      },
+      click() {
+        (this.listeners.click || []).forEach(fn => fn({ preventDefault(){}, stopPropagation(){}, currentTarget: this, target: this }));
+      },
+      focus() {},
+      blur() {},
+      scrollIntoView() {},
+      classList: {
+        add(c) { el.className = Array.from(new Set((el.className || '').split(/\\s+/).filter(Boolean).concat([c]))).join(' '); },
+        remove(c) { el.className = (el.className || '').split(/\\s+/).filter(x => x && x !== c).join(' '); },
+        toggle(c, force) {
+          const has = (el.className || '').split(/\\s+/).includes(c);
+          const next = force === undefined ? !has : Boolean(force);
+          if (next) this.add(c); else this.remove(c);
+        },
+        contains(c) { return (el.className || '').split(/\\s+/).includes(c); }
+      },
+      querySelector(sel) { return findAll(this, sel)[0] || null; },
+      querySelectorAll(sel) { return findAll(this, sel); }
+    };
+    return el;
+  }
+
+  function matchSimple(el, part) {
+    if (!el || !el.tagName) return false;
+    if (part.startsWith('#')) return el.id === part.slice(1);
+    if (part.startsWith('.')) return (el.className || '').split(/\\s+/).includes(part.slice(1));
+    if (part.includes('[')) {
+      const [tag, rest] = part.split('[');
+      if (tag && el.tagName !== tag.toUpperCase()) return false;
+      const attr = rest.replace(']', '');
+      if (attr.includes('=')) {
+        const [k, rawV] = attr.split('=');
+        return el.getAttribute(k) === rawV.replace(/^["']|["']$/g, '');
+      }
+      return el.hasAttribute(attr);
+    }
+    return el.tagName === part.toUpperCase();
+  }
+
+  function findAll(root, selector) {
+    const parts = selector.trim().split(/\\s+/);
+    const out = [];
+    function walk(node, idx) {
+      for (const ch of (node.children || [])) {
+        if (matchSimple(ch, parts[idx])) {
+          if (idx === parts.length - 1) out.push(ch);
+          else walk(ch, idx + 1);
+        }
+        walk(ch, idx);
+      }
+    }
+    walk(root, 0);
+    return out;
+  }
+
+  function allText(node) {
+    if (!node) return '';
+    let s = node.textContent || '';
+    for (const ch of (node.children || [])) s += ' ' + allText(ch);
+    return s;
+  }
+
+  const styleId = artObj.style || 'form-study';
+  const docRoot = makeEl('html');
+  docRoot.lang = 'ko';
+  docRoot.setAttribute('data-web-style', styleId);
+  const head = makeEl('head');
+  const body = makeEl('body');
+  body.className = 'comp-' + styleId;
+  docRoot.appendChild(head);
+  docRoot.appendChild(body);
+
+  const topbar = makeEl('header');
+  topbar.setAttribute('id', 'comp-topbar');
+  const brand = makeEl('a'); brand.setAttribute('id', 'comp-brand'); topbar.appendChild(brand);
+  const nav = makeEl('nav'); nav.setAttribute('id', 'comp-nav'); topbar.appendChild(nav);
+  const langBox = makeEl('div'); langBox.setAttribute('id', 'comp-lang');
+  for (const lg of ['ko', 'en']) {
+    const lb = makeEl('button');
+    lb.setAttribute('class', 'comp-lang-btn');
+    lb.setAttribute('data-lang', lg);
+    langBox.appendChild(lb);
+  }
+  topbar.appendChild(langBox);
+  body.appendChild(topbar);
+
+  const heroSec = makeEl('section'); heroSec.setAttribute('id', 'home');
+  const heroMount = makeEl('div'); heroMount.setAttribute('id', 'comp-hero-mount');
+  heroSec.appendChild(heroMount);
+  body.appendChild(heroSec);
+
+  const mainEl = makeEl('main'); mainEl.setAttribute('id', 'main-content');
+  const compApp = makeEl('div'); compApp.setAttribute('id', 'comp-app');
+  mainEl.appendChild(compApp);
+  body.appendChild(mainEl);
+
+  const footer = makeEl('footer'); footer.setAttribute('id', 'comp-footer');
+  body.appendChild(footer);
+
+  const siteArt = makeEl('script');
+  siteArt.setAttribute('id', 'site-art');
+  siteArt.textContent = JSON.stringify(artObj);
+  body.appendChild(siteArt);
+
+  const siteData = makeEl('script');
+  siteData.setAttribute('id', 'site-data');
+  siteData.setAttribute('data-embedded-only', '');
+  if (comparePreview) siteData.setAttribute('data-compare-preview', '');
+  siteData.textContent = JSON.stringify(dataObj);
+  body.appendChild(siteData);
+
+  const document = {
+    documentElement: docRoot,
+    head,
+    body,
+    title: '',
+    createElement(t) { return makeEl(t); },
+    createElementNS(ns, t) { return makeEl(t); },
+    createTextNode(txt) { return { nodeType: 3, textContent: String(txt) }; },
+    createDocumentFragment() { return { nodeType: 11, children: [], appendChild(c) { this.children.push(c); return c; } }; },
+    getElementById(id) { return findAll(docRoot, '#' + id)[0] || null; },
+    querySelector(sel) { return findAll(docRoot, sel)[0] || null; },
+    querySelectorAll(sel) { return findAll(docRoot, sel); },
+    addEventListener() {}
+  };
+
+  const windowObj = {
+    document,
+    navigator: { language: 'ko-KR' },
+    __confSiteNow: nowIso,
+    __confSiteTransport: transportFn,
+    location: { hash: '', search: '', pathname: '/index.html', protocol: 'file:', href: 'file:///index.html' },
+    history: { replaceState() {} },
+    localStorage: { getItem() { return null; }, setItem() {} },
+    matchMedia() { return { matches: false, addEventListener() {} }; },
+    addEventListener() {},
+    scrollTo() {},
+    URL, URLSearchParams,
+    Intl, Date, Math, JSON, Object, Array, String, Number, Boolean, RegExp, Promise, setTimeout, clearTimeout, encodeURIComponent, decodeURIComponent
+  };
+  windowObj.window = windowObj;
+  vm.runInNewContext(coreCode, windowObj);
+  await new Promise(r => setTimeout(r, 15));
+  return { document, body, windowObj, allText: () => allText(body), findAll: (s) => findAll(docRoot, s) };
+}
+
+(async () => {
+  const endpointUrl = 'https://' + 'script.' + 'google.com/macros/s/MOCK_ENDPOINT/exec';
+  const extFormUrl = 'https://' + 'forms.gle/mockForm123';
+
+  // 1) Asia/Seoul 자정 경계 시험: deadline 2027-01-31
+  //    2027-01-31T14:55:00Z == 한국 2027-01-31 23:55 (접수 가능 open)
+  //    2027-01-31T15:05:00Z == 한국 2027-02-01 00:05 (마감 closed)
+  const baseEvent = {
+    slug: 'kst-test',
+    lang_default: 'ko',
+    title: { ko: '시간대 경계 시험 학회', en: 'KST Boundary Test' },
+    dates: { start: '2027-02-15', end: '2027-02-16' },
+    venue: { name: { ko: '서울대학교', en: 'SNU' } },
+    program: [{ date: '2027-02-15', items: [{ time: '10:00', title: { ko: '개회', en: 'Opening' }, kind: 'talk' }] }],
+    registration: { status: 'auto', timezone: 'Asia/Seoul', deadline: '2027-01-31', form_url: extFormUrl }
+  };
+  const domBeforeMidnight = await makeDom(baseEvent, { style: 'form-study' }, false, '2027-01-31T14:55:00Z');
+  const domAfterMidnight = await makeDom(baseEvent, { style: 'form-study' }, false, '2027-01-31T15:05:00Z');
+  const statusBefore = domBeforeMidnight.windowObj.__confSiteCore.registrationStatus();
+  const statusAfter = domAfterMidnight.windowObj.__confSiteCore.registrationStatus();
+  const openHasExtLink = domBeforeMidnight.findAll('a').some(a => a.getAttribute('href') === extFormUrl);
+  const closedHasExtLink = domAfterMidnight.findAll('a').some(a => a.getAttribute('href') === extFormUrl && (a.className || '').includes('btn-primary'));
+
+  // 2) 미확정 링크(form_url/endpoint 모두 비어 있음 + status='open')에서 가짜 신청 버튼 0건 & 상태 soon 강등
+  const noTargetEvent = JSON.parse(JSON.stringify(baseEvent));
+  noTargetEvent.registration = { status: 'open', timezone: 'Asia/Seoul', form_url: '', endpoint: '' };
+  const domNoTarget = await makeDom(noTargetEvent, { style: 'editorial-index' }, false, '2027-01-20T03:00:00Z');
+  const noTargetStatus = domNoTarget.windowObj.__confSiteCore.registrationStatus();
+  const heroLinksNoTarget = domNoTarget.findAll('#home a').map(a => a.getAttribute('href'));
+  const fakeHeroRegCta = heroLinksNoTarget.filter(h => h === '#registration').length;
+
+  // 3) 현장 참석(not_required) & 행사 종료(ended) 상태 확인 + 종료 후 공개 자료(#materials) 전면 배치
+  const walkinEvent = JSON.parse(JSON.stringify(baseEvent));
+  walkinEvent.registration = { status: 'not_required', timezone: 'Asia/Seoul' };
+  const domWalkin = await makeDom(walkinEvent, { style: 'form-study' }, false, '2027-01-20T03:00:00Z');
+  const walkinStatus = domWalkin.windowObj.__confSiteCore.registrationStatus();
+
+  const endedEvent = JSON.parse(JSON.stringify(baseEvent));
+  endedEvent.abstract_book = { file: 'assets/abstract-book.pdf' };
+  const domEnded = await makeDom(endedEvent, { style: 'field-forum' }, false, '2027-03-01T03:00:00Z');
+  const endedStatus = domEnded.windowObj.__confSiteCore.registrationStatus();
+  const hasMaterialsHeroLink = domEnded.findAll('a').some(a => a.getAttribute('href') === '#materials');
+
+  // 4) 내장 접수(endpoint 단독) 모의 제출 성공 시험 & 비교 미리보기(comparePreview=true) 실제 제출 차단 시험
+  let transportCalls = 0;
+  const embEvent = JSON.parse(JSON.stringify(baseEvent));
+  embEvent.registration = {
+    status: 'open',
+    timezone: 'Asia/Seoul',
+    endpoint: endpointUrl,
+    privacy_notice: { ko: '개인정보 수집 안내 초안', en: 'Privacy draft' }
+  };
+  const domEmb = await makeDom(embEvent, { style: 'form-study' }, false, '2027-01-20T03:00:00Z', (url, params) => {
+    transportCalls += 1;
+    return { ok: true, status: 'created', sent: params.email };
+  });
+  const nameIn = domEmb.document.getElementById('reg-name');
+  const affIn = domEmb.document.getElementById('reg-aff');
+  const emailIn = domEmb.document.getElementById('reg-email');
+  const privIn = domEmb.document.getElementById('reg-consent-privacy');
+  if (nameIn && affIn && emailIn && privIn) {
+    nameIn.value = '김연구';
+    (nameIn.listeners.input || []).forEach(fn => fn());
+    affIn.value = '서울대학교';
+    (affIn.listeners.input || []).forEach(fn => fn());
+    emailIn.value = 'kim@example.org';
+    (emailIn.listeners.input || []).forEach(fn => fn());
+    privIn.checked = true;
+    (privIn.listeners.change || []).forEach(fn => fn());
+    const submitBtn = domEmb.findAll('button').find(b => (b.className || '').includes('reg-submit') || b.getAttribute('type') === 'submit' || (b.textContent || '').includes('신청') || (b.textContent || '').includes('제출'));
+    if (submitBtn) submitBtn.click();
+  }
+  await new Promise(r => setTimeout(r, 20));
+  const embDone = transportCalls === 1 && domEmb.allText().includes('김연구');
+
+  let compareTransportCalls = 0;
+  const domCmp = await makeDom(embEvent, { style: 'form-study' }, true, '2027-01-20T03:00:00Z', () => {
+    compareTransportCalls += 1;
+    return { ok: true };
+  });
+  const cmpName = domCmp.document.getElementById('reg-name');
+  const cmpAff = domCmp.document.getElementById('reg-aff');
+  const cmpEmail = domCmp.document.getElementById('reg-email');
+  const cmpPriv = domCmp.document.getElementById('reg-consent-privacy');
+  if (cmpName && cmpAff && cmpEmail && cmpPriv) {
+    cmpName.value = '비교시험'; (cmpName.listeners.input || []).forEach(fn => fn());
+    cmpAff.value = '서울대학교'; (cmpAff.listeners.input || []).forEach(fn => fn());
+    cmpEmail.value = 'cmp@example.org'; (cmpEmail.listeners.input || []).forEach(fn => fn());
+    cmpPriv.checked = true; (cmpPriv.listeners.change || []).forEach(fn => fn());
+  }
+  const cmpSubmit = domCmp.findAll('button').find(b => (b.className || '').includes('reg-submit') || (b.textContent || '').includes('신청') || (b.textContent || '').includes('제출'));
+  if (cmpSubmit) cmpSubmit.click();
+  await new Promise(r => setTimeout(r, 15));
+
+  console.log(JSON.stringify({
+    statusBefore,
+    statusAfter,
+    openHasExtLink,
+    closedHasExtLink,
+    noTargetStatus,
+    fakeHeroRegCta,
+    walkinStatus,
+    endedStatus,
+    hasMaterialsHeroLink,
+    embFormRendered: Boolean(nameIn && emailIn),
+    embDone,
+    compareTransportCalls
+  }));
+})();
+"""
+            rr = subprocess.run([node_bin, "-e", node_test_js, str(core_js_path)], capture_output=True, text=True)
+            res = json.loads(rr.stdout.strip()) if rr.returncode == 0 and rr.stdout.strip() else {"err": rr.stderr}
+            ok(
+                rr.returncode == 0
+                and res.get("statusBefore") == "open"
+                and res.get("statusAfter") == "closed"
+                and res.get("openHasExtLink") is True
+                and res.get("closedHasExtLink") is False
+                and res.get("noTargetStatus") == "soon"
+                and res.get("fakeHeroRegCta") == 0
+                and res.get("walkinStatus") == "not_required"
+                and res.get("endedStatus") == "ended"
+                and res.get("hasMaterialsHeroLink") is True
+                and res.get("embFormRendered") is True
+                and res.get("embDone") is True
+                and res.get("compareTransportCalls") == 0,
+                f"Asia/Seoul 5상태(open·soon·closed·not_required·ended)·자정 경계·가짜 버튼 0건·종료 후 자료 우선·내장 모의 제출·비교 차단 ({res})",
+            )
+
+        # (14.5) 3절·5.7·부록 문서 및 편집기 연결 정합성
+        agents_txt = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        skill_txt = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        design_txt = (ROOT / "DESIGN.md").read_text(encoding="utf-8")
+        ghp_txt = (ROOT / "docs" / "manual-github-pages.md").read_text(encoding="utf-8")
+        ghp_html = (ROOT / "docs" / "manual-github-pages.html").read_text(encoding="utf-8")
+        idx_html = (ROOT / "index.html").read_text(encoding="utf-8")
+        guide_js = (ROOT / "web" / "guide.js").read_text(encoding="utf-8")
+        main_js = (ROOT / "web" / "main.js").read_text(encoding="utf-8")
+        ok(
+            "작업 유형 구분" in agents_txt
+            and "생성한 `index.html`을 수동 편집하지 않는다" in skill_txt
+            and "적용 범위" in design_txt
+            and all(f"## {ch}." in ghp_txt for ch in range(1, 13))
+            and "복사해서 쓰는 내부 운영대장" in ghp_txt
+            and "게시 직전 최종 확인표" in ghp_txt
+            and "최대 10분" in ghp_txt
+            and "1~3분" not in ghp_txt
+            and "1~3분" not in guide_js
+            and "docs/manual-github-pages.html" in idx_html
+            and "docs/manual-github-pages.html" in guide_js
+            and "docs/manual-github-pages.html" in main_js
+            and len(ghp_html) > 5000,
+            "3절 지침 정리(AGENTS·SKILL·DESIGN) + 부록 1~12장 운영 매뉴얼 통합 + 단계별/전체 편집 양방향 매뉴얼 연결",
+        )
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 if __name__ == "__main__":
     main()

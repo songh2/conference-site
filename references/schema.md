@@ -35,7 +35,10 @@
 | `footer` | ko/en | | 푸터 왼쪽 문구 (없으면 title) |
 | `footer_url` | 문자열 | | 푸터에 표시할 링크 (학과 홈페이지 등) |
 | `updated` | `YYYY-MM-DD` | | 푸터 "최종 수정" |
-| `theme` | 문자열 또는 객체 | | 배색. 프리셋 id(`"snu-science"` 등, 목록은 `themes/`·`docs/themes.md`), CSS 변수 객체(`{"--primary":"#0b3d91"}`), 또는 둘의 조합(`{"preset":"slate","--accent":"#..."}`). 배포 후 GitHub 웹에서 값만 바꿔도 즉시 반영되고, 주소에 `?theme=<id>` 를 붙이면 저장 없이 미리보기. 변수 이름은 `--소문자-하이픈`, 값은 색·글꼴·px 만 허용 |
+| `web_style` | 문자열 | | 홈페이지 전체 구도 단일 기준. 신규 추천 3종(`"form-study"`, `"editorial-index"`, `"field-forum"`), 기본 4탭형(`"default"`, 누락 시 기본값), 기존 샘플 7종(`"kias-symposia"` 등) 중 하나 |
+| `web_design` | 객체 | | 선택적 조형 설정 `{ "version": 1, "motif": "flow"\|"link"\|"layer", "seed": 27, "accent": "#70E7C8", "focal_point": [0.5, 0.42] }`. 날짜 변경 시에도 선택한 작도(`motif`·`seed`)와 대표 사진 초점(`0~1`)이 보존되며, `accent`는 포스터 `theme`를 자동으로 바꾸지 않음 |
+| `calendar_ics` | 불리언 | | `true` 이면 배포 시 `assets/conference.ics` 일정 파일을 생성해 공개 허용 목록에 포함 |
+| `theme` | 문자열 또는 객체 | | 기본 4탭형(`default`) 및 인쇄 포스터용 배색 프리셋 id 또는 CSS 변수 객체(`themes/`·`docs/themes.md`) |
 | `logo` | 객체 | | 상단바 기관 로고 `{ "src": "assets/logo.svg", "alt": ko/en, "hide_text": false }`. **사용 권한이 있는 파일만.** 이 템플릿에는 어떤 로고도 포함되지 않음 |
 | `site_url` | 문자열 | | 공개된 홈페이지 주소(`https://…`). 포스터의 QR 코드와 주소 표시에 쓰임 |
 | `poster` | 객체 | | 인쇄용 포스터 설정(배치·크기·언어·안내 문구 등). → `docs/poster.md` 4절 |
@@ -102,7 +105,9 @@
 | `title`, `abstract` | ko/en. 수식은 `$...$`(인라인), `$$...$$`(별도 줄). 제목이 비면 "강연 제목 추후 공지" |
 | `slides` | 문자열 하나 또는 `[{ "label": ko/en, "url": ... }, ...]` (여러 파일) |
 | `url`, `email` | 홈페이지 링크(이름 옆 집 아이콘), 이메일(봉투 아이콘) |
-| `photo` | (포스터 강연형) 연사 사진 `assets/speakers/<id>.jpg`, 세로 4:5 권장. 본인 동의를 받은 사진만 |
+| `photo` | 연사 사진 `assets/speakers/<id>.jpg` (세로 3:4~4:5 권장). 본인 초상권 이용 동의를 받은 사진만 연결 |
+| `portrait_consent` | 불리언 (`true` / `false`). **신규 공개 배포는 `true` 인 사진만 내보낸다.** 값이 비어 있는 과거 자료는 원본을 유지하고 재확인 대상 경고를 띄우며 공개본에서는 제외한다. `false`(또는 미확인) 사진을 `hero.image` 등 다른 공개 필드에서 중복 참조하면 충돌 위치를 오류로 알린다 |
+| `photo_focus` | `"center"`(기본) / `"top"` / `"bottom"` — 연사 사진 크롭 초점 위치 |
 | `group` | (포스터 연사형) 구분 이름 ko/en, 예 `{"ko": "기조강연", "en": "Plenary Lecture"}` |
 
 구글폼으로 받은 응답을 넣을 때는 `scripts/import_speakers.py` 를 쓴다 → `references/speaker-submission.md`.
@@ -135,9 +140,10 @@
 |----|------|
 | `form_url` | 구글폼 등 링크. 비어 있으면 "준비 중" 안내 |
 | `embed` | `true` 면 폼을 페이지 안에 iframe 으로 삽입 (구글폼 "보내기 → <>" 의 주소도 사용 가능) |
-| `status` | `auto`(기본) / `open` / `closed` / `soon`. `auto` 는 마감일·행사 종료일로 자동 판단 |
-| `deadline` | `YYYY-MM-DD`. 지나면 자동으로 "마감" 표시 |
-| `deadline_display` | ko/en, 마감 표시 문구를 직접 쓰고 싶을 때 (예: "1월 3일(일) 자정") |
+| `status` | `auto`(기본) / `open`(신청 가능) / `soon`(신청 예정) / `closed`(마감) / `not_required`(별도 사전등록 없이 현장 참석). 행사 종료일이 지나면 `ended`(행사 종료)로 전환하며, 실제 신청 주소(`form_url`·`endpoint`)가 모두 비어 있으면 `open`이어도 가짜 버튼을 만들지 않고 준비 중으로 안내 |
+| `deadline` | `YYYY-MM-DD`. `status: "auto"` 일 때 아래 `timezone` 날짜 경계가 지나면 자동으로 마감 전환 |
+| `timezone` | IANA 시간대 문자열(기본 `"Asia/Seoul"`). 한국 행사는 한국 표준시 자정 경계를 기준으로 마감·종료일을 판정 |
+| `deadline_display` | ko/en, 화면에 보여 줄 마감 안내 문구. 임의의 시각(예: 오후 6시)을 적어도 그 시각을 자동 실행하지는 않으며 실제 자동 마감은 `deadline` 날짜 기준 |
 | `fee` | ko/en, 등록비 (예: "무료 / Free") |
 | `note` | ko/en, 안내 문구 (뱅큇 참석 여부 조사 등) |
 | `endpoint` | **홈페이지 안 등록 양식**의 접수 주소 = 구글 Apps Script 웹 앱 URL(`https://script.google.com/macros/s/…/exec`). 있으면 양식이 표시되고 `form_url` 링크는 보조("작동하지 않으면") 링크로 바뀐다. 비어 있으면 양식은 숨겨진다 → `references/registration-sheet.md` |
