@@ -33,6 +33,7 @@ import make_registration_script as MR  # noqa: E402
 import export_open_design as EOD  # noqa: E402
 import themes as T  # noqa: E402
 import archetypes as ARCH  # noqa: E402
+import web_design as WD  # noqa: E402
 import preflight as PF  # noqa: E402
 
 SITE_README = """# {title}
@@ -130,9 +131,13 @@ def _inline_assets(obj, allowed_set):
     return obj
 
 
-def preview(data_json):
-    """미리보기용 index.html. 검사 오류가 있어도 보이는 데까지 그린다(배포용 ZIP 은 오류가 있으면 만들지 않는다)."""
+def preview(data_json, style_override="", compare_only=False):
+    """미리보기용 index.html. style_override 가 있으면 원본을 바꾸지 않고 해당 구도 사본으로 그린다.
+    compare_only=True 이면 작은 비교 카드에서 실제 등록 신청이 전송되지 않도록 data-compare-preview 표시를 넣는다."""
     raw = _loads(data_json)
+    if style_override:
+        raw = copy.deepcopy(raw)
+        raw["web_style"] = str(style_override).strip()
     pub, _ = B.protect_emails(raw)
     allowed_set = set(PF.collect_public_asset_refs(pub, want_ics=False))
     data = _inline_assets(pub, allowed_set)
@@ -143,10 +148,15 @@ def preview(data_json):
         with _quiet():
             path = B.build(site, None, quiet=True)
         html = path.read_text(encoding="utf-8")
-        # 미리보기 창은 웹 도구 주소에서 열리므로, 서버의 conference.json 대신 내장 데이터만 쓰게 한다
-        return html.replace('<script id="site-data" type="application/json">', '<script id="site-data" type="application/json" data-embedded-only>', 1)
+        extra_attr = "data-embedded-only data-compare-preview" if compare_only else "data-embedded-only"
+        return html.replace('<script id="site-data" type="application/json">', f'<script id="site-data" type="application/json" {extra_attr}>', 1)
     finally:
         B.validate = saved
+
+
+def recommend_style(data_json):
+    """현재 행사 입력으로부터 초보자 추천 시안(A·B·C)과 한 문장 추천 이유를 돌려준다."""
+    return json.dumps(WD.recommend_web_style(_loads(data_json)), ensure_ascii=False)
 
 
 def make_zip(data_json):
@@ -400,8 +410,9 @@ def import_zip(path):
 
 
 def archetypes_list():
-    """완성형 홈페이지 샘플 7종(+기본형) 및 학술 포스터 샘플 7종 목록."""
+    """추천 홈페이지 3종, 기존 완성형 샘플 7종(+기본형), 학술 포스터 샘플 목록."""
     return json.dumps({
+        "recommended_web": [{"id": k, "label": lab} for k, lab in WD.NEW_WEB_STYLE_LIST],
         "web": [{"id": k, "label": lab} for k, lab in ARCH.WEB_ARCHETYPE_LIST],
         "poster": [{"id": k, "label": lab} for k, lab in ARCH.POSTER_ARCHETYPE_LIST],
     }, ensure_ascii=False)

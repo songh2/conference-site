@@ -18,10 +18,11 @@ OUT = ROOT / "web" / "manifest.json"
 
 FILES = [
     "scripts/build.py", "scripts/validate.py", "scripts/themes.py", "scripts/emailcodec.py",
-    "scripts/archetypes.py", "scripts/preflight.py", "scripts/ics_export.py",
+    "scripts/archetypes.py", "scripts/web_design.py", "scripts/preflight.py", "scripts/ics_export.py",
     "scripts/make_poster.py", "scripts/make_abstract_book.py", "scripts/make_registration_script.py", "scripts/export_open_design.py",
-    "template/index.template.html", "template/style.css", "template/app.js", "template/poster.css",
-    "template/poster.js", "template/registration.gs", "template/conference.skeleton.json",
+    "template/index.template.html", "template/style.css", "template/app.js",
+    "template/web/index.template.html", "template/web/base.css", "template/web/compositions.css", "template/web/core.js",
+    "template/poster.css", "template/poster.js", "template/registration.gs", "template/conference.skeleton.json",
     "references/schema.md", "web/bridge.py",
     "open-design/skills/conference-poster/SKILL.md",   # 웹 도구의 "OpenDesign 앱용 묶음"에 넣는다
 ]

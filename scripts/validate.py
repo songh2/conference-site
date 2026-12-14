@@ -102,7 +102,7 @@ def validate(data):
     hero = data.get("hero") or {}
     if hero.get("image"):
         check_url("hero.image", hero.get("image"), warnings)
-    else:
+    elif str(data.get("web_style") or "default").strip() not in ("form-study", "editorial-index", "field-forum"):
         warnings.append("hero.image 가 비어 있어 대표 사진 대신 기본 그라데이션 배경이 사용됩니다")
 
     # 좌표 (지도 삽입용)
@@ -239,17 +239,21 @@ def validate(data):
 
     from archetypes import POSTER_ARCHETYPE_IDS, WEB_ARCHETYPE_IDS
     from preflight import HTTPS_PREFIX, PAPER_MM, is_admin_edit_url, is_http_url
+    from web_design import NEW_WEB_STYLE_IDS, validate_registration_timezone, validate_web_design
 
+    allowed_web_styles = list(NEW_WEB_STYLE_IDS) + list(WEB_ARCHETYPE_IDS)
     ws = data.get("web_style")
-    if ws not in (None, "", "default") and ws not in WEB_ARCHETYPE_IDS:
-        errors.append(f"web_style 은 default 또는 {', '.join(WEB_ARCHETYPE_IDS)} 중 하나여야 합니다 → {ws!r}")
+    if ws not in (None, "", "default") and ws not in allowed_web_styles:
+        errors.append(f"web_style 은 default 또는 {', '.join(allowed_web_styles)} 중 하나여야 합니다 → {ws!r}")
+    validate_web_design(data.get("web_design"), errors, warnings)
 
     r = data.get("registration") or {}
+    validate_registration_timezone(r, errors)
     check_iso("registration.deadline", r.get("deadline"), errors)
     check_url("registration.form_url", r.get("form_url"), warnings)
     if r.get("form_url") and is_admin_edit_url(r.get("form_url")):
         errors.append("registration.form_url 에 편집용(/edit) 관리자 주소가 들어 있습니다. 응답자용 공개 링크(viewform)로 바꾸세요")
-    if not r.get("form_url") and r.get("status") != "not_required":
+    if not r.get("form_url") and not r.get("endpoint") and r.get("status") != "not_required":
         warnings.append("registration.form_url 이 비어 있어 '사전등록 폼 준비 중'으로 표시됩니다")
     if r.get("status") not in (None, "", "auto", "open", "closed", "soon", "not_required"):
         errors.append("registration.status 는 auto/open/closed/soon/not_required 중 하나여야 합니다")

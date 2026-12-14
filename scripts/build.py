@@ -163,6 +163,7 @@ def build(site_dir, deploy_dir=None, quiet=False):
     from archetypes import WEB_ARCHETYPE_IDS, build_web_archetype
     from ics_export import build_ics
     from preflight import SITE_README_TEMPLATE, inspect_public_asset_policy, stage_public_site, sync_staged_to_deploy
+    from web_design import NEW_WEB_STYLE_IDS, build_web_composition
 
     disk_policy = inspect_public_asset_policy(data, site_dir=site_dir)
     if disk_policy["errors"]:
@@ -183,7 +184,9 @@ def build(site_dir, deploy_dir=None, quiet=False):
     # JSON 을 <script> 안에 넣을 때 '</' 가 태그 종료로 해석되지 않도록 이스케이프
     data_json = json.dumps(public, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 
-    if web_style in WEB_ARCHETYPE_IDS:
+    if web_style in NEW_WEB_STYLE_IDS:
+        out = build_web_composition(public, web_style, embedded_only=False, compare_preview=False, has_static_ics=want_ics)
+    elif web_style in WEB_ARCHETYPE_IDS:
         out = build_web_archetype(public, web_style, embedded_only=False, has_static_ics=want_ics)
     else:
         out = (template

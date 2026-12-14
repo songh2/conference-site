@@ -1,5 +1,5 @@
 // conference-site 웹 도구 — 화면 연결
-import { TABS, WIZARD_STEPS, WEB_STYLES, POSTER_LAYOUTS, POSTER_SIZES } from './fields.js';
+import { TABS, WIZARD_STEPS, WEB_STYLES, NEW_WEB_STYLES, LEGACY_WEB_SAMPLE_IDS, POSTER_LAYOUTS, POSTER_SIZES } from './fields.js';
 import { renderFields, getPath, setPath, makeAutoSlug, makeAutoSpeakerId, h } from './form.js';
 import { renderPasteHelper, explainCheckItem, findAssetOwnerPath } from './paste.js';
 import { renderPrepChecklist, renderSheetGuide, renderDeployGuide } from './guide.js';
@@ -16,11 +16,117 @@ const MODE_KEY = 'conf-builder:mode';
 const SPLIT_KEY = 'conf-builder:split';
 const TAB_SESSION_ID = 'tab-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
 const ICON_CHECK_ORB = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
-const state = { data: null, mode: 'wizard', tab: 'wiz-basic', previewHash: '#home', openSet: new Set(), themes: [], check: null, savedAt: null, draftRev: 0, externalConflict: false, aiResult: null, device: 'pc', split: 'even', navFilter: '' };
+const state = {
+  data: null, mode: 'wizard', tab: 'wiz-basic', previewHash: '#home',
+  openSet: new Set(), themes: [], check: null, savedAt: null, draftRev: 0,
+  externalConflict: false, aiResult: null, device: 'pc', split: 'even', navFilter: '',
+  autoRecommend: false, recInfo: null, designUndo: null,
+  previewSeq: 0, miniSeq: 0, lastZipAudit: null, zipAuditLoading: false,
+};
 const $ = (sel) => document.querySelector(sel);
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const tl = (o) => (o && typeof o === 'object' ? (o.ko || o.en || '') : (o || ''));
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+
+const HUMANITIES_CUES = [
+  '심포지엄', '인문', '사회', '도시', '기억', '역사', '문학', '철학',
+  '예술', '문화', '언어', '공동', '학술지', '비평', '고전', '아카이브',
+  '법학', '교육', '심리', '종교', '인류', '미학',
+  'symposium', 'humanities', 'history', 'literature', 'philosophy',
+  'culture', 'urban', 'memory', 'archive', 'joint', 'monograph', 'society',
+];
+
+function estimateTitleLines(rawTitle) {
+  const txt = String(rawTitle || '').trim();
+  if (!txt) return 1;
+  let total = 0;
+  for (const rawLine of txt.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    let units = 0;
+    for (const ch of line) {
+      const cp = ch.codePointAt(0) || 0;
+      if ((cp >= 0xAC00 && cp <= 0xD7A3) || (cp >= 0x3130 && cp <= 0x318F) || (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF) || (cp >= 0xF900 && cp <= 0xFAFF)) units += 1.0;
+      else if (/\s/.test(ch)) units += 0.35;
+      else units += 0.56;
+    }
+    total += Math.max(1, Math.ceil(units / 11.5));
+  }
+  return Math.max(1, total);
+}
+
+function recommendWebStyleLocal(d) {
+  const cur = d || {};
+  const lang = cur.lang_default === 'en' ? 'en' : 'ko';
+  const heroImg = String((cur.hero && cur.hero.image) || '').trim();
+  const progDates = new Set((cur.program || []).map((p) => p && p.date).filter(Boolean));
+  const dates = cur.dates || {};
+  const multiday = progDates.size >= 2 || (cur.program || []).length >= 2 || Boolean(dates.start && dates.end && dates.end > dates.start);
+  const titleObj = cur.title || {};
+  const titleTxt = (typeof titleObj === 'string' ? titleObj : (titleObj[lang] || titleObj.ko || titleObj.en || ''));
+  const estLines = estimateTitleLines(titleTxt);
+  const blob = [
+    tl(cur.title), (cur.title && cur.title.en) || '',
+    tl(cur.subtitle), (cur.subtitle && cur.subtitle.en) || '',
+    tl(cur.kicker), tl(cur.host), tl(cur.about),
+  ].join(' ').toLowerCase();
+  const humanities = HUMANITIES_CUES.some((kw) => blob.includes(kw));
+
+  if (heroImg && multiday) {
+    return { style: 'field-forum', estimated_lines: estLines, reason: '대표 사진과 여러 날 일정을 함께 보여 주고 날짜별로 바로 찾아볼 수 있어 이 안을 추천합니다.' };
+  }
+  if (estLines >= 3 || (estLines >= 2 && titleTxt.replace(/\n/g, '').trim().length >= 16) || humanities) {
+    return { style: 'editorial-index', estimated_lines: estLines, reason: '긴 제목의 줄바꿈과 발표 순서를 학술지 표지와 목차처럼 또렷하게 읽을 수 있어 이 안을 추천합니다.' };
+  }
+  if (heroImg) {
+    return { style: 'form-study', estimated_lines: estLines, reason: '대표 사진과 시간 흐름에 따른 강연 일정을 한눈에 정돈해 보여 줄 수 있어 이 안을 추천합니다.' };
+  }
+  return { style: 'form-study', estimated_lines: estLines, reason: '사진이 없어도 연구 주제를 선으로 표현하고 시간 순서대로 일정을 읽을 수 있어 이 안을 추천합니다.' };
+}
+
+function applyAutoRecommendation(d) {
+  if (!d || typeof d !== 'object') return;
+  const rec = recommendWebStyleLocal(d);
+  state.recInfo = rec;
+  if (state.autoRecommend) {
+    d.web_style = rec.style;
+  }
+}
+
+function pushDesignUndo(label) {
+  const d = state.data || {};
+  state.designUndo = {
+    label: label || '이전 설정',
+    autoRecommend: state.autoRecommend,
+    hasWebStyle: Object.prototype.hasOwnProperty.call(d, 'web_style'),
+    web_style: d.web_style,
+    hasWebDesign: Object.prototype.hasOwnProperty.call(d, 'web_design'),
+    web_design: d.web_design ? JSON.parse(JSON.stringify(d.web_design)) : undefined,
+    theme: d.theme !== undefined ? JSON.parse(JSON.stringify(d.theme)) : undefined,
+    hero: d.hero ? JSON.parse(JSON.stringify(d.hero)) : undefined,
+    logo: d.logo ? JSON.parse(JSON.stringify(d.logo)) : undefined,
+  };
+}
+
+function undoDesignChange() {
+  const u = state.designUndo;
+  if (!u || !state.data) return;
+  const d = state.data;
+  if (u.hasWebStyle) d.web_style = u.web_style; else delete d.web_style;
+  if (u.hasWebDesign && u.web_design !== undefined) d.web_design = u.web_design; else delete d.web_design;
+  if (u.theme !== undefined) d.theme = u.theme; else delete d.theme;
+  if (u.hero !== undefined) d.hero = u.hero;
+  if (u.logo !== undefined) d.logo = u.logo;
+  state.autoRecommend = Boolean(u.autoRecommend);
+  state.designUndo = null;
+  state.lastZipAudit = null;
+  saveNow();
+  renderNav();
+  renderTab();
+  refreshPreview();
+  refreshCheck();
+  toast('디자인 선택을 이전 상태로 되돌렸습니다.');
+}
 
 function loadMode() {
   try { return localStorage.getItem(MODE_KEY) === 'full' ? 'full' : 'wizard'; } catch (e) { return 'wizard'; }
@@ -42,7 +148,15 @@ async function init() {
   wireChrome();
   syncModeButtons();
   await E.loadSavedAssets();
-  state.data = loadDraft() || await freshData();
+  const savedDraft = loadDraft();
+  if (savedDraft) {
+    state.data = savedDraft;
+    state.recInfo = recommendWebStyleLocal(state.data);
+  } else {
+    state.data = await freshData();
+    state.autoRecommend = true;
+    applyAutoRecommendation(state.data);
+  }
   ensureAutoIds(state.data);
   renderNav();
   renderTab();
@@ -92,6 +206,7 @@ function loadDraft() {
     const v = JSON.parse(raw);
     state.savedAt = v.savedAt || null;
     state.draftRev = Number(v.rev) || 0;
+    state.autoRecommend = Boolean(v.autoRecommend);
     state.externalConflict = false;
     return v.data || null;
   } catch (e) { return null; }
@@ -116,7 +231,7 @@ function saveNow(forceOverwrite = false) {
       state.draftRev = (state.draftRev || 0) + 1;
     }
     state.savedAt = new Date().toISOString();
-    localStorage.setItem(DRAFT_KEY, JSON.stringify({ data: state.data, savedAt: state.savedAt, rev: state.draftRev, tabId: TAB_SESSION_ID }));
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({ data: state.data, savedAt: state.savedAt, rev: state.draftRev, tabId: TAB_SESSION_ID, autoRecommend: Boolean(state.autoRecommend) }));
     $('#saved').textContent = '자동 저장 ' + new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
   } catch (e) { $('#saved').textContent = '자동 저장 안 됨(브라우저 저장 공간 문제) — 원본 저장을 이용하세요'; }
 }
@@ -134,9 +249,16 @@ window.addEventListener('storage', (ev) => {
 });
 const saveDraft = debounce(saveNow, 400);
 
-function setData(d, why) {
+function setData(d, why, opts) {
   ensureAutoIds(d);
   state.data = d;
+  if (!(opts && opts.keepAutoRecommend)) {
+    state.autoRecommend = false;
+  }
+  state.designUndo = null;
+  state.lastZipAudit = null;
+  state.recInfo = recommendWebStyleLocal(d);
+  if (state.autoRecommend) applyAutoRecommendation(d);
   state.openSet.clear();
   saveNow(); // 통째로 바뀌는 경우는 바로 저장
   renderNav(); renderTab();
@@ -229,7 +351,7 @@ function wizardStepBadge(stepId) {
     return (spN || dayN) ? h('span', { class: 'badge ok', text: `${spN}명·${dayN}일` }) : null;
   }
   if (stepId === 'wiz-theme') {
-    return d.theme ? h('span', { class: 'badge ok', text: '✓' }) : null;
+    return (d.web_style || d.theme) ? h('span', { class: 'badge ok', text: '✓' }) : null;
   }
   if (stepId === 'wiz-finish' && state.check) {
     const n = state.check.errors.length;
@@ -350,47 +472,426 @@ function refreshQuickPillBar() {
   setSeg('who', s.whoVal, s.whoFilled);
 }
 
-const WEB_SAMPLE_META = [
-  { id: 'kias-symposia', tag: '샘플 1 · 수리·이론 심포지엄', title: 'KIAS 심포지엄 다크 배너형', desc: '네이비 기하 배너 + 상단 단일 사전등록 CTA + 일자별 프로그램·초록 표준 구성', swatch: ['#0d2240', '#173b6c', '#0b5cab'] },
-  { id: 'fomas-editorial', tag: '샘플 2 · 연구센터·콜로키움', title: 'FoMAS 에디토리얼 매거진형', desc: '따뜻한 오프화이트 지면 + 명조 대형 타이틀 + 일자 필터 알약 버튼', swatch: ['#faf7f2', '#181615', '#8f2d1e'] },
-  { id: 'fepw-international', tag: '샘플 3 · 영문·국제 학술대회', title: '국제 워크숍 스플릿 히어로형', desc: '좌측 타이틀·CTA + 우측 핵심 일정 요약 카드 2단 구성', swatch: ['#0c3b49', '#13586b', '#f3f6f7'] },
-  { id: 'qisk-society', tag: '샘플 4 · 학회 정기총회·다중 세션', title: '정기학술대회 포털·트랙형', desc: '병렬 트랙/세션 태그 표 + 공지사항 보드 + 등록비·마감 안내 박스', swatch: ['#141e46', '#1c4ed8', '#f4f6fb'] },
-  { id: 'husnu-monograph', tag: '샘플 5 · 대학 간 공동 심포지엄', title: '한·일 공동 심포지엄 모노그래프형', desc: '차분한 미색 학술지 조판 + 중앙 정렬 헤더 + 초청 연사·조직위 2단 명단', swatch: ['#f7f3eb', '#243746', '#dcd4c6'] },
-  { id: 'dgt-modern', tag: '샘플 6 · 현대 수학·물리 워크숍', title: '현대 기하·역학 테셀레이션형', desc: '코발트 기하 테셀레이션 헤더 + 깔끔한 스위스 그리드 시간표', swatch: ['#163b73', '#2558a5', '#f6f8fc'] },
-  { id: 'icbbs-congress', tag: '샘플 7 · 국제 연합 학술대회·컨벤션', title: 'ICBBS 국제 학술대회 컨벤션형', desc: '주요 일정(Key Dates) 띠 + 기조연사 3:4 초상 쇼케이스 + 한눈에 보는 다중일 시간표·등록비 표', swatch: ['#071f3a', '#0d4a7a', '#38bdf8'] },
-  { id: 'default', tag: '기본 표준형', title: '4탭 분리 표준형 (서울대·일반 배색 지원)', desc: '홈·프로그램·등록·오시는 길 4개 탭 분리형 (내장 구글 시트 등록 폼 지원)', swatch: ['#0f2a46', '#173a5e', '#c69214'] },
+const PRIMARY_COMPOSITIONS = [
+  {
+    id: 'form-study',
+    code: 'A',
+    title: '연구의 형태',
+    sub: '사진 없는 워크숍 · 시간축 일정',
+    desc: '잉크색 첫 화면에 규칙적인 선 다발을 배치하고, 본문은 왼쪽 날짜 여백과 오른쪽 시간 흐름으로 읽힙니다.',
+    defaultAccent: '#70e7c8',
+    swatch: ['#081c29', '#f4f2e9', '#70e7c8'],
+  },
+  {
+    id: 'editorial-index',
+    code: 'B',
+    title: '학술지 표지',
+    sub: '공동 심포지엄 · 긴 한글 제목 · 목차형',
+    desc: '따뜻한 종이 지면 위에 큰 명조 제목과 우측 도판을 대비시키고, 발표 순서를 학술지 목차처럼 묶습니다.',
+    defaultAccent: '#a43224',
+    swatch: ['#f6f2e9', '#22201d', '#a43224'],
+  },
+  {
+    id: 'field-forum',
+    code: 'C',
+    title: '현장 중심',
+    sub: '국제학회 · 대표 사진 · 날짜별 탐색',
+    desc: '날짜를 크게 조판하고 비대칭 대표 사진(사진이 없으면 일정 색인판)과 상단 날짜별 탐색 막대를 제공합니다.',
+    defaultAccent: '#1747c1',
+    swatch: ['#f4f1ea', '#141413', '#1747c1'],
+  },
 ];
 
-function designSpecBanner() {
+const LEGACY_SAMPLE_META = [
+  { id: 'default', tag: '기본 표준형', title: '4탭 분리 표준형 (홈·프로그램·등록·오시는 길)', desc: '기존 기본 양식 · 배색 프리셋과 대표 사진·로고·내장 등록 폼을 모두 지원합니다.', swatch: ['#0f2a46', '#173a5e', '#c69214'] },
+  { id: 'kias-symposia', tag: '기존 샘플 1', title: 'KIAS 심포지엄 다크 배너형', desc: '고정 네이비 기하 배너 + 일자별 프로그램·초록 구성', swatch: ['#0d2240', '#173b6c', '#0b5cab'] },
+  { id: 'fomas-editorial', tag: '기존 샘플 2', title: 'FoMAS 에디토리얼 매거진형', desc: '고정 오프화이트 지면 + 일자 필터 알약 버튼', swatch: ['#faf7f2', '#181615', '#8f2d1e'] },
+  { id: 'fepw-international', tag: '기존 샘플 3', title: '국제 워크숍 스플릿 히어로형', desc: '좌측 타이틀 + 우측 핵심 일정 요약 카드 2단 구성', swatch: ['#0c3b49', '#13586b', '#f3f6f7'] },
+  { id: 'qisk-society', tag: '기존 샘플 4', title: '정기학술대회 포털·트랙형', desc: '병렬 트랙/세션 태그 표 + 공지사항 보드', swatch: ['#141e46', '#1c4ed8', '#f4f6fb'] },
+  { id: 'husnu-monograph', tag: '기존 샘플 5', title: '공동 심포지엄 모노그래프형', desc: '고정 미색 학술지 조판 + 중앙 정렬 헤더', swatch: ['#f7f3eb', '#243746', '#dcd4c6'] },
+  { id: 'dgt-modern', tag: '기존 샘플 6', title: '현대 기하·역학 테셀레이션형', desc: '고정 코발트 테셀레이션 헤더 + 스위스 그리드 시간표', swatch: ['#163b73', '#2558a5', '#f6f8fc'] },
+  { id: 'icbbs-congress', tag: '기존 샘플 7', title: 'ICBBS 국제 학술대회 컨벤션형', desc: '주요 일정(Key Dates) 띠 + 기조연사 초상 쇼케이스', swatch: ['#071f3a', '#0d4a7a', '#38bdf8'] },
+];
+
+function ensureWebDesignObj() {
+  if (!state.data.web_design || typeof state.data.web_design !== 'object' || Array.isArray(state.data.web_design)) {
+    state.data.web_design = { version: 1, motif: 'flow', seed: 27, focal_point: [0.5, 0.42] };
+  }
+  if (!state.data.web_design.version) state.data.web_design.version = 1;
+  return state.data.web_design;
+}
+
+function selectWebStyle(nextId, labelForToast) {
   const curStyle = (state.data && state.data.web_style) || 'default';
-  const cards = WEB_SAMPLE_META.map((m) => {
+  if (curStyle !== nextId || state.autoRecommend) {
+    pushDesignUndo(curStyle);
+  }
+  state.autoRecommend = false;
+  state.data.web_style = nextId;
+  if (['form-study', 'editorial-index', 'field-forum'].includes(nextId)) {
+    ensureWebDesignObj();
+    if (state.data.calendar_ics === undefined) state.data.calendar_ics = true;
+  }
+  state.lastZipAudit = null;
+  saveNow();
+  renderNav();
+  renderTab();
+  refreshPreview();
+  refreshCheck();
+  if (labelForToast) toast(`"${labelForToast}" 시안을 선택했습니다. 입력한 원고는 그대로 유지됩니다.`);
+}
+
+function scheduleMiniPreviews(frameMap) {
+  if (!E.isReady() || !state.data) return;
+  const mSeq = ++state.miniSeq;
+  const curStyle = (state.data && state.data.web_style) || 'default';
+  const snapJson = JSON.stringify(state.data);
+  const order = PRIMARY_COMPOSITIONS.map((c) => c.id).sort((a, b) => (a === curStyle ? -1 : b === curStyle ? 1 : 0));
+
+  order.forEach((styleId, idx) => {
+    const delayMs = idx === 0 ? 0 : (140 * idx);
+    setTimeout(async () => {
+      if (mSeq !== state.miniSeq || !E.isReady()) return;
+      const entry = frameMap[styleId];
+      if (!entry || !entry.frame || !entry.frame.isConnected) return;
+      try {
+        const html = await E.call('preview', snapJson, styleId, true);
+        if (mSeq !== state.miniSeq || !entry.frame.isConnected) return;
+        entry.frame.srcdoc = html;
+        if (entry.status) entry.status.textContent = '';
+      } catch (e) {
+        if (mSeq === state.miniSeq && entry.status) entry.status.textContent = '미리보기 대기 중';
+      }
+    }, delayMs);
+  });
+}
+
+function renderUnifiedDesignPicker(isFullMode) {
+  const d = state.data || {};
+  const curStyle = d.web_style || 'default';
+  const rec = recommendWebStyleLocal(d);
+  state.recInfo = rec;
+  const recMeta = PRIMARY_COMPOSITIONS.find((c) => c.id === rec.style) || PRIMARY_COMPOSITIONS[0];
+  const isNew3 = PRIMARY_COMPOSITIONS.some((c) => c.id === curStyle);
+  const isLegacy7 = LEGACY_WEB_SAMPLE_IDS.includes(curStyle);
+
+  const wrap = h('div', { class: 'design-unified' });
+
+  // 1) 한 문장 추천 이유 + 되돌리기 막대
+  wrap.appendChild(h('div', { class: 'rec-banner' }, [
+    h('div', { class: 'rec-banner-copy' }, [
+      h('div', { class: 'rec-banner-top' }, [
+        h('span', { class: 'badge ok', style: 'margin-left:0', text: `추천 시안 · ${recMeta.code}. ${recMeta.title}` }),
+        state.autoRecommend
+          ? h('span', { class: 'rec-lock-note', text: '입력 내용에 맞춰 자동 추천됨 (시안을 누르면 고정됩니다)' })
+          : (curStyle !== rec.style
+              ? h('button', { type: 'button', class: 'mini', text: `추천안(${recMeta.title}) 보기`, onclick: () => selectWebStyle(rec.style, recMeta.title) })
+              : h('span', { class: 'rec-lock-note', text: '현재 선택됨' })),
+      ]),
+      h('p', { class: 'rec-reason', text: rec.reason }),
+    ]),
+    state.designUndo ? h('button', {
+      type: 'button',
+      class: 'btn-sm ghost',
+      text: '되돌리기',
+      title: '직전 시안 및 디자인 설정으로 되돌립니다',
+      onclick: undoDesignChange,
+    }) : null,
+  ]));
+
+  // 2) 같은 원고로 만든 작은 화면 세 개 (선택되지 않은 두 개는 지연 생성 + 비동기 순서 보호 + 실제 신청 차단)
+  const frameMap = {};
+  const cardsGrid = h('div', { class: 'mini-compare-grid' }, PRIMARY_COMPOSITIONS.map((comp) => {
+    const on = curStyle === comp.id;
+    const isRec = rec.style === comp.id;
+    const frame = h('iframe', {
+      class: 'mini-pv-frame',
+      title: `${comp.title} 작은 미리보기`,
+      sandbox: 'allow-scripts',
+      tabindex: '-1',
+    });
+    const status = h('span', { class: 'mini-pv-loading', text: E.isReady() ? '그리는 중…' : '엔진 준비 후 표시' });
+    frameMap[comp.id] = { frame, status };
+
+    return h('div', { class: 'mini-pv-card' + (on ? ' on' : '') }, [
+      h('div', { class: 'mini-pv-head' }, [
+        h('div', {}, [
+          h('span', { class: 'mini-pv-code', text: `${comp.code}. ${comp.title}` }),
+          isRec ? h('span', { class: 'mini-pv-rec', text: '추천' }) : null,
+        ]),
+        h('span', { class: 'sw' }, comp.swatch.map((c) => h('i', { style: `background:${c}` }))),
+      ]),
+      h('div', { class: 'mini-pv-sub', text: comp.sub }),
+      h('div', { class: 'mini-pv-viewport', onclick: () => selectWebStyle(comp.id, comp.title) }, [
+        frame,
+        status,
+      ]),
+      h('p', { class: 'mini-pv-desc', text: comp.desc }),
+      h('button', {
+        type: 'button',
+        class: 'btn-sm' + (on ? '' : ' ghost'),
+        'aria-pressed': on ? 'true' : 'false',
+        style: 'width:100%',
+        text: on ? '✓ 현재 적용된 시안 (우측 큰 화면)' : `${comp.title} 시안으로 보기`,
+        onclick: () => selectWebStyle(comp.id, comp.title),
+      }),
+    ]);
+  }));
+  wrap.appendChild(cardsGrid);
+  setTimeout(() => scheduleMiniPreviews(frameMap), 0);
+
+  // 3) 가까운 조정 도구: 사진 · 로고 · 강조색 · 초점(및 작도) · 되돌리기 (7종 미지원 옵션은 이유와 전환 버튼 안내)
+  if (isLegacy7) {
+    const curLegacy = LEGACY_SAMPLE_META.find((m) => m.id === curStyle);
+    wrap.appendChild(h('div', { class: 'box', style: 'border-color:#f59e0b;background:#fffbeb;margin-top:18px' }, [
+      h('h3', { text: `현재 "${curLegacy ? curLegacy.title : curStyle}" 레이아웃이 선택되어 있습니다` }),
+      h('p', { class: 'f-help', style: 'color:#78350f;margin-top:4px', text: '이 기존 샘플 레이아웃은 고정 팔레트와 고정 헤더 구조로 제작되어 있어 대표 사진(hero), 기관 로고(logo), 강조색 변경이 홈페이지 화면에 반영되지 않으므로 해당 옵션을 숨겼습니다(포스터 제작 시에는 그대로 보존됩니다).' }),
+      h('div', { class: 'row' }, [
+        h('button', {
+          type: 'button', class: 'btn-sm',
+          text: `추천 시안(${recMeta.code}. ${recMeta.title})으로 전환해 사진·로고·강조색 쓰기`,
+          onclick: () => selectWebStyle(rec.style, recMeta.title),
+        }),
+        h('button', {
+          type: 'button', class: 'btn-sm ghost',
+          text: '기본 4탭 표준형으로 전환',
+          onclick: () => selectWebStyle('default', '기본 4탭 표준형'),
+        }),
+        state.designUndo ? h('button', { type: 'button', class: 'btn-sm ghost', text: '되돌리기', onclick: undoDesignChange }) : null,
+      ].filter(Boolean)),
+    ]));
+    const icsOnlyBox = h('div', { class: 'form', style: 'margin-top:14px' });
+    renderFields(icsOnlyBox, [
+      { type: 'check', key: 'calendar_ics', label: '캘린더 일정 추가 파일(assets/conference.ics) 함께 생성·배포' },
+      ...(isFullMode ? [{ type: 'select', key: 'email_protection', label: '이메일 보호', options: [['captcha', '확인 숫자 입력 후 보이기 (권장)'], ['none', '그냥 보이기 (권장하지 않음)']] }] : []),
+    ], ctx());
+    wrap.appendChild(icsOnlyBox);
+  } else if (isNew3) {
+    const activeComp = PRIMARY_COMPOSITIONS.find((c) => c.id === curStyle) || PRIMARY_COMPOSITIONS[0];
+    const wd = (d.web_design && typeof d.web_design === 'object') ? d.web_design : {};
+    const curAccent = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(wd.accent || '') ? wd.accent : activeComp.defaultAccent;
+    const fp = Array.isArray(wd.focal_point) && wd.focal_point.length === 2 ? wd.focal_point : [0.5, 0.42];
+    const hasHeroPhoto = Boolean(d.hero && String(d.hero.image || '').trim());
+
+    const controlsBox = h('div', { class: 'box nearby-controls', style: 'margin-top:18px' }, [
+      h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px' }, [
+        h('h3', { style: 'margin:0', text: `${activeComp.code}. ${activeComp.title} 맞춤 조정 (사진 · 로고 · 강조색 · 초점)` }),
+        state.designUndo ? h('button', { type: 'button', class: 'mini', text: '변경 되돌리기', onclick: undoDesignChange }) : null,
+      ]),
+    ]);
+
+    // 강조색 (포스터 theme 와 분리)
+    const colorPicker = h('input', { type: 'color', class: 'f-color', value: curAccent.length === 4 ? ('#' + curAccent[1] + curAccent[1] + curAccent[2] + curAccent[2] + curAccent[3] + curAccent[3]) : curAccent });
+    const colorHex = h('input', { type: 'text', class: 'f-input f-mono f-short', style: 'max-width:140px', value: wd.accent || '', placeholder: activeComp.defaultAccent });
+    const applyAccent = (val) => {
+      pushDesignUndo('강조색');
+      const obj = ensureWebDesignObj();
+      if (!val) delete obj.accent;
+      else obj.accent = val;
+      changed(['web_design', 'accent']);
+      if ($('.mini-compare-grid')) renderTab();
+    };
+    colorPicker.addEventListener('change', () => { colorHex.value = colorPicker.value; applyAccent(colorPicker.value); });
+    colorHex.addEventListener('change', () => {
+      const v = colorHex.value.trim();
+      if (!v) { applyAccent(''); return; }
+      if (!/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(v)) { toast('#RRGGBB 형식의 색상 코드를 입력해 주세요 (예: #1747C1).', 'bad'); return; }
+      applyAccent(v);
+    });
+    controlsBox.appendChild(h('div', { class: 'field' }, [
+      h('label', { class: 'f-label', text: '강조색 (공식 지정색이 있을 때만 변경 · 비우면 시안 기본색)' }),
+      h('div', { class: 'color-row', style: 'flex-wrap:wrap' }, [
+        colorPicker,
+        colorHex,
+        wd.accent ? h('button', { type: 'button', class: 'btn-sm ghost', text: '시안 기본색으로 복원', onclick: () => applyAccent('') }) : null,
+      ].filter(Boolean)),
+      h('div', { class: 'f-help', text: '밝거나 연한 색을 넣으면 강조 면에 해당 색을 쓰고 글자는 4.5:1 이상으로 읽히도록 자동 조정합니다. 포스터 배색은 따로 유지됩니다.' }),
+    ]));
+
+    // A(연구의 형태) + 사진 없을 때: 주제별 선 작도 방식 선택 (흐름 · 연결 · 겹) 및 결 바꾸기
+    if (curStyle === 'form-study' && !hasHeroPhoto) {
+      const curMotif = ['flow', 'link', 'layer'].includes(wd.motif) ? wd.motif : 'flow';
+      const motifRow = h('div', { class: 'row', style: 'margin:6px 0' }, [
+        ['flow', '흐름 (곡률 다발)'],
+        ['link', '연결 (교차 포락선)'],
+        ['layer', '겹 (등고 단층)'],
+      ].map(([mId, mLabel]) => h('button', {
+        type: 'button',
+        class: 'btn-sm' + (curMotif === mId ? '' : ' ghost'),
+        'aria-pressed': curMotif === mId ? 'true' : 'false',
+        text: mLabel,
+        onclick: () => {
+          pushDesignUndo('선 작도');
+          const obj = ensureWebDesignObj();
+          obj.motif = mId;
+          changed(['web_design', 'motif'], { structure: true });
+        },
+      })));
+      motifRow.appendChild(h('button', {
+        type: 'button',
+        class: 'mini',
+        text: '선 각도·간격 다른 결 보기',
+        onclick: () => {
+          pushDesignUndo('선 결');
+          const obj = ensureWebDesignObj();
+          obj.seed = ((Number(obj.seed) || 27) + 19) % 997;
+          changed(['web_design', 'seed'], { structure: true });
+        },
+      }));
+      controlsBox.appendChild(h('div', { class: 'field' }, [
+        h('label', { class: 'f-label', text: '첫 화면 선 작도 방식 (원본에 저장되어 행사 날짜가 바뀌어도 그림이 유지됩니다)' }),
+        motifRow,
+      ]));
+    }
+
+    // 대표 사진 · 초점 · 로고 · ICS
+    const subFieldsBox = h('div', { class: 'form' });
+    renderFields(subFieldsBox, [
+      {
+        type: 'group', key: 'hero', label: '대표 사진 (선택 — 올리면 첫 화면 사진 영역에 맞게 배치되고, 지우면 도형/색인 구도로 돌아갑니다)', fields: [
+          { type: 'asset', key: 'image', label: '대표 사진 파일', accept: 'image/*', fixedName: 'hero', help: '저작권과 초상 이용 권한이 확인된 사진만 올리세요.' },
+          { type: 'bi', key: 'credit', label: '사진 출처 표기 (선택)' },
+        ],
+      },
+    ], ctx());
+    controlsBox.appendChild(subFieldsBox);
+
+    if (hasHeroPhoto) {
+      const fxPct = Math.round((Number(fp[0]) || 0.5) * 100);
+      const fyPct = Math.round((Number(fp[1]) || 0.42) * 100);
+      const setFocal = (nx, ny) => {
+        pushDesignUndo('사진 초점');
+        const obj = ensureWebDesignObj();
+        obj.focal_point = [Math.round(nx * 100) / 100, Math.round(ny * 100) / 100];
+        changed(['web_design', 'focal_point'], { structure: true });
+      };
+      const xRange = h('input', { type: 'range', min: '0', max: '100', value: String(fxPct) });
+      const yRange = h('input', { type: 'range', min: '0', max: '100', value: String(fyPct) });
+      xRange.addEventListener('change', () => setFocal(Number(xRange.value) / 100, Number(yRange.value) / 100));
+      yRange.addEventListener('change', () => setFocal(Number(xRange.value) / 100, Number(yRange.value) / 100));
+
+      controlsBox.appendChild(h('div', { class: 'field focal-box' }, [
+        h('label', { class: 'f-label', text: `대표 사진 초점 위치 (현재 가로 ${fxPct}% · 세로 ${fyPct}% — 인물 얼굴이 잘리지 않게 조정)` }),
+        h('div', { class: 'row', style: 'margin:6px 0' }, [
+          h('button', { type: 'button', class: 'mini', text: '위쪽 (인물 얼굴 보존)', onclick: () => setFocal(0.5, 0.22) }),
+          h('button', { type: 'button', class: 'mini', text: '가운데 (기본)', onclick: () => setFocal(0.5, 0.45) }),
+          h('button', { type: 'button', class: 'mini', text: '아래쪽 (건물·전경)', onclick: () => setFocal(0.5, 0.72) }),
+        ]),
+        h('div', { class: 'grid2', style: 'margin-top:6px' }, [
+          h('label', { style: 'font-size:0.85rem;display:flex;align-items:center;gap:8px' }, ['가로 ', xRange]),
+          h('label', { style: 'font-size:0.85rem;display:flex;align-items:center;gap:8px' }, ['세로 ', yRange]),
+        ]),
+      ]));
+    }
+
+    const logoIcsBox = h('div', { class: 'form' });
+    renderFields(logoIcsBox, [
+      {
+        type: 'group', key: 'logo', label: '기관 로고 (선택 — 상단 왼쪽, 사용 권한이 확인된 로고만)', collapsible: !isFullMode, fields: [
+          { type: 'asset', key: 'src', label: '공식 로고 파일', accept: 'image/*', fixedName: 'logo' },
+          { type: 'bi', key: 'alt', label: '로고 대체 텍스트 (화면 낭독용)', placeholder: '주최 기관명' },
+          ...(isFullMode ? [{ type: 'check', key: 'hide_text', label: '로고만 보이고 짧은 행사명 글자는 숨기기' }] : []),
+        ],
+      },
+      { type: 'check', key: 'calendar_ics', label: '캘린더 일정 추가 파일(assets/conference.ics) 함께 생성·배포' },
+      ...(isFullMode ? [{ type: 'select', key: 'email_protection', label: '이메일 보호', options: [['captcha', '확인 숫자 입력 후 보이기 (권장)'], ['none', '그냥 보이기 (권장하지 않음)']] }] : []),
+    ], ctx());
+    controlsBox.appendChild(logoIcsBox);
+    wrap.appendChild(controlsBox);
+  } else {
+    // default (기존 기본 4탭 표준형)
+    const defBox = h('div', { class: 'box', style: 'margin-top:18px' }, [
+      h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px' }, [
+        h('h3', { style: 'margin:0', text: '기본 4탭 표준형 설정 (대표 사진 · 로고 · 배색 프리셋)' }),
+        state.designUndo ? h('button', { type: 'button', class: 'mini', text: '변경 되돌리기', onclick: undoDesignChange }) : null,
+      ]),
+    ]);
+    const defFields = h('div', { class: 'form' });
+    renderFields(defFields, [
+      {
+        type: 'group', key: 'hero', label: '대표 사진 (첫 화면 배경)', fields: [
+          { type: 'asset', key: 'image', label: '사진', accept: 'image/*', fixedName: 'hero' },
+          { type: 'bi', key: 'credit', label: '사진 출처' },
+        ],
+      },
+      {
+        type: 'group', key: 'logo', label: '기관 로고 (상단 왼쪽)', fields: [
+          { type: 'asset', key: 'src', label: '로고 파일', accept: 'image/*', fixedName: 'logo', help: '사용 권한이 있는 파일만 올리세요.' },
+          { type: 'bi', key: 'alt', label: '로고 설명 (화면 낭독용)' },
+          { type: 'check', key: 'hide_text', label: '로고만 보이고 글자는 숨기기' },
+        ],
+      },
+      { type: 'theme', key: 'theme', label: '보조 배색 프리셋 (기본 4탭형 및 기본 포스터용)' },
+      { type: 'check', key: 'calendar_ics', label: '캘린더 일정 추가 파일(assets/conference.ics) 함께 생성·배포' },
+      ...(isFullMode ? [{ type: 'select', key: 'email_protection', label: '이메일 보호', options: [['captcha', '확인 숫자 입력 후 보이기 (권장)'], ['none', '그냥 보이기 (권장하지 않음)']] }] : []),
+    ], ctx());
+    defBox.appendChild(defFields);
+    wrap.appendChild(defBox);
+    if (isFullMode) wrap.appendChild(aiThemeBox());
+  }
+
+  // 4) 기존 기본형 · 완성형 샘플 7종 (기존 행사 호환 및 고급 선택)
+  const legacyOpen = !isNew3;
+  const legacyCards = LEGACY_SAMPLE_META.map((m) => {
     const on = curStyle === m.id;
     return h('button', {
       type: 'button',
       class: 'theme-card' + (on ? ' on' : ''),
       'aria-pressed': on ? 'true' : 'false',
-      style: 'text-align:left;padding:12px;display:flex;flex-direction:column;gap:6px;min-height:112px;',
-      onclick: () => {
-        state.data.web_style = m.id;
-        if (m.id !== 'default' && state.data.calendar_ics === undefined) state.data.calendar_ics = true;
-        saveNow();
-        renderNav(); renderTab();
-        refreshPreview(); refreshCheck();
-        toast(`"${m.title}" 레이아웃을 적용했습니다. 입력하신 행사 정보는 그대로 유지됩니다.`);
-      },
+      style: 'text-align:left;padding:12px;display:flex;flex-direction:column;gap:5px;min-height:98px;',
+      onclick: () => selectWebStyle(m.id, m.title),
     }, [
       h('div', { style: 'display:flex;justify-content:space-between;align-items:center;width:100%;gap:6px' }, [
         h('span', { class: 'ts', style: 'font-weight:700', text: m.tag }),
         h('span', { class: 'sw' }, m.swatch.map((c) => h('i', { style: `background:${c}` }))),
       ]),
-      h('b', { style: 'font-size:0.95rem;color:#111827', text: m.title + (on ? ' ✓' : '') }),
-      h('span', { style: 'font-size:0.81rem;color:#4b5563;line-height:1.4', text: m.desc }),
+      h('b', { style: 'font-size:0.9rem;color:#111827', text: m.title + (on ? ' ✓' : '') }),
+      h('span', { style: 'font-size:0.79rem;color:#4b5563;line-height:1.38', text: m.desc }),
     ]);
   });
-  return h('div', { class: 'box', style: 'margin-bottom:16px' }, [
-    h('h3', { text: '완성형 학회 홈페이지 샘플 선택 (클릭 즉시 우측 미리보기 반영)' }),
-    h('p', { class: 'f-help', text: '단과대학 색상만 바꾸는 대신 실제 학회 홈페이지 수준의 7가지 완성형 조판 샘플 중 마음에 드는 것을 고르세요. 샘플을 바꿔도 입력한 행사명·일정·연사 데이터는 절대 덮어써지지 않습니다.' }),
-    h('div', { class: 'theme-grid', style: 'grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin-top:10px' }, cards),
+  wrap.appendChild(h('details', { class: 'f-group f-collapse', open: legacyOpen, style: 'margin-top:18px' }, [
+    h('summary', { class: 'f-collapse-sum' }, [
+      h('span', { class: 'f-collapse-title', text: '기존 기본형(4탭) 및 이전 샘플 레이아웃 7종 열기 (기존 행사 호환 · 고급)' }),
+      h('span', { class: 'f-collapse-hint', text: legacyOpen ? '현재 사용 중' : '펼치기' }),
+    ]),
+    h('div', { class: 'f-collapse-body' }, [
+      h('p', { class: 'f-help', style: 'margin-top:0', text: '예전에 만든 행사 파일을 그대로 이어서 편집하거나 4탭 분리형·특수 컨벤션 샘플이 필요할 때 선택합니다. 전환해도 원고는 보존되며 언제든 되돌릴 수 있습니다.' }),
+      h('div', { class: 'theme-grid', style: 'grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;margin-bottom:12px' }, legacyCards),
+    ]),
+  ]));
+
+  return wrap;
+}
+
+function siteUrlToolsBar() {
+  const cur = state.data || {};
+  const u = String(cur.site_url || '').trim();
+  return h('div', { class: 'row', style: 'margin:-8px 0 18px' }, [
+    h('button', {
+      type: 'button', class: 'btn-sm ghost', text: '공개 홈페이지 주소 복사',
+      onclick: async () => {
+        const val = String((state.data && state.data.site_url) || '').trim();
+        if (!val) return toast('먼저 "공개된 홈페이지 주소" 칸에 주소를 입력해 주세요.', 'bad');
+        try { await navigator.clipboard.writeText(val); toast('공개 홈페이지 주소를 복사했습니다.'); }
+        catch (e) { toast('브라우저 복사 권한을 확인해 주세요.', 'bad'); }
+      },
+    }),
+    h('button', {
+      type: 'button', class: 'btn-sm ghost', text: '공개 주소 새 창에서 열기 ↗',
+      disabled: !/^https?:\/\//i.test(u) ? true : null,
+      onclick: () => {
+        const val = String((state.data && state.data.site_url) || '').trim();
+        if (!/^https?:\/\//i.test(val)) return toast('http:// 또는 https:// 로 시작하는 공개 주소를 입력해 주세요.', 'bad');
+        window.open(val, '_blank', 'noopener');
+      },
+    }),
+    h('a', {
+      class: 'btn-sm ghost',
+      href: 'docs/manual-github-pages.html',
+      target: '_blank',
+      rel: 'noopener',
+      text: 'GitHub Pages 운영 매뉴얼 ↗',
+    }),
   ]);
 }
 
@@ -398,7 +899,23 @@ function ctx() {
   return { root: () => state.data, mode: state.mode, openSet: state.openSet, themes: state.themes, changed };
 }
 function changed(path, opts) {
-  if (Array.isArray(path) && path.length) syncPreviewForPath(path.join('.'));
+  state.lastZipAudit = null;
+  if (state.autoRecommend) {
+    const prevStyle = state.data && state.data.web_style;
+    applyAutoRecommendation(state.data);
+    if (prevStyle !== (state.data && state.data.web_style) && ['wiz-theme', 'design'].includes(state.tab)) {
+      opts = Object.assign({}, opts, { structure: true });
+    }
+  } else {
+    state.recInfo = recommendWebStyleLocal(state.data);
+  }
+  if (Array.isArray(path) && path.length) {
+    const joined = path.join('.');
+    syncPreviewForPath(joined);
+    if (joined === 'site_url' && state.tab === 'basic') {
+      opts = Object.assign({}, opts, { structure: true });
+    }
+  }
   saveDraft();
   refreshQuickPillBar();
   schedulePreview(); scheduleCheck();
@@ -407,6 +924,8 @@ function changed(path, opts) {
 }
 function onPasteApplied(kind, msg) {
   state.openSet.add(kind === 'speakers' ? 'speakers.0' : 'program.0');
+  state.lastZipAudit = null;
+  if (state.autoRecommend) applyAutoRecommendation(state.data);
   saveNow();
   renderNav(); renderTab();
   navigatePreview('#program');
@@ -428,11 +947,9 @@ function renderTab() {
       h('h2', { class: 'panel-title', text: `${tab.step}. ${tab.title}` }),
       tab.lead ? h('p', { class: 'lead', text: tab.lead }) : null,
     ]));
-    if (tab.id === 'wiz-theme') panel.appendChild(designSpecBanner());
     if (tab.customTop && CUSTOM[tab.customTop]) panel.appendChild(CUSTOM[tab.customTop]());
   } else {
     panel.appendChild(h('h2', { class: 'panel-title', text: tab.title }));
-    if (tab.id === 'design') panel.appendChild(designSpecBanner());
     if (tab.id === 'program') {
       panel.appendChild(scheduleDateBar());
       panel.appendChild(renderPasteHelper({ mode: 'program', getRoot: () => state.data, onApplied: onPasteApplied, toast }));
@@ -442,8 +959,12 @@ function renderTab() {
     }
     if (tab.id === 'poster') panel.appendChild(urlBox('poster')); // 홈페이지 주소로 샘플 포스터 — 탭 맨 위
   }
-  if (tab.fields) { const box = h('div', { class: 'form' }); renderFields(box, tab.fields, ctx()); panel.appendChild(box); }
-  if (tab.id === 'design') panel.appendChild(aiThemeBox()); // AI 배색·첫 화면 그림 제안
+  if (tab.fields) {
+    const box = h('div', { class: 'form' });
+    renderFields(box, tab.fields, ctx());
+    panel.appendChild(box);
+    if (tab.id === 'basic') panel.appendChild(siteUrlToolsBar());
+  }
   if (tab.custom && CUSTOM[tab.custom]) panel.appendChild(CUSTOM[tab.custom]());
   const i = list.indexOf(tab);
   const navRow = h('div', { class: 'step-nav' });
@@ -523,12 +1044,46 @@ const scheduleCheck = debounce(() => refreshCheck(), 700);
 let lastHtml = '';
 async function refreshPreview() {
   if (!E.isReady()) return;
+  const reqSeq = ++state.previewSeq;
   try {
-    lastHtml = await E.call('preview', JSON.stringify(state.data));
+    const html = await E.call('preview', JSON.stringify(state.data));
+    if (reqSeq !== state.previewSeq) return; // 오래된 비동기 결과가 최신 화면을 덮지 않도록 차단
+    lastHtml = html;
     $('#preview-frame').srcdoc = withPreviewBridge(lastHtml, state.previewHash);
     syncPreviewButtons();
     $('#preview-msg').textContent = '';
-  } catch (e) { $('#preview-msg').textContent = '미리보기를 만들지 못했습니다: ' + e.message; }
+    if (['wiz-theme', 'design'].includes(state.tab)) {
+      const activeMini = document.querySelector('.mini-pv-card.on .mini-pv-frame');
+      if (activeMini) {
+        activeMini.srcdoc = html.replace('data-embedded-only', 'data-embedded-only data-compare-preview');
+      }
+    }
+  } catch (e) {
+    if (reqSeq === state.previewSeq) $('#preview-msg').textContent = '미리보기를 만들지 못했습니다: ' + e.message;
+  }
+}
+
+async function refreshZipAudit(silent = false) {
+  if (!E.isReady() || state.zipAuditLoading) return;
+  await refreshCheck();
+  if (state.check && state.check.errors.length) {
+    if (!silent) toast('먼저 필수 보완 항목을 채우면 실제 ZIP 포함 파일 목록을 확인할 수 있습니다.', 'bad');
+    return;
+  }
+  state.zipAuditLoading = true;
+  try {
+    state.lastZipAudit = await E.callJson('audit_zip', JSON.stringify(state.data));
+    if (['wiz-finish', 'export', 'deploy'].includes(state.tab)) {
+      const p = $('#panel');
+      const top = p ? p.scrollTop : 0;
+      renderTab();
+      if (p) p.scrollTop = top;
+    }
+  } catch (e) {
+    if (!silent) toast('ZIP 파일 목록을 미리 계산하지 못했습니다: ' + e.message, 'bad');
+  } finally {
+    state.zipAuditLoading = false;
+  }
 }
 function openPreviewWindow() {
   if (!lastHtml) return toast('미리보기가 아직 없습니다.');
@@ -605,7 +1160,10 @@ function downloadOriginal() {
 async function startNew() {
   if (!confirm('지금 내용을 지우고 새로 시작할까요? (먼저 "원본 저장"을 해 두면 나중에 다시 불러올 수 있습니다)')) return;
   await E.clearAssets();
-  setData(await freshData(), '새 행사를 시작합니다. "기본 정보"부터 채우세요.');
+  const d = await freshData();
+  state.autoRecommend = true;
+  applyAutoRecommendation(d);
+  setData(d, '새 행사를 시작합니다. 입력하시는 제목과 일정에 맞춰 시안을 추천합니다.', { keepAutoRecommend: true });
 }
 async function startExample() {
   if (!confirm('예시 행사(가상 데이터)로 바꿀까요? 지금 내용은 사라집니다.')) return;
@@ -1056,6 +1614,7 @@ const CUSTOM = {
         h('button', { type: 'button', class: 'btn-sm ghost', text: '예시 채워 보기', onclick: startExample }),
         h('button', { type: 'button', class: 'btn-sm ghost', text: '보관 파일 열기', onclick: () => file.click() }),
         h('button', { type: 'button', class: 'btn-sm ghost', text: '빈 양식으로 초기화', onclick: startNew }),
+        h('a', { class: 'btn-sm ghost', href: 'docs/manual-github-pages.html', target: '_blank', rel: 'noopener', text: '운영 매뉴얼 ↗' }),
         file,
       ]),
     ]));
@@ -1078,14 +1637,11 @@ const CUSTOM = {
   },
 
   wizTheme() {
-    const det = h('details', { class: 'f-group f-collapse' }, [
-      h('summary', { class: 'f-collapse-sum' }, [
-        h('span', { class: 'f-collapse-title', text: 'AI로 맞춤 배색·첫 화면 그림 추천받기 (선택 · API 키 필요)' }),
-        h('span', { class: 'f-collapse-hint', text: '펼치기' }),
-      ]),
-      h('div', { class: 'f-collapse-body' }, [aiThemeBox()]),
-    ]);
-    return det;
+    return renderUnifiedDesignPicker(false);
+  },
+
+  designFull() {
+    return renderUnifiedDesignPicker(true);
   },
 
   wizFinish() {
@@ -1141,7 +1697,10 @@ const CUSTOM = {
       getRoot: () => state.data,
       onChanged: changed,
       downloadZip,
+      downloadHandover,
       downloadOriginal,
+      getZipAudit: () => state.lastZipAudit,
+      refreshZipAudit: () => refreshZipAudit(false),
       toast,
     }));
 
@@ -1180,8 +1739,13 @@ const CUSTOM = {
     ]));
     box.appendChild(aiPanel());
     box.appendChild(h('div', { class: 'tips' }, [
-      h('h3', { text: '다른 방법' }),
-      h('p', {}, ['ChatGPT Edu·Claude·Codex 에 스킬을 올려 대화로 만들 수도 있습니다. 거기서 받은 conference.json 을 위 "불러오기"로 열면 이어서 고칠 수 있습니다. → ', h('a', { href: REPO, target: '_blank', rel: 'noopener', text: '스킬 저장소' })]),
+      h('h3', { text: '운영 매뉴얼 및 다른 제작 방법' }),
+      h('p', {}, [
+        '첫 게시부터 강의실 변경·장애 복구·담당자 인수인계까지 단계별 안내는 ',
+        h('a', { href: 'docs/manual-github-pages.html', target: '_blank', rel: 'noopener', text: 'GitHub Pages 운영 매뉴얼 (새 창) ↗' }),
+        ' 에서 확인하세요. ChatGPT·Claude·Codex 에 스킬을 올려 만든 conference.json 도 위 "불러오기"로 이어서 편집할 수 있습니다. → ',
+        h('a', { href: REPO, target: '_blank', rel: 'noopener', text: '저장소' }),
+      ]),
     ]));
     return box;
   },
@@ -1314,7 +1878,10 @@ const CUSTOM = {
       getRoot: () => state.data,
       onChanged: changed,
       downloadZip,
+      downloadHandover,
       downloadOriginal,
+      getZipAudit: () => state.lastZipAudit,
+      refreshZipAudit: () => refreshZipAudit(false),
       toast,
     }));
     box.appendChild(renderPrepChecklist({
@@ -1345,7 +1912,7 @@ function wizStepForPath(p) {
   if (/^venue\.(name|room|address|map_query|directions|routes)/.test(p)) return 'wiz-basic';
   if (/^registration\.(status|deadline|fee|form_url|note)$/.test(p)) return 'wiz-basic';
   if (p.startsWith('speakers') || p.startsWith('program')) return 'wiz-schedule';
-  if (p === 'theme' || p.startsWith('hero') || p === 'logo.src' || p === 'logo.alt') return 'wiz-theme';
+  if (p === 'theme' || p === 'web_style' || p.startsWith('web_design') || p.startsWith('hero') || p === 'logo.src' || p === 'logo.alt') return 'wiz-theme';
   if (p.startsWith('published_poster') || p.startsWith('abstract_book') || p === 'site_url') return 'wiz-finish';
   return null;
 }
@@ -1355,7 +1922,7 @@ function fullTabForPath(p) {
   if (p.startsWith('speakers') || p.startsWith('abstract_book')) return 'speakers';
   if (p.startsWith('committees') || p.startsWith('contact')) return 'people';
   if (p.startsWith('registration') || p.startsWith('participants')) return 'registration';
-  if (p === 'theme' || p.startsWith('hero') || p.startsWith('logo') || p === 'email_protection') return 'design';
+  if (p === 'theme' || p === 'web_style' || p.startsWith('web_design') || p.startsWith('hero') || p.startsWith('logo') || p === 'email_protection') return 'design';
   if (p.startsWith('notices') || p.startsWith('downloads') || p.startsWith('gallery') || p.startsWith('sponsors') || p === 'accommodation' || p.startsWith('footer')) return 'more';
   if (p.startsWith('poster') || p.startsWith('published_poster')) return 'poster';
   return 'basic';
@@ -1666,22 +2233,37 @@ function guardBase(s) {
 }
 function renderExportSeparatedCards() {
   const audit = state.lastZipAudit;
-  return h('div', { class: 'export-cards' }, [
+  if (!audit && E.isReady() && !state.zipAuditLoading && state.check && !state.check.errors.length) {
+    setTimeout(() => refreshZipAudit(true), 0);
+  }
+  return h('div', { class: 'export-cards', id: 'export-cards-box' }, [
     h('div', { class: 'box' }, [
-      h('h3', { text: '① [홈페이지 게시용 ZIP] (공개 GitHub 업로드 전용)' }),
-      h('p', { text: 'index.html, 공개용 conference.json(이메일 수집 방지 난독화 · _todo 내부 메모 0건 · 사진 GPS/EXIF 자동 제거), 참조된 assets/ 파일만 담깁니다. GitHub 파일당 25 MiB · 웹 업로드 100개 한도와 대소문자 불일치를 사전 점검합니다.' }),
-      audit ? h('div', { class: 'msg ' + (audit.ok ? 'ok' : 'bad'), style: 'margin-bottom:10px' }, [
-        h('b', { text: audit.ok ? `사전 감사 통과: 총 ${audit.file_count}개 파일 (${(audit.total_bytes / 1024).toFixed(1)} KB)` : '사전 감사 보류' }),
-        h('div', { style: 'font-size:0.82rem;margin-top:4px', text: (audit.files || []).map((f) => `${f.path} (${(f.bytes / 1024).toFixed(1)}KB)`).slice(0, 8).join(', ') + ((audit.files || []).length > 8 ? ' …' : '') }),
-      ]) : null,
-      h('button', { type: 'button', class: 'btn', text: '홈페이지 게시용 ZIP 받기', onclick: downloadZip }),
+      h('h3', { text: '① 홈페이지 게시용 ZIP (공개 GitHub 저장소 업로드 전용)' }),
+      h('p', { text: 'index.html, 공개용 conference.json(이메일 난독화 · 내부 메모 제외), .nojekyll, 허용된 assets 파일만 담깁니다. 파일 이름만으로 안전을 확정하지 말고 아래 실제 포함 파일 목록을 먼저 확인하세요.' }),
+      audit ? h('div', { class: 'msg ' + (audit.ok ? 'ok-box' : 'bad'), style: 'margin-bottom:12px' }, [
+        h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap' }, [
+          h('b', { text: audit.ok ? `내려받기 전 실제 포함 파일 ${audit.file_count}개 (${(audit.total_bytes / 1024).toFixed(1)} KB)` : '공개 배포 사전 점검 보류' }),
+          h('button', { type: 'button', class: 'mini', text: '목록 새로고침', onclick: () => refreshZipAudit(false) }),
+        ]),
+        ...(audit.errors || []).map((err) => h('div', { style: 'margin-top:4px;font-weight:600', text: '• ' + err })),
+        h('ul', { class: 'zip-file-list' }, (audit.files || []).map((f) => h('li', {}, [
+          h('code', { text: f.path }),
+          h('span', { class: 'muted', text: ` ${(f.bytes / 1024).toFixed(1)} KB` }),
+        ]))),
+      ]) : h('div', { class: 'row', style: 'margin-bottom:10px' }, [
+        h('button', { type: 'button', class: 'btn-sm ghost', text: '내려받기 전 실제 ZIP 파일 목록 확인', onclick: () => refreshZipAudit(false) }),
+      ]),
+      h('div', { class: 'row' }, [
+        h('button', { type: 'button', class: 'btn', text: '홈페이지 게시용 ZIP 받기', onclick: downloadZip }),
+        h('a', { class: 'btn-sm ghost', href: 'docs/manual-github-pages.html', target: '_blank', rel: 'noopener', text: 'GitHub Pages 운영 매뉴얼 ↗' }),
+      ]),
     ]),
     h('div', { class: 'box', style: 'border-color:#f59e0b' }, [
-      h('h3', { text: '② [내부 인수인계용 패키지] (공개 저장소 업로드 금지)' }),
-      h('p', { text: '차기 담당자를 위한 수정용 원본(internal/conference.json), 이미지·초상권 권리 확인표(ASSET_RIGHTS.json), 비밀값 없는 인수인계 안내서(HANDOVER.md: Organization 개인 계정 2인 Owner · 폼+시트 동시 이전 · 배포 4상태)가 함께 묶입니다.' }),
+      h('h3', { text: '② 내부 인수인계용 패키지 · 원본 저장 (공개 저장소 업로드 금지)' }),
+      h('p', { text: '수정에 쓸 내부 원본(internal/conference.json), 사진·초상권 권리 대장(ASSET_RIGHTS.json), 인수인계서(HANDOVER.md)가 들어 있습니다. 담당자만 접근할 수 있는 내부원본 폴더에 따로 보관하세요.' }),
       h('div', { class: 'row' }, [
         h('button', { type: 'button', class: 'btn ghost', text: '내부 인수인계용 패키지(ZIP) 받기', onclick: downloadHandover }),
-        h('button', { type: 'button', class: 'btn-sm ghost', text: '원본 JSON만 저장', onclick: downloadOriginal }),
+        h('button', { type: 'button', class: 'btn-sm ghost', text: '원본 저장 (JSON만)', onclick: downloadOriginal }),
       ]),
     ]),
   ]);

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="{{LANG}}" data-web-style="{{STYLE_ID}}" data-motif="{{MOTIF}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<meta name="description" content="{{DESCRIPTION}}">
+<meta property="og:title" content="{{TITLE}}">
+<meta property="og:description" content="{{DESCRIPTION}}">
+<meta property="og:type" content="website">
+<style>
+{{BASE_CSS}}
+{{COMP_CSS}}
+{{VARS_CSS}}
+</style>
+</head>
+<body id="top" class="comp-{{STYLE_ID}}">
+<a class="skip-link" href="#main-content">본문으로 건너뛰기 / Skip to content</a>
+
+<header class="comp-topbar" id="comp-topbar">
+  <div class="comp-wrap comp-topbar-inner">
+    <a class="comp-brand" href="#top" id="comp-brand"></a>
+    <div class="comp-topbar-right">
+      <nav class="comp-nav" id="comp-nav" aria-label="주요 구역"></nav>
+      <div class="comp-lang" role="group" id="comp-lang" aria-label="언어 선택">
+        <button type="button" class="comp-lang-btn" data-lang="ko" aria-pressed="false">한국어</button>
+        <button type="button" class="comp-lang-btn" data-lang="en" aria-pressed="false">EN</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<section class="comp-hero" id="home" aria-labelledby="hero-title">
+  <div id="comp-hero-mount"></div>
+</section>
+
+<main id="main-content" tabindex="-1">
+  <noscript>
+    <section class="comp-sec">
+      <div class="comp-wrap">
+        <h1>{{TITLE}}</h1>
+        <p>{{NOSCRIPT_INFO}}</p>
+        <p>전체 일정과 등록 안내를 보려면 브라우저의 자바스크립트를 켜 주세요. / Please enable JavaScript to view the full program.</p>
+      </div>
+    </section>
+  </noscript>
+  <div id="comp-app" aria-live="polite"></div>
+</main>
+
+<footer class="comp-footer" id="comp-footer"></footer>
+
+<script id="site-art" type="application/json">{{ART_JSON}}</script>
+<script id="site-data" type="application/json"{{DATA_ATTRS}}>{{DATA_JSON}}</script>
+<script>
+{{CORE_JS}}
+</script>
+</body>
+</html>

@@ -591,7 +591,10 @@ export function renderSheetGuide({ getRoot, onChanged, makeScript, saveFile, onJ
 }
 
 // ---------------------------------------------------------------- 3. GitHub Pages 공개·수정 내장 가이드 (docs/manual-github-pages.md 기준)
-export function renderDeployGuide({ getRoot, onChanged, downloadZip, downloadOriginal, toast }) {
+export function renderDeployGuide({
+  getRoot, onChanged, downloadZip, downloadHandover, downloadOriginal,
+  getZipAudit, refreshZipAudit, toast,
+}) {
   const data = getRoot() || {};
   const slug = data.slug || 'draft';
   let stepChecks = loadCheckMap('deploy-steps', slug);
@@ -600,25 +603,67 @@ export function renderDeployGuide({ getRoot, onChanged, downloadZip, downloadOri
   function redraw() {
     wrap.innerHTML = '';
     const cur = getRoot() || {};
-    const curSlug = cur.slug || '저장소이름';
+    const curSlug = cur.slug || 'geometry-2027';
+    const audit = getZipAudit ? getZipAudit() : null;
 
     const stepDefs = [
-      { id: 'd1', title: '1. 배포용 ZIP 내려받기 및 압축 풀기', body: '아래 버튼으로 받은 ZIP 파일의 압축을 풀어 폴더 안에 index.html, conference.json, assets 폴더가 보이는지 확인합니다(.zip 파일 통째로 올리면 동작하지 않습니다).' },
-      { id: 'd2', title: `2. GitHub 공개 저장소(${curSlug}) 만들기`, body: 'GitHub 로그인 → 오른쪽 위 ＋ → New repository → Owner 선택(학과 공용 Organization 권장) → Repository name 칸에 아래 저장소 이름 입력 → 반드시 Public(공개) 선택 → Add a README file 체크 → Create repository 클릭.' },
-      { id: 'd3', title: '3. 폴더 안쪽 파일과 assets 폴더 전체 끌어다 올리기', body: '저장소 화면의 "Add file → Upload files" 클릭 → 압축 푼 폴더를 열고 그 안의 내용물(index.html, conference.json, assets 폴더, .nojekyll)을 모두 끌어다 놓기 → 아래 Commit changes 클릭 (주의: 바깥 폴더 통째로 올리면 주소가 겹쳐 404 오류가 납니다. 한 번에 100개·파일당 25 MiB 한도).' },
-      { id: 'd4', title: '4. 저장소 Settings → Pages 에서 홈페이지 켜기', body: '저장소 상단 탭의 Settings 클릭(오른쪽 위 프로필 사진의 계정 Settings 아님) → 왼쪽 메뉴 Pages → Source에서 "Deploy from a branch" 선택 → Branch에서 main 과 /(root) 선택 → Save 클릭.' },
-      { id: 'd5', title: '5. 공개 주소 확인 후 포스터 QR 코드용 주소 붙여넣기', body: '1~3분 뒤 같은 Pages 화면을 새로고침하면 상단에 완성된 주소(Visit site)가 나타납니다. 주소를 복사해 아래 칸에 붙여 넣으면 포스터 QR 코드에 자동 반영됩니다.' },
-      { id: 'd6', title: '6. 수정용 원본 별도 보관 및 공개 화면 최종 점검', body: '수정용 원본 파일(이메일 보호 전)은 내 컴퓨터·학과 공유 폴더에 보관하고(공개 저장소 업로드 금지), 완성된 주소를 휴대폰과 PC에서 열어 한/영 전환·모바일 메뉴·등록 양식을 확인합니다.' },
+      { id: 'd1', title: '1. 내려받기 전 파일 목록 확인 후 게시용 ZIP 압축 풀기', body: '아래 실제 ZIP 포함 파일 목록을 먼저 확인한 뒤 게시용 ZIP을 받아 새 폴더에 압축을 풉니다. index.html, 공개 conference.json, .nojekyll, 필요한 assets 폴더가 있는지 눈으로 확인합니다(.zip 파일 자체나 바깥 폴더 통째로 올리면 첫 화면을 찾지 못합니다).' },
+      { id: 'd2', title: `2. 행사용 GitHub 공개 저장소(${curSlug}) 새로 만들기`, body: '제작 도구 저장소(songh2/conference-site)와 별개로 이 행사용 새 저장소를 만듭니다. GitHub 로그인 → New repository → Owner(학회·학과 Organization 권장) → Repository name 입력 → 공개 승인 행사면 Public 선택 → Add README 켜기 → Create repository.' },
+      { id: 'd3', title: '3. 압축 푼 폴더 안쪽 파일과 assets 폴더 끌어다 올리기', body: '행사용 저장소 Code 탭 → "Add file → Upload files" → 압축 푼 폴더 안의 index.html, 공개 conference.json, .nojekyll, assets 폴더를 한꺼번에 끌어다 놓기 → Commit changes (파일당 25 MiB · 한 번에 최대 100개 한도).' },
+      { id: 'd4', title: '4. 저장소 Settings → Pages 에서 홈페이지 켜기', body: '행사 저장소 상단 Settings(개인 프로필 설정 아님) → 왼쪽 Pages → Source에서 "Deploy from a branch" → Branch에서 main 과 /(root) 선택 → Save 클릭.' },
+      { id: 'd5', title: '5. Actions 배포 확인(최대 10분) 후 공개 주소 복사·새 창 열기', body: 'Actions 탭에서 Pages 배포 작업이 끝난 뒤 Settings → Pages → Visit site 주소를 확인합니다. 반영에는 최대 10분이 걸릴 수 있으니 반복 업로드 전에 배포 상태를 먼저 보세요. 확인한 주소를 아래 칸에 붙여 넣으면 포스터 안내 QR에 반영됩니다.' },
+      { id: 'd6', title: '6. 내부 원본 별도 보관 및 로그아웃 창·휴대폰 점검', body: '내부 인수인계용 ZIP과 원본 JSON은 담당자 전용 폴더에 따로 보관하고(공개 저장소 업로드 절대 금지), 로그아웃 창과 휴대폰에서 실제 참가자 주소·신청서·QR을 각각 열어 확인합니다.' },
     ];
     const doneSteps = stepDefs.filter((s) => !!stepChecks[s.id]).length;
 
     wrap.appendChild(h('div', { class: 'guide-head' }, [
       h('div', {}, [
-        h('h3', { text: '무료로 인터넷에 홈페이지 공개하기 (GitHub Pages 대화형 6단계 가이드)' }),
-        h('p', { class: 'f-help', text: '터미널 명령어 없이 웹 브라우저 클릭만으로 공개합니다. 처음 한 번 약 10분 걸리며 서버 비용이 들지 않습니다.' }),
+        h('h3', { text: 'GitHub Pages 게시 및 운영 안내 (브라우저 업로드 · 토큰 불필요)' }),
+        h('p', { class: 'f-help', text: '이 도구는 GitHub 비밀번호나 개인 액세스 토큰을 절대 입력받지 않습니다. 내려받은 게시용 파일만 행사용 저장소에 직접 올립니다.' }),
       ]),
-      h('span', { class: 'guide-count', text: `진행 ${doneSteps} / ${stepDefs.length}` }),
+      h('div', { class: 'row', style: 'margin:0' }, [
+        h('a', {
+          class: 'btn-sm ghost',
+          href: 'docs/manual-github-pages.html',
+          target: '_blank',
+          rel: 'noopener',
+          text: '운영 매뉴얼 전문 열기 ↗',
+        }),
+        h('span', { class: 'guide-count', text: `진행 ${doneSteps} / ${stepDefs.length}` }),
+      ]),
     ]));
+
+    // 내려받기 전 배포용·내부용 구분 및 실제 게시용 ZIP 파일 목록 표시 (5.7절)
+    const sepBox = h('div', { class: 'guide-callout', style: 'border:1px solid var(--line);background:#fff' }, [
+      h('div', { style: 'font-weight:700;margin-bottom:6px', text: '내려받는 세 종류의 파일 구분 — 파일 이름만으로 안전을 확정하지 마세요' }),
+      h('ul', { class: 'guide-ul', style: 'margin:0 0 10px' }, [
+        h('li', {}, [h('b', { text: '홈페이지 게시용 ZIP (*-public-homepage.zip): ' }), '공개 저장소에 올리는 유일한 묶음입니다. 이메일 난독화·내부 메모 제거·허용된 assets 파일만 포함됩니다.']),
+        h('li', {}, [h('b', { text: '내부 인수인계용 패키지 (*-INTERNAL-HANDOVER-DO-NOT-PUBLISH.zip): ' }), '내부 보관 전용입니다. 원본 JSON, 권리 대장(ASSET_RIGHTS.json), HANDOVER.md, 미동의/보관 자산이 들어 있으므로 절대 공개 저장소에 올리지 마세요.']),
+        h('li', {}, [h('b', { text: '수정용 원본 저장 (*-internal-conference.json): ' }), '내부 보관 전용입니다. 파일명이 conference.json 이어도 평문 연락처·내부 메모가 들어 있으니 게시용 ZIP 안의 공개 conference.json 과 반드시 구분하세요.']),
+      ]),
+    ]);
+
+    const auditWrap = h('div', { class: 'zip-preview-box' });
+    if (audit && Array.isArray(audit.files)) {
+      auditWrap.appendChild(h('div', { class: 'msg ' + (audit.ok ? 'ok-box' : 'bad'), style: 'margin:6px 0' }, [
+        h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap' }, [
+          h('b', { text: audit.ok ? `게시용 ZIP 실제 포함 예정 파일 ${audit.file_count}개 (${(audit.total_bytes / 1024).toFixed(1)} KB)` : `게시용 ZIP 점검 보류 (${(audit.errors || []).length}건)` }),
+          refreshZipAudit ? h('button', { type: 'button', class: 'mini', text: '파일 목록 새로고침', onclick: refreshZipAudit }) : null,
+        ]),
+        ...(audit.errors || []).map((err) => h('div', { style: 'margin-top:4px;font-weight:600', text: '• ' + err })),
+        h('ul', { class: 'zip-file-list' }, audit.files.map((f) => h('li', {}, [
+          h('code', { text: f.path }),
+          h('span', { class: 'muted', text: ` ${(f.bytes / 1024).toFixed(1)} KB` }),
+        ]))),
+      ]));
+    } else {
+      auditWrap.appendChild(h('div', { class: 'row', style: 'margin:6px 0 0' }, [
+        h('span', { class: 'f-help', style: 'margin:0', text: '필수 항목을 채우면 내려받기 전에 실제 ZIP 포함 파일 목록과 크기가 여기에 표시됩니다.' }),
+        refreshZipAudit ? h('button', { type: 'button', class: 'mini', text: '실제 ZIP 포함 파일 미리 확인', onclick: refreshZipAudit }) : null,
+      ]));
+    }
+    sepBox.appendChild(auditWrap);
+    wrap.appendChild(sepBox);
 
     const stepsList = h('div', { class: 'guide-steps' });
     for (const st of stepDefs) {
@@ -640,7 +685,7 @@ export function renderDeployGuide({ getRoot, onChanged, downloadZip, downloadOri
 
       if (st.id === 'd1' && downloadZip) {
         mainCol.appendChild(h('div', { class: 'row' }, [
-          h('button', { type: 'button', class: 'btn-sm', text: '배포용 ZIP 받기', onclick: downloadZip }),
+          h('button', { type: 'button', class: 'btn-sm', text: '홈페이지 게시용 ZIP 받기', onclick: downloadZip }),
         ]));
       }
       if (st.id === 'd2') {
@@ -659,22 +704,46 @@ export function renderDeployGuide({ getRoot, onChanged, downloadZip, downloadOri
         const siteInput = h('input', {
           type: 'url', class: 'f-input f-mono', spellcheck: 'false',
           value: cur.site_url || '',
-          placeholder: `공개된 홈페이지 주소 붙여넣기 (끝 경로: /${curSlug}/)`,
+          placeholder: `공개된 홈페이지 주소 붙여넣기 (예: .../${curSlug}/)`,
+        });
+        const openBtn = h('button', {
+          type: 'button', class: 'btn-sm ghost', text: '새 창에서 열기 ↗',
+          disabled: !/^https?:\/\//i.test(String(cur.site_url || '').trim()) ? true : null,
+          onclick: () => {
+            const u = String(siteInput.value || '').trim();
+            if (!/^https?:\/\//i.test(u)) return toast('먼저 http:// 또는 https:// 로 시작하는 공개 주소를 입력해 주세요.', 'bad');
+            window.open(u, '_blank', 'noopener');
+          },
+        });
+        const copyBtn = h('button', {
+          type: 'button', class: 'btn-sm ghost', text: '주소 복사',
+          onclick: async () => {
+            const u = String(siteInput.value || '').trim();
+            if (!u) return toast('복사할 공개 홈페이지 주소가 아직 비어 있습니다.', 'bad');
+            try { await navigator.clipboard.writeText(u); toast('공개 홈페이지 주소를 복사했습니다.'); }
+            catch (e) { siteInput.select(); toast('주소를 선택해 두었습니다. Ctrl+C(Mac은 Cmd+C)로 복사하세요.'); }
+          },
         });
         siteInput.addEventListener('input', () => {
-          setPath(cur, ['site_url'], siteInput.value.trim());
-          if (siteInput.value.trim() && !stepChecks.d5) {
+          const val = siteInput.value.trim();
+          setPath(cur, ['site_url'], val);
+          openBtn.disabled = !/^https?:\/\//i.test(val);
+          if (val && !stepChecks.d5) {
             stepChecks.d5 = true;
             saveCheckMap('deploy-steps', slug, stepChecks);
           }
           if (onChanged) onChanged(['site_url']);
         });
-        mainCol.appendChild(h('div', { class: 'guide-inline-field', 'data-path': 'site_url' }, [siteInput]));
-      }
-      if (st.id === 'd6' && downloadOriginal) {
-        mainCol.appendChild(h('div', { class: 'row' }, [
-          h('button', { type: 'button', class: 'btn-sm ghost', text: '수정용 원본 저장 (내 컴퓨터 보관용)', onclick: downloadOriginal }),
+        mainCol.appendChild(h('div', { class: 'guide-inline-field', 'data-path': 'site_url' }, [
+          siteInput,
+          h('div', { class: 'row', style: 'margin-top:8px' }, [copyBtn, openBtn]),
         ]));
+      }
+      if (st.id === 'd6') {
+        mainCol.appendChild(h('div', { class: 'row' }, [
+          downloadHandover ? h('button', { type: 'button', class: 'btn-sm ghost', text: '내부 인수인계용 패키지(ZIP) 받기', onclick: downloadHandover }) : null,
+          downloadOriginal ? h('button', { type: 'button', class: 'btn-sm ghost', text: '원본 JSON만 저장', onclick: downloadOriginal }) : null,
+        ].filter(Boolean)));
       }
 
       stepsList.appendChild(h('div', { class: 'guide-step' + (cb.checked ? ' is-done' : '') }, [cb, mainCol]));
@@ -683,23 +752,26 @@ export function renderDeployGuide({ getRoot, onChanged, downloadZip, downloadOri
 
     wrap.appendChild(h('details', { class: 'f-group f-collapse guide-trouble' }, [
       h('summary', { class: 'f-collapse-sum' }, [
-        h('span', { class: 'f-collapse-title', text: '나중에 내용 고치는 법 · 학과 조직(Organization) 계정 · 404 오류 해결' }),
+        h('span', { class: 'f-collapse-title', text: '내용 수정 · 두 사람 검토(PR) · 404 및 잘못 올린 파일 복구 요약' }),
         h('span', { class: 'f-collapse-hint', text: '펼치기' }),
       ]),
       h('div', { class: 'f-collapse-body' }, [
         h('ul', { class: 'guide-ul' }, [
-          h('li', {}, [h('b', { text: '나중에 일정·연사를 수정할 때: ' }), '이 웹 도구에서 보관해 둔 원본 conference.json을 열고(사진·PDF가 있으면 다시 올린 뒤) 내용을 고쳐 새 배포용 ZIP을 받습니다. GitHub 저장소에서 "Add file → Upload files"로 다시 끌어다 올리면 같은 이름 파일이 자동 덮어쓰기됩니다(안 바뀌어 보이면 Ctrl+F5 / Cmd+Shift+R 새로고침).']),
-          h('li', {}, [h('b', { text: '학과·연구단 GitHub Organization & 개인 계정 Owner 2인 원칙(필수 권장): ' }), '공용 아이디 하나를 돌려 쓰지 말고 무료 Organization을 만든 뒤 정·부 담당자 2인 이상을 각자의 개인 GitHub 계정으로 Organization Owner에 등록하고 각자 개별 2단계 인증(2FA)을 켜세요(공용 OTP·복구코드 위치 공유 금지).']),
-          h('li', {}, [h('b', { text: '이전 연도 저장소 이름 변경(Rename) 절대 금지: ' }), '차기 연도 행사를 열 때 작년 저장소 이름을 바꾸면 이미 인쇄·배포된 포스터 QR 코드와 공문 링크가 모두 깨집니다. 반드시 새 연도 저장소를 새로 만드세요.']),
-          h('li', {}, [h('b', { text: '배포 상태 4단계 구분 확인: ' }), '① 배포 중(1~3분 대기) · ② 확인 완료(시크릿 창 접속 및 휴대폰 QR 스캔 확인) · ③ 오류(404·대소문자 불일치·파일 누락) · ④ 오프라인 미확인(로컬 ZIP만 생성하고 아직 웹에 게시하지 않음) 중 현재 상태를 인수인계서에 기록하세요.']),
-          h('li', {}, [h('b', { text: '주소를 열었을 때 404 화면이 뜸: ' }), '① 배포 직후 1~3분 대기 전이거나, ② index.html이 저장소 맨 위가 아니라 하위 폴더 안에 들어갔거나, ③ Pages에서 main / /(root) Save가 빠진 경우입니다.']),
-          h('li', {}, [h('b', { text: '저장소 Settings에 Pages 메뉴가 안 보임: ' }), '저장소가 비공개(Private) 상태입니다. Settings → General 맨 아래 Danger Zone → Change repository visibility에서 Public으로 바꾸세요(공개 저장소에는 원본 conference.json이나 참가자 명단을 절대 올리지 마세요).']),
-          h('li', {}, [h('b', { text: '실수로 Unpublish site를 눌렀을 때: ' }), '파일은 지워지지 않았으므로 Pages 화면에서 다시 Branch main / /(root)를 고르고 Save하면 복구됩니다.']),
+          h('li', {}, [h('b', { text: '나중에 강의실·일정을 고칠 때: ' }), '직전 공개본(Code → Download ZIP)을 먼저 백업한 뒤, 내부 인수인계 ZIP을 불러와 수정하고 새 게시용 ZIP을 받아 같은 저장소에 덮어 올립니다. 새 ZIP에서 빠진 옛 파일은 GitHub에서 직접 Delete file 로 삭제해야 남지 않습니다.']),
+          h('li', {}, [h('b', { text: '학회 조직(Organization) 소유자 2인 이상 원칙: ' }), '개인 비밀번호를 돌려 쓰지 말고 학회 Organization에 주 담당·대체 담당 2인 이상을 등록하세요. 매년 새 저장소를 만들어 작년 포스터 QR이 바뀌지 않게 합니다.']),
+          h('li', {}, [h('b', { text: '게시 반영 시간 및 404 점검: ' }), 'Pages 설정 저장 후 실제 반영에는 최대 10분이 걸릴 수 있습니다. 10분 뒤에도 404가 뜨면 ① 최상위에 index.html(소문자)이 있는지, ② Settings → Pages가 main / /(root)인지, ③ Actions 탭에 실패 표시가 없는지 확인하세요.']),
+          h('li', {}, [h('b', { text: '내부 원본·비공개 사진을 잘못 올렸을 때: ' }), '즉시 Settings → Pages에서 Unpublish site로 게시를 내리고 관리자에게 알린 뒤 운영 매뉴얼 11장(민감정보 이력 제거 및 키 폐기) 절차를 따르세요.']),
+        ]),
+        h('div', { class: 'row' }, [
+          h('a', { class: 'btn-sm ghost', href: 'docs/manual-github-pages.html', target: '_blank', rel: 'noopener', text: '1~12장 전체 운영 매뉴얼 · 운영대장 · 확인표 보기 ↗' }),
         ]),
       ]),
     ]));
   }
 
+  if (refreshZipAudit && !(getZipAudit && getZipAudit())) {
+    setTimeout(() => refreshZipAudit(true), 0);
+  }
   redraw();
   return wrap;
 }

@@ -704,7 +704,14 @@ const FIELD_KO = {
   'venue.lat': '장소 위도·경도 좌표',
   'venue.campus_map.src': '캠퍼스 안내 그림',
   'venue.campus_map.caption': '캠퍼스 안내 그림 설명',
-  'hero.image': '첫 화면 배경 사진',
+  web_style: '홈페이지 디자인 시안',
+  web_design: '홈페이지 세부 조형 설정',
+  'web_design.motif': '첫 화면 선 작도 방식',
+  'web_design.seed': '첫 화면 선 결 번호',
+  'web_design.accent': '홈페이지 강조색',
+  'web_design.focal_point': '대표 사진 초점 위치',
+  'registration.timezone': '마감·종료 판정 시간대',
+  'hero.image': '첫 화면 대표 사진',
   'logo.src': '상단 기관 로고 파일',
   'logo.alt': '상단 기관 로고 설명',
   'published_poster.image': '홈 하단 포스터 이미지',
@@ -791,7 +798,7 @@ export function explainCheckItem(rawMsg) {
     return { path: 'dates.end', lang: null, label: '행사 종료일', text: '행사 종료일이 시작일보다 앞선 날짜로 되어 있습니다. 날짜를 확인해 주세요.' };
   }
   if (s.startsWith('hero.image 가 비어 있어')) {
-    return { path: 'hero.image', lang: null, label: '첫 화면 배경 사진', text: '첫 화면 배경 사진이 없어 선택한 단과대학 배색 배경이 기본으로 사용됩니다 (사진 없이 진행하셔도 됩니다).' };
+    return { path: 'hero.image', lang: null, label: '첫 화면 배경 사진', text: '첫 화면 대표 사진이 비어 있어 기본 배경으로 표시됩니다 (사진 없이 진행하셔도 됩니다).' };
   }
   if (s.startsWith('venue.lat 와 venue.lng') || s.startsWith('venue.lat/lng')) {
     return { path: 'venue.lat', lang: null, label: '장소 위도·경도 좌표', text: '장소 위도와 경도 숫자는 두 칸을 모두 채우거나 모두 비워 두어야 합니다 (건물 이름으로 지도를 띄우려면 "지도 검색어" 칸만 쓰면 됩니다).' };

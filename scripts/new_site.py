@@ -21,16 +21,16 @@ SITE_README = """# {slug}
 
 이 폴더는 학회 홈페이지 한 개의 원본입니다.
 
-- `conference.json` — 홈페이지에 표시되는 모든 내용(한/영). 이 파일만 고치면 됩니다.
-- `assets/` — 대표 사진(hero.jpg), 포스터(poster.pdf), 단체사진, 후원기관 로고 등
+- `conference.json` — 홈페이지에 표시되는 모든 내용(한/영)과 구도(`web_style`, `web_design`). 이 파일만 고치면 됩니다.
+- `assets/` — 대표 사진(hero.jpg), 포스터(poster.pdf), 단체사진, 후원기관 로고 등(공개 허용된 파일만 배포본에 포함)
 - `index.html` — 빌드 결과물. 직접 고치지 말고 아래 명령으로 다시 만듭니다.
 
 ```bash
 python3 scripts/validate.py sites/{slug}/conference.json   # 내용 검사
-python3 scripts/build.py sites/{slug} --deploy dist/{slug}  # 빌드 + 배포 폴더 생성
+python3 scripts/build.py sites/{slug} --deploy dist/{slug}  # 빌드 + 공개 허용 자산만 담은 배포 폴더 생성
 ```
 
-배포(GitHub Pages) 방법은 저장소 루트의 `references/hosting.md` 를 참고하세요.
+배포(GitHub Pages)와 수정·복구·인수인계 절차는 저장소의 `docs/manual-github-pages.md` (호스팅 비교: `references/hosting.md`)를 참고하세요.
 """
 
 

@@ -6,15 +6,27 @@
 const KIND = [['talk', '강연'], ['registration', '등록'], ['break', '휴식'], ['meal', '식사'], ['social', '만찬·친교'], ['meeting', '회의'], ['other', '기타']];
 const ROUTE_ICONS = [['subway', '지하철'], ['bus', '버스'], ['taxi', '택시'], ['plane', '공항·비행기'], ['walk', '도보'], ['pin', '기타 (위치 핀)']];
 const ROUTE_ICON_LABEL = Object.fromEntries(ROUTE_ICONS);
+export const NEW_WEB_STYLES = [
+  ['form-study', '추천 A · 연구의 형태 (시간축 · 규칙 선 작도)'],
+  ['editorial-index', '추천 B · 학술지 표지 (목차형 · 명조 표지)'],
+  ['field-forum', '추천 C · 현장 중심 (날짜 탐색 · 대표 사진)'],
+];
+
+export const LEGACY_WEB_SAMPLE_IDS = [
+  'kias-symposia', 'fomas-editorial', 'fepw-international',
+  'qisk-society', 'husnu-monograph', 'dgt-modern', 'icbbs-congress',
+];
+
 export const WEB_STYLES = [
+  ...NEW_WEB_STYLES,
   ['default', '기본 4탭 표준형 (홈·프로그램·등록·오시는 길)'],
-  ['kias-symposia', '완성형 샘플 1 · KIAS 심포지엄 다크 배너형'],
-  ['fomas-editorial', '완성형 샘플 2 · FoMAS 에디토리얼 매거진형'],
-  ['fepw-international', '완성형 샘플 3 · 국제 워크숍 스플릿 히어로형'],
-  ['qisk-society', '완성형 샘플 4 · 정기학술대회 포털·트랙형'],
-  ['husnu-monograph', '완성형 샘플 5 · 공동 심포지엄 모노그래프형'],
-  ['dgt-modern', '완성형 샘플 6 · 현대 기하·역학 테셀레이션형'],
-  ['icbbs-congress', '완성형 샘플 7 · ICBBS 국제 학술대회 컨벤션형'],
+  ['kias-symposia', '기존 샘플 1 · KIAS 심포지엄 다크 배너형'],
+  ['fomas-editorial', '기존 샘플 2 · FoMAS 에디토리얼 매거진형'],
+  ['fepw-international', '기존 샘플 3 · 국제 워크숍 스플릿 히어로형'],
+  ['qisk-society', '기존 샘플 4 · 정기학술대회 포털·트랙형'],
+  ['husnu-monograph', '기존 샘플 5 · 공동 심포지엄 모노그래프형'],
+  ['dgt-modern', '기존 샘플 6 · 현대 기하·역학 테셀레이션형'],
+  ['icbbs-congress', '기존 샘플 7 · ICBBS 국제 학술대회 컨벤션형'],
 ];
 
 export const POSTER_LAYOUTS = [
@@ -224,8 +236,9 @@ export const TABS = [
       {
         type: 'group', key: 'registration', label: '사전등록', fields: [
           { type: 'select', key: 'status', label: '접수 상태', options: [['auto', '자동 (마감일·행사일로 판단)'], ['open', '접수 중'], ['soon', '준비 중'], ['closed', '마감'], ['not_required', '별도 사전등록 없음 (현장 참석)']] },
-          { type: 'date', key: 'deadline', label: '마감일', help: '지나면 자동으로 "마감"이 표시됩니다.' },
-          { type: 'bi', key: 'deadline_display', label: '마감 표시 문구 (선택)', placeholder: '1월 31일(일) 자정' },
+          { type: 'date', key: 'deadline', label: '마감일', help: '접수 상태가 "자동"일 때 행사 시간대(기본 Asia/Seoul) 기준 해당 날짜가 지나면 마감으로 표시됩니다.' },
+          { type: 'select', key: 'timezone', label: '마감·종료 판정 시간대', options: [['Asia/Seoul', 'Asia/Seoul (한국 표준시 · 기본)'], ['UTC', 'UTC'], ['Asia/Tokyo', 'Asia/Tokyo'], ['America/New_York', 'America/New_York'], ['Europe/London', 'Europe/London']], help: '한국 행사는 Asia/Seoul 자정 경계를 기준으로 날짜를 판정합니다.' },
+          { type: 'bi', key: 'deadline_display', label: '마감 표시 문구 (선택)', placeholder: '1월 31일(일) 오후 6시', help: '화면에 보여 줄 안내 문구입니다. 특정 시각을 적어도 그 시각에 자동 실행되지는 않으며, 자동 상태 전환은 위 마감일(날짜) 기준입니다.' },
           { type: 'bi', key: 'fee', label: '등록비', placeholder: '무료 / Free' },
           { type: 'bitext', key: 'note', label: '안내 문구' },
           { type: 'text', key: 'form_url', label: '외부 신청서 링크 (구글폼 등, 선택)', placeholder: 'https://forms.gle/...' },
@@ -249,25 +262,7 @@ export const TABS = [
     ],
   },
   {
-    id: 'design', title: '디자인', icon: '⑦', fields: [
-      { type: 'select', key: 'web_style', label: '완성형 홈페이지 샘플 레이아웃 (7종 + 기본형)', options: WEB_STYLES, help: '입력한 행사 정보는 그대로 유지되며 홈페이지 전체 조판·구성만 고른 샘플로 바뀝니다.' },
-      { type: 'check', key: 'calendar_ics', label: '일정 캘린더 파일(assets/conference.ics) 함께 생성·배포' },
-      { type: 'theme', key: 'theme', label: '보조 배색 (기본 4탭형 및 포스터 테마)' },
-      {
-        type: 'group', key: 'hero', label: '대표 사진 (첫 화면 배경)', fields: [
-          { type: 'asset', key: 'image', label: '사진', accept: 'image/*', fixedName: 'hero' },
-          { type: 'bi', key: 'credit', label: '사진 출처' },
-        ],
-      },
-      {
-        type: 'group', key: 'logo', label: '기관 로고 (상단 왼쪽)', fields: [
-          { type: 'asset', key: 'src', label: '로고 파일', accept: 'image/*', fixedName: 'logo', help: '사용 권한이 있는 파일만 올리세요.' },
-          { type: 'bi', key: 'alt', label: '로고 설명 (화면 낭독용)' },
-          { type: 'check', key: 'hide_text', label: '로고만 보이고 글자는 숨기기' },
-        ],
-      },
-      { type: 'select', key: 'email_protection', label: '이메일 보호', options: [['captcha', '확인 숫자 입력 후 보이기 (권장)'], ['none', '그냥 보이기 (권장하지 않음)']] },
-    ],
+    id: 'design', title: '디자인', icon: '⑦', custom: 'designFull',
   },
   {
     id: 'more', title: '기타 항목', icon: '⑧', fields: [
@@ -448,7 +443,7 @@ export const WIZARD_STEPS = [
       {
         type: 'group', key: 'registration', label: '사전등록 안내 추가 (선택 — 마감일·등록비·외부 신청 링크)', collapsible: true, fields: [
           { type: 'select', key: 'status', label: '접수 상태', options: [['auto', '자동 (마감일·행사일로 판단)'], ['open', '접수 중'], ['soon', '준비 중'], ['closed', '마감'], ['not_required', '별도 사전등록 없음 (현장 참석)']] },
-          { type: 'date', key: 'deadline', label: '사전등록 마감일' },
+          { type: 'date', key: 'deadline', label: '사전등록 마감일', help: '접수 상태가 "자동"일 때 한국 시간(Asia/Seoul) 기준 이 날짜가 지나면 마감으로 전환됩니다.' },
           { type: 'bi', key: 'fee', label: '등록비 안내', placeholder: '무료 / Free' },
           { type: 'text', key: 'form_url', label: '외부 신청 양식 주소 (구글폼 등, 선택)', placeholder: '온라인 신청서 웹 주소', help: '외부 구글폼 대신 홈페이지 안에서 바로 접수받아 구글 시트에 자동 기록하려면 4단계(결과물·배포)의 "구글 시트 자동 접수 연결 가이드"를 이용하세요.' },
           { type: 'bitext', key: 'note', label: '등록 안내 문구 (선택)' },
@@ -525,27 +520,10 @@ export const WIZARD_STEPS = [
     id: 'wiz-theme',
     step: 3,
     icon: '3',
-    title: '샘플 디자인 선택',
-    sub: '완성형 홈페이지 7종 · 배색',
-    lead: '디자인을 몰라도 실제 학회 수준의 완성형 홈페이지 샘플 7종(또는 기본 4탭형) 중 마음에 드는 구성을 고르기만 하면 입력하신 행사 정보로 즉시 완성됩니다.',
+    title: '디자인 선택',
+    sub: '추천 시안 3종 비교 · 사진·로고',
+    lead: '방금 입력하신 제목과 일정으로 만든 세 가지 시안 중 하나를 고르세요. 다른 시안을 눌러도 입력한 원고는 그대로 남습니다.',
     custom: 'wizTheme',
-    fields: [
-      { type: 'select', key: 'web_style', label: '완성형 홈페이지 샘플 고르기 (데이터 덮어쓰기 없음)', options: WEB_STYLES, help: '샘플을 바꿔도 1·2단계에서 입력한 행사명·일시·연사 데이터는 절대 지워지지 않습니다.' },
-      { type: 'check', key: 'calendar_ics', label: '캘린더 일정 추가 파일(.ics) 자동 포함' },
-      { type: 'theme', key: 'theme', label: '보조 배색 (기본 4탭형·기본 포스터용, 선택)' },
-      {
-        type: 'group', key: 'hero', label: '첫 화면 배경 사진 (선택 — 없어도 배색만으로 깔끔하게 나옵니다)', collapsible: true, fields: [
-          { type: 'asset', key: 'image', label: '배경 사진 파일', accept: 'image/*', fixedName: 'hero', help: '직접 찍었거나 저작권·사용 권한이 확인된 사진만 올리세요.' },
-          { type: 'bi', key: 'credit', label: '사진 출처 표기 (선택)' },
-        ],
-      },
-      {
-        type: 'group', key: 'logo', label: '상단 왼쪽 기관 로고 (선택)', collapsible: true, fields: [
-          { type: 'asset', key: 'src', label: '공식 로고 파일', accept: 'image/*', fixedName: 'logo', help: '기관 공식 웹사이트가 제공하는 사용 허락된 파일만 올리세요.' },
-          { type: 'bi', key: 'alt', label: '로고 기관명 (화면 낭독용)', placeholder: '서울대학교 수리과학부' },
-        ],
-      },
-    ],
   },
   {
     id: 'wiz-finish',

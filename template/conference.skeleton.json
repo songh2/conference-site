@@ -2,6 +2,17 @@
   "slug": "SLUG",
   "lang_default": "ko",
   "email_protection": "captcha",
+  "web_style": "form-study",
+  "web_design": {
+    "version": 1,
+    "motif": "flow",
+    "seed": 27,
+    "accent": "",
+    "focal_point": [
+      0.5,
+      0.42
+    ]
+  },
   "theme": "default",
   "logo": {
     "src": "",
@@ -139,6 +150,7 @@
     "form_url": "",
     "embed": false,
     "status": "auto",
+    "timezone": "Asia/Seoul",
     "deadline": "",
     "deadline_display": {
       "ko": "",

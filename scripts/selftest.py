@@ -114,10 +114,11 @@ def main():
         import zipfile
         with zipfile.ZipFile(zip_path) as z:
             names = z.namelist()
-        web = [n for n in names if "/web/" in n]
+        web = [n for n in names if len(n.split("/")) >= 2 and n.split("/")[1] == "web"]
         ok(r.returncode == 0 and any(n.endswith("/SKILL.md") for n in names) and not any("/dist/" in n or n.endswith(".whl") for n in names)
-           and web and all("/web/opendesign/" in n for n in web),
-           f"스킬 ZIP 생성 ({len(names)}개 파일, dist·웹 도구 제외 — AI 디자인 규칙 web/opendesign/ 만 포함)")
+           and web and all("/web/opendesign/" in n for n in web)
+           and any(n.endswith("/template/web/core.js") for n in names) and any(n.endswith("/scripts/web_design.py") for n in names),
+           f"스킬 ZIP 생성 ({len(names)}개 파일, dist·웹 도구 제외 — template/web·web_design.py 및 web/opendesign/ 포함)")
 
         # 5. 공개 저장소 점검
         sites = [p.name for p in (ROOT / "sites").iterdir() if p.is_dir()]
