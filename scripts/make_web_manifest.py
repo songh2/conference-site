@@ -7,6 +7,7 @@
 scripts/·template/·themes/ 를 고친 뒤에는 이 스크립트를 다시 실행해 커밋한다.
 version 은 파일 내용으로 만든 값이라, 파일이 바뀌면 브라우저가 옛 파일을 쓰지 않는다.
 """
+import ast
 import hashlib
 import json
 import sys
@@ -17,6 +18,7 @@ OUT = ROOT / "web" / "manifest.json"
 
 FILES = [
     "scripts/build.py", "scripts/validate.py", "scripts/themes.py", "scripts/emailcodec.py",
+    "scripts/archetypes.py", "scripts/preflight.py", "scripts/ics_export.py",
     "scripts/make_poster.py", "scripts/make_abstract_book.py", "scripts/make_registration_script.py", "scripts/export_open_design.py",
     "template/index.template.html", "template/style.css", "template/app.js", "template/poster.css",
     "template/poster.js", "template/registration.gs", "template/conference.skeleton.json",
@@ -26,8 +28,34 @@ FILES = [
 EXAMPLE = "sites/example-2027"
 
 
+def _verify_pyodide_imports(files):
+    """web/bridge.py 및 포함된 scripts/*.py 가 import 하는 모든 로컬 모듈이 manifest 에 들어 있는지 검증한다."""
+    file_set = set(files)
+    missing = []
+    for rel in files:
+        if not rel.endswith(".py"):
+            continue
+        tree = ast.parse((ROOT / rel).read_text(encoding="utf-8"), filename=rel)
+        for node in ast.walk(tree):
+            mods = []
+            if isinstance(node, ast.Import):
+                mods = [a.name.split(".")[0] for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                mods = [node.module.split(".")[0]]
+            for mod in mods:
+                cand_script = f"scripts/{mod}.py"
+                cand_web = f"web/{mod}.py"
+                if (ROOT / cand_script).is_file() and cand_script not in file_set:
+                    missing.append(f"{rel} -> {cand_script}")
+                elif (ROOT / cand_web).is_file() and cand_web not in file_set:
+                    missing.append(f"{rel} -> {cand_web}")
+    if missing:
+        raise SystemExit("ERROR: Pyodide manifest(FILES)에 누락된 로컬 파이썬 모듈이 있습니다:\n  " + "\n  ".join(sorted(set(missing))))
+
+
 def build_manifest():
     files = list(FILES) + sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "themes").glob("*.json"))
+    _verify_pyodide_imports(files)
     example_assets = sorted(p.relative_to(ROOT / EXAMPLE).as_posix() for p in (ROOT / EXAMPLE / "assets").rglob("*")
                             if p.is_file() and p.name != "README.txt")
     h = hashlib.sha256()

@@ -758,6 +758,58 @@ console.log('P06_NODE_OK');
         ok("TAB_SESSION_ID" in main_js_txt and "window.addEventListener('storage'" in main_js_txt, "P0-1.4: 두 창 동시 편집 시 첫 편집 덮어쓰기 방지(revision/tabId 충돌 감지)")
         ok("3:4 크롭 미리보기" in form_js_txt and "aspect-ratio:3/4" in form_js_txt, "P0-5.2: 연사 이미지 3:4 크롭 미리보기 및 초점 위치 조정 UI 포함")
 
+        # 9. Pyodide 가상 파일시스템(/repo 격리) 완전 재현 시험 — manifest.json 에 적힌 파일만으로 bridge 전 기능 작동 검증
+        man_p = json.loads((ROOT / "web" / "manifest.json").read_text(encoding="utf-8"))
+        iso_repo = tmp / "pyodide_repo"
+        iso_work = tmp / "pyodide_work"
+        for rel in man_p["files"]:
+            dst = iso_repo / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / rel, dst)
+        segno_site = iso_work / "vendor" / "site"
+        segno_site.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(ROOT / man_p["vendor"]["segno"]) as wz:
+            wz.extractall(segno_site)
+        (iso_work / "assets").mkdir(parents=True, exist_ok=True)
+        shutil.copytree(example / "assets", iso_work / "assets", dirs_exist_ok=True)
+        iso_runner = tmp / "run_iso_pyodide.py"
+        iso_runner.write_text(
+            "import json, os, sys\n"
+            f"sys.path.insert(0, {repr(str(segno_site))})\n"
+            f"sys.path.insert(0, {repr(str(iso_repo / 'web'))})\n"
+            "import bridge\n"
+            f"ex = open({repr(str(example / 'conference.json'))}, encoding='utf-8').read()\n"
+            "d = json.loads(ex)\n"
+            "assert len(json.loads(bridge.themes_list())) >= 10\n"
+            "al = json.loads(bridge.archetypes_list())\n"
+            "assert len(al['web']) == 8 and len(al['poster']) == 7\n"
+            "assert not json.loads(bridge.check(ex))['errors']\n"
+            "for ws_item in al['web']:\n"
+            "    d['web_style'] = ws_item['id']\n"
+            "    pv = bridge.preview(json.dumps(d, ensure_ascii=False))\n"
+            "    assert '<html' in pv.lower()\n"
+            "for ps_item in al['poster']:\n"
+            "    pr = json.loads(bridge.poster(ex, ps_item['id'], 'A2', 'both', '', True))\n"
+            "    assert '@page' in pr['html']\n"
+            "pf = json.loads(bridge.poster_preflight(ex, 'minds-orbit', 'A2'))\n"
+            "assert 'status' in pf\n"
+            "assert '초록집' in json.loads(bridge.abstract_book(ex, 'ko'))['html']\n"
+            "assert 'CONFIG' in json.loads(bridge.registration_code(ex))['code']\n"
+            "assert json.loads(bridge.audit_zip(ex))['ok'] is True\n"
+            "assert len(bridge.make_zip(ex)) > 1000\n"
+            "assert len(bridge.make_handover(ex)) > 500\n"
+            "assert len(bridge.opendesign_bundle(ex, 'A3', 'ko')) > 1000\n"
+            "print('PYODIDE_ISOLATED_FS_OK')\n",
+            encoding="utf-8",
+        )
+        iso_env = {"PATH": os.environ.get("PATH", ""), "CONF_SITE_ROOT": str(iso_repo), "CONF_SITE_WORK": str(iso_work)}
+        ir = subprocess.run([sys.executable, "-I", str(iso_runner)], env=iso_env, capture_output=True, text=True)
+        ok(
+            ir.returncode == 0 and "PYODIDE_ISOLATED_FS_OK" in ir.stdout,
+            "Pyodide 가상 디스크(/repo 격리) 재현: web/manifest.json 파일만으로 bridge 전 기능(웹 8종·포스터 7종·ZIP·프리플라이트) 정상 작동"
+            + (f" — {ir.stderr}" if ir.returncode else ""),
+        )
+
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

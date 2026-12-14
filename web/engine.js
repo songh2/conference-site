@@ -95,7 +95,7 @@ export function start(onStatus) {
 
 async function boot(onStatus) {
   onStatus('도구 목록 확인 중…');
-  manifest = await (await fetch('web/manifest.json', { cache: 'no-cache' })).json();
+  manifest = await (await fetch('web/manifest.json?t=' + Date.now(), { cache: 'no-store' })).json();
   onStatus('파이썬 엔진 내려받는 중… (처음 한 번 수십 초 걸릴 수 있습니다)');
   if (!window.loadPyodide) await loadScript(PYODIDE_URL + 'pyodide.js');
   py = await window.loadPyodide({ indexURL: PYODIDE_URL });
