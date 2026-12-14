@@ -340,6 +340,12 @@ def validate(data):
     elif su and is_admin_edit_url(su):
         errors.append(f"site_url 에 편집용(/edit) 관리자 주소가 들어 있습니다 → {su!r}")
 
+    # 공개 자산 정책(초상권 명시 동의·과거 미입력 재확인·거부 사진 타 필드 중복 참조 충돌·상위 경로) 검사
+    from preflight import inspect_public_asset_policy
+    asset_policy = inspect_public_asset_policy(data)
+    errors.extend(asset_policy["errors"])
+    warnings.extend(asset_policy["warnings"])
+
     # 연사 사진·구분 (포스터에서 사용)
     for i, s in enumerate(data.get("speakers") or []):
         if s.get("photo"):

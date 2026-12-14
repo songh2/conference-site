@@ -49,28 +49,39 @@ def _loads(data_json):
     return json.loads(data_json)
 
 
-def _asset_refs(obj, found):
-    if isinstance(obj, dict):
-        for v in obj.values():
-            _asset_refs(v, found)
-    elif isinstance(obj, list):
-        for v in obj:
-            _asset_refs(v, found)
-    elif isinstance(obj, str) and obj.startswith("assets/") and ".." not in obj.split("/"):
-        found.add(obj[len("assets/"):])
-    return found
+def _internal_asset_refs(data):
+    """내부 인수인계·포스터 작업용: 스키마 필드의 안전한 로컬 assets/... 참조만 모은다 (_todo·상위 경로 제외)."""
+    refs = set()
+    for _fp, val in PF.iter_schema_asset_fields(data, include_unconsented_portraits=True):
+        norm, err = PF.normalize_local_asset_ref(val)
+        if norm and not err:
+            refs.add(norm[len("assets/"):])
+    return sorted(refs)
 
 
-def _site(data, name="site"):
-    """사용자 데이터와 자산으로 임시 사이트 폴더를 만든다. 자산은 conference.json 이 실제로 가리키는 파일만 넣는다."""
+def _public_asset_refs(data):
+    """공개 배포·미리보기용: 공개용 객체(public_data)에서 허용된 로컬 assets/... 참조만 모은다."""
+    pub, _ = B.protect_emails(data)
+    return [r[len("assets/"):] for r in PF.collect_public_asset_refs(pub, want_ics=False)]
+
+
+def _site(data, name="site", public_only=False):
+    """사용자 데이터와 자산으로 새 임시 사이트 폴더를 만든다.
+
+    public_only=True 이면 원본 → 공개용 객체 → 공개 허용 필드의 로컬 파일 참조 순서로만 복사한다."""
     site = WORK / name
     if site.exists():
         shutil.rmtree(site)
     site.mkdir(parents=True)
     (site / "conference.json").write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    for rel in sorted(_asset_refs(data, set())):
+    rels = _public_asset_refs(data) if public_only else _internal_asset_refs(data)
+    for rel in sorted(rels):
         src = ASSETS / rel
-        if src.is_file():
+        if src.exists() and not src.is_symlink() and src.is_file():
+            try:
+                src.resolve().relative_to(ASSETS.resolve())
+            except ValueError:
+                continue
             dst = site / "assets" / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
@@ -103,24 +114,29 @@ def check(data_json):
     return json.dumps({"errors": errors, "warnings": warnings}, ensure_ascii=False)
 
 
-def _inline_assets(obj):
-    """미리보기 전용: 'assets/...' 경로 문자열을 실제 파일 내용(data URI)으로 바꾼다."""
+def _inline_assets(obj, allowed_set):
+    """미리보기 전용: 공개 허용 목록(allowed_set)에 있는 'assets/...' 만 data URI 로 바꾼다."""
     if isinstance(obj, dict):
-        return {k: _inline_assets(v) for k, v in obj.items()}
+        return {k: _inline_assets(v, allowed_set) for k, v in obj.items()}
     if isinstance(obj, list):
-        return [_inline_assets(v) for v in obj]
+        return [_inline_assets(v, allowed_set) for v in obj]
     if isinstance(obj, str) and obj.startswith("assets/"):
-        p = ASSETS / obj[len("assets/"):]
-        if p.is_file():
-            mime = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
-            return f"data:{mime};base64," + base64.b64encode(p.read_bytes()).decode("ascii")
+        norm, err = PF.normalize_local_asset_ref(obj)
+        if norm and not err and norm in allowed_set:
+            p = ASSETS / norm[len("assets/"):]
+            if p.exists() and not p.is_symlink() and p.is_file():
+                mime = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+                return f"data:{mime};base64," + base64.b64encode(p.read_bytes()).decode("ascii")
     return obj
 
 
 def preview(data_json):
     """미리보기용 index.html. 검사 오류가 있어도 보이는 데까지 그린다(배포용 ZIP 은 오류가 있으면 만들지 않는다)."""
-    data = _inline_assets(_loads(data_json))
-    site = _site(data, "preview")
+    raw = _loads(data_json)
+    pub, _ = B.protect_emails(raw)
+    allowed_set = set(PF.collect_public_asset_refs(pub, want_ics=False))
+    data = _inline_assets(pub, allowed_set)
+    site = _site(data, "preview", public_only=True)
     saved = B.validate
     B.validate = lambda d: ([], [])
     try:
@@ -134,24 +150,18 @@ def preview(data_json):
 
 
 def make_zip(data_json):
-    """배포용 ZIP(bytes). index.html, 공개본 conference.json(이메일 난독화·_todo 제거), assets/, .nojekyll, README.md."""
+    """배포용 ZIP(bytes). 원본 → 공개용 객체 → 공개 허용 자산 참조 → 새 임시 폴더 → ZIP 순서로 CLI build --deploy 와 동일하게 생성."""
     data = _loads(data_json)
     errors, _w = V.validate(data)
     if errors:
         raise ValueError("검사 오류 " + str(len(errors)) + "건을 먼저 고쳐 주세요")
-    site = _site(data, "deploy-src")
-    (site / "README.md").write_text(SITE_README.format(title=_title(data)), encoding="utf-8")
+    site = _site(data, "deploy-src", public_only=True)
     out = WORK / "deploy"
     if out.exists():
         shutil.rmtree(out)
     with _quiet():
         B.build(site, out, quiet=True)
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for p in sorted(out.rglob("*")):
-            if p.is_file():
-                z.write(p, p.relative_to(out).as_posix())
-    return buf.getvalue()
+    return PF.pack_dir_to_zip_bytes(out)
 
 
 def public_json(data_json):

@@ -1172,7 +1172,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
         }}
         if (isCongress) {{
           var pFrame = h('div', {{ class: 'icbbs-portrait' }});
-          if (s.photo && s.portrait_consent !== false) {{
+          if (s.photo && s.portrait_consent === true) {{
             var fpos = s.photo_focus === 'top' ? 'center 18%' : (s.photo_focus === 'bottom' ? 'center 82%' : 'center 50%');
             pFrame.appendChild(h('img', {{ src: s.photo, alt: '', style: 'object-position:' + fpos }}));
           }} else {{
@@ -1530,7 +1530,7 @@ def build_poster_archetype(site_dir, data, layout, size, lang, theme_map, data_u
             ttl = (t1(sp.get("title")) if sp else "") or t1(it.get("title"))
             if not ttl and not sp:
                 continue
-            use_photo = sp.get("photo") if (sp and sp.get("portrait_consent") is not False) else ""
+            use_photo = sp.get("photo") if (sp and sp.get("portrait_consent") is True) else ""
             talks.append({
                 "date": d_lbl,
                 "time": str(it.get("time") or ""),
@@ -1543,7 +1543,7 @@ def build_poster_archetype(site_dir, data, layout, size, lang, theme_map, data_u
             })
     if not talks:
         for idx, sp in enumerate(speakers):
-            use_photo = sp.get("photo") if sp.get("portrait_consent") is not False else ""
+            use_photo = sp.get("photo") if sp.get("portrait_consent") is True else ""
             talks.append({
                 "date": date_txt,
                 "time": f"Session {idx + 1}",
@@ -1899,7 +1899,7 @@ def build_poster_archetype(site_dir, data, layout, size, lang, theme_map, data_u
             af = t1(s.get("affiliation"))
             tt = t1(s.get("title"))
             grp = t1(s.get("group")) or role_default
-            has_p = bool(s.get("photo") and s.get("portrait_consent") is not False)
+            has_p = bool(s.get("photo") and s.get("portrait_consent") is True)
             uri = data_uri_fn(site_dir, s.get("photo"), warnings, f"연사 사진({nm})") if has_p else _avatar_svg_data_uri(nm, "#1e3a8a")
             fpos = focus_pos(s.get("photo_focus"))
             return (

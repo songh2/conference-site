@@ -388,7 +388,12 @@ def build_poster(site_dir, layout=None, size=None, lang=None, theme=None, draft=
         if not spk:
             warnings.append("lecture 배치에는 speakers 가 1명 이상 필요합니다")
             spk = {}
-        photo = data_uri(site_dir, spk.get("photo"), warnings, "speakers.photo") if spk.get("photo") else ""
+        raw_spk_photo = spk.get("photo")
+        if raw_spk_photo and spk.get("portrait_consent") is not True:
+            warnings.append(f"연사 사진({raw_spk_photo}): 명시적 초상권 동의(portrait_consent=true)가 확인되지 않아 포스터에서 제외했습니다")
+            photo = ""
+        else:
+            photo = data_uri(site_dir, raw_spk_photo, warnings, "speakers.photo") if raw_spk_photo else ""
         talk, talk_en = T.t(spk.get("title")), T.t2(spk.get("title"))
         aff = T.t(spk.get("affiliation"))
         abstract = T.t(spk.get("abstract"))

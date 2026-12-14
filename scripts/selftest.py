@@ -274,6 +274,8 @@ def main():
     selftest_fetch_and_draft()
     print("12. 작업지시서 v2.0 (13종 아키타입·4모듈 QR·인쇄 프리플라이트·공개/인수인계 분리·P0-6)")
     selftest_work_order_v2()
+    print("13. 공개 파일 화이트리스트 파이프라인 (초상권 거부/재확인/충돌·심볼릭링크·잔여파일·CLI=브라우저 일치)")
+    selftest_public_asset_pipeline()
     print("FAILED %d" % fails if fails else "ALL PASSED")
     sys.exit(1 if fails else 0)
 
@@ -810,6 +812,156 @@ console.log('P06_NODE_OK');
             + (f" — {ir.stderr}" if ir.returncode else ""),
         )
 
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def selftest_public_asset_pipeline():
+    """작업지시서 2절·5.2절·6절(공개 안전) 회귀 시험."""
+    import copy
+    from preflight import audit_public_zip, pack_dir_to_zip_bytes
+
+    PNG_1X1 = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc`\x00\x00"
+        b"\x00\x02\x00\x01\xe5'\xde\xfc\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    tmp = Path(tempfile.mkdtemp(prefix="conf-pub-safe-"))
+    try:
+        example = ROOT / "sites" / "example-2027"
+        base = json.loads((example / "conference.json").read_text(encoding="utf-8"))
+
+        # (1) 2절 별도 재현 회귀: portrait_consent=false 사진 + 미참조 파일 + _todo 내부 경로 + 외부 심볼릭 링크
+        src = tmp / "src"
+        dist = tmp / "dist"
+        shutil.copytree(example, src)
+        (src / "assets" / "private.png").write_bytes(PNG_1X1)
+        (src / "assets" / "unused.png").write_bytes(PNG_1X1)
+        (src / "assets" / "memo-only.png").write_bytes(PNG_1X1)
+        (src / "assets" / "consented.png").write_bytes(PNG_1X1)
+        outside_secret = tmp / "outside-secret.png"
+        outside_secret.write_bytes(PNG_1X1)
+        try:
+            os.symlink(outside_secret, src / "assets" / "ext-link.png")
+            has_symlink = True
+        except OSError:
+            has_symlink = False
+
+        d = copy.deepcopy(base)
+        d["calendar_ics"] = True
+        d["_todo"] = ["내부 확인용 파일 경로 assets/memo-only.png 는 절대 나가면 안 됨"]
+        d["_internal"] = {"draft_asset": "assets/unused.png"}
+        d["speakers"][0]["photo"] = "assets/private.png"
+        d["speakers"][0]["portrait_consent"] = False
+        d["speakers"][1]["photo"] = "assets/consented.png"
+        d["speakers"][1]["portrait_consent"] = True
+        if has_symlink:
+            d["gallery"] = [{"src": "assets/ext-link.png", "caption": {"ko": "외부 링크", "en": "Ext"}}]
+        (src / "conference.json").write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        # 이전 배포 잔여 파일 및 사용자 비관리 폴더(poster/) 보존 동시 시험
+        (dist / "assets").mkdir(parents=True)
+        (dist / "assets" / "stale-from-prev.pdf").write_bytes(b"stale")
+        (dist / "poster").mkdir(parents=True)
+        (dist / "poster" / "keep-poster.txt").write_text("keep", encoding="utf-8")
+
+        build(src, dist, quiet=True)
+        dist_files = sorted(p.relative_to(dist).as_posix() for p in dist.rglob("*") if p.is_file() and p.parts[0] != "poster")
+        pub_json_txt = (dist / "conference.json").read_text(encoding="utf-8")
+        pub_html_txt = (dist / "index.html").read_text(encoding="utf-8")
+        ok(
+            "assets/private.png" not in dist_files
+            and "assets/unused.png" not in dist_files
+            and "assets/memo-only.png" not in dist_files
+            and "assets/ext-link.png" not in dist_files
+            and "assets/stale-from-prev.pdf" not in dist_files
+            and "assets/consented.png" in dist_files
+            and "assets/conference.ics" in dist_files
+            and ".nojekyll" in dist_files
+            and "private.png" not in pub_json_txt
+            and "private.png" not in pub_html_txt
+            and "memo-only.png" not in pub_json_txt
+            and (dist / "poster" / "keep-poster.txt").read_text(encoding="utf-8") == "keep",
+            "공개 배포 폴더(--deploy): 비동의 사진·미참조·내부메모·외부 심볼릭링크·이전 잔여파일 0건 + 비관리 폴더 보존",
+        )
+
+        # (2) 만약 누군가 수동으로 assets/private.png 를 배포 ZIP 에 끼워 넣으면 audit_public_zip 이 errors 로 잡아내는지
+        tampered = tmp / "tampered"
+        shutil.copytree(dist, tampered)
+        shutil.rmtree(tampered / "poster", ignore_errors=True)
+        (tampered / "assets" / "private.png").write_bytes(PNG_1X1)
+        bad_audit = audit_public_zip(pack_dir_to_zip_bytes(tampered))
+        ok(
+            not bad_audit["ok"] and any("private.png" in e for e in bad_audit["errors"]),
+            "audit_public_zip: 공개 JSON 에 없는 비동의·미참조 파일(assets/private.png) 혼입 시 오류(errors) 검출",
+        )
+
+        # (3) CLI(--deploy) 와 브라우저(bridge.make_zip) 최종 ZIP 파일 목록 1:1 일치
+        web_work = tmp / "bridge-work"
+        os.environ["CONF_SITE_ROOT"] = str(ROOT)
+        os.environ["CONF_SITE_WORK"] = str(web_work)
+        if str(ROOT / "web") not in sys.path:
+            sys.path.insert(0, str(ROOT / "web"))
+        import importlib
+        import bridge as BR
+        importlib.reload(BR)
+        (web_work / "assets").mkdir(parents=True, exist_ok=True)
+        for f in (src / "assets").rglob("*"):
+            if f.is_file() and not f.is_symlink():
+                dst_f = web_work / "assets" / f.relative_to(src / "assets")
+                dst_f.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(f, dst_f)
+        d_no_sym = copy.deepcopy(d)
+        d_no_sym["gallery"] = []
+        (src / "conference.json").write_text(json.dumps(d_no_sym, ensure_ascii=False, indent=2), encoding="utf-8")
+        dist_clean = tmp / "dist-clean"
+        build(src, dist_clean, quiet=True)
+        cli_list = sorted(p.relative_to(dist_clean).as_posix() for p in dist_clean.rglob("*") if p.is_file())
+        br_zip = BR.make_zip(json.dumps(d_no_sym, ensure_ascii=False))
+        with zipfile.ZipFile(io.BytesIO(br_zip)) as bzf:
+            br_list = sorted(bzf.namelist())
+        br_audit = audit_public_zip(br_zip)
+        ok(
+            cli_list == br_list and br_audit["ok"] and "assets/private.png" not in br_list and "assets/consented.png" in br_list,
+            f"CLI(--deploy)와 브라우저(bridge.make_zip) 최종 공개 파일 목록 완전 일치 ({len(br_list)}개)",
+        )
+
+        # (4) 과거 동의값 비어 있는 사진: 원본 유지 + 재확인 대상 경고 + 공개본에서는 제외
+        d_legacy = copy.deepcopy(base)
+        d_legacy["speakers"][0]["photo"] = "assets/legacy-portrait.png"
+        d_legacy["speakers"][0].pop("portrait_consent", None)
+        e_leg, w_leg = validate(d_legacy)
+        src_leg = tmp / "src-leg"
+        dist_leg = tmp / "dist-leg"
+        shutil.copytree(example, src_leg)
+        (src_leg / "assets" / "legacy-portrait.png").write_bytes(PNG_1X1)
+        (src_leg / "conference.json").write_text(json.dumps(d_legacy, ensure_ascii=False), encoding="utf-8")
+        build(src_leg, dist_leg, quiet=True)
+        orig_saved = json.loads((src_leg / "conference.json").read_text(encoding="utf-8"))
+        ok(
+            not e_leg
+            and any("재확인 대상" in w for w in w_leg)
+            and orig_saved["speakers"][0].get("photo") == "assets/legacy-portrait.png"
+            and not (dist_leg / "assets" / "legacy-portrait.png").exists(),
+            "과거 동의값 미입력 사진: 원본 경로 보존 + 재확인 대상 경고 + 재확인 전 공개 배포 제외",
+        )
+
+        # (5) 거부된 사진을 다른 필드(hero.image 등)에서도 참조하면 조용히 포함하지 않고 충돌 위치 안내
+        d_conflict = copy.deepcopy(base)
+        d_conflict["speakers"][0]["photo"] = "assets/private.png"
+        d_conflict["speakers"][0]["portrait_consent"] = False
+        d_conflict["hero"] = {"image": "assets/private.png", "credit": {"ko": "", "en": ""}}
+        e_conf, _ = validate(d_conflict)
+        ok(
+            any("충돌" in e and "speakers[0].photo" in e and "hero.image" in e for e in e_conf),
+            "거부된 사진 타 필드 중복 참조 시 충돌 위치(speakers[0].photo ↔ hero.image) 명시적 차단",
+        )
+
+        # (6) 상위 경로(..) 참조 차단
+        d_trav = copy.deepcopy(base)
+        d_trav["downloads"] = [{"label": {"ko": "비밀", "en": "Secret"}, "url": "assets/../conference.json"}]
+        e_trav, _ = validate(d_trav)
+        ok(any("상위 경로" in e for e in e_trav), "공개 자산 필드 상위 경로(..) 참조 차단")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

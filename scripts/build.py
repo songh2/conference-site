@@ -35,29 +35,13 @@ EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 
 
 def protect_emails(data):
-    """평문 email 을 email_enc 로 바꾼 사본을 돌려준다 (원본 sites/<slug>/conference.json 은 그대로).
+    """평문 email 을 email_enc 로 바꾸고 비공개·미동의 항목을 제거한 공개 사본을 돌려준다.
 
+    원본 sites/<slug>/conference.json 은 변경하지 않으며,
     공개되는 index.html 과 배포용 conference.json 에는 주소가 글자로 남지 않고,
     방문자가 확인 코드를 입력했을 때 app.js 가 되돌린다 (email_protection: "none" 이면 평문 유지)."""
-    out = copy.deepcopy(data)
-    for k in [k for k in out if k.startswith("_")]:   # _todo 같은 내부 메모는 공개본에서 제외
-        del out[k]
-    if "participants" in out:
-        if isinstance(out["participants"], list):
-            consented = [
-                p for p in out["participants"]
-                if isinstance(p, dict) and (p.get("public_consent") is True or p.get("public") is True)
-            ]
-            if consented:
-                out["participants"] = consented
-            else:
-                del out["participants"]
-    if isinstance(out.get("poster"), dict) and isinstance(out["poster"].get("online_meeting"), dict):
-        if out["poster"]["online_meeting"].get("public") is not True:
-            del out["poster"]["online_meeting"]
-    for sp in out.get("speakers") or []:
-        if isinstance(sp, dict) and sp.get("portrait_consent") is False:
-            sp.pop("photo", None)
+    from preflight import scrub_private_fields
+    out = scrub_private_fields(data)
     if (out.get("email_protection") or "captcha") == "none":
         return out, 0
     slug = out.get("slug", "site")
@@ -178,7 +162,17 @@ def build(site_dir, deploy_dir=None, quiet=False):
 
     from archetypes import WEB_ARCHETYPE_IDS, build_web_archetype
     from ics_export import build_ics
-    from preflight import strip_jpeg_exif
+    from preflight import SITE_README_TEMPLATE, inspect_public_asset_policy, stage_public_site, sync_staged_to_deploy
+
+    disk_policy = inspect_public_asset_policy(data, site_dir=site_dir)
+    if disk_policy["errors"]:
+        for e in disk_policy["errors"]:
+            if not quiet:
+                print(f"ERROR {e}")
+        raise SystemExit(f"공개 자산 정책 오류 {len(disk_policy['errors'])}건이 있어 빌드를 중단합니다.")
+    if not quiet:
+        for _, sym_ref, sym_reason in disk_policy["excluded_symlinks"]:
+            print(f"WARN  {sym_ref}: {sym_reason} — 공개 배포에서 제외합니다")
 
     want_ics = bool(data.get("calendar_ics")) or any(
         isinstance(dl, dict) and dl.get("url") == "assets/conference.ics"
@@ -212,23 +206,27 @@ def build(site_dir, deploy_dir=None, quiet=False):
         print("WARN  공개본에 이메일 주소가 글자로 포함되어 있습니다 (자동 수집 대상이 됩니다): " + ", ".join(leaked))
 
     if deploy_dir:
-        deploy_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(index_path, deploy_dir / "index.html")
-        (deploy_dir / "conference.json").write_text(json.dumps(public, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        assets = site_dir / "assets"
-        if assets.is_dir():
-            shutil.copytree(assets, deploy_dir / "assets", dirs_exist_ok=True)
-            for jpg in (deploy_dir / "assets").rglob("*"):
-                if jpg.is_file() and jpg.suffix.lower() in (".jpg", ".jpeg"):
-                    jpg.write_bytes(strip_jpeg_exif(jpg.read_bytes()))
-        if want_ics:
-            ics_dst = deploy_dir / "assets" / "conference.ics"
-            ics_dst.parent.mkdir(parents=True, exist_ok=True)
-            ics_dst.write_text(build_ics(public, lang=lang), encoding="utf-8")
-        (deploy_dir / ".nojekyll").write_text("", encoding="utf-8")
-        readme = site_dir / "README.md"
-        if readme.exists():
-            shutil.copy2(readme, deploy_dir / "README.md")
+        readme_title = (title or data.get("slug") or "행사 홈페이지").replace("\n", " ")
+        default_readme = SITE_README_TEMPLATE.format(title=readme_title)
+        ics_body = build_ics(public, lang=lang) if want_ics else ""
+        stage_dir, _copied, skipped_warns = stage_public_site(
+            site_dir=site_dir,
+            index_html_text=out,
+            public_data=public,
+            want_ics=want_ics,
+            ics_text=ics_body,
+            default_readme_text=default_readme,
+        )
+        try:
+            for sw in skipped_warns:
+                if not quiet:
+                    print(f"WARN  {sw}")
+            try:
+                sync_staged_to_deploy(stage_dir, deploy_dir, site_dir=site_dir)
+            except ValueError as exc:
+                raise SystemExit(f"ERROR {exc}")
+        finally:
+            shutil.rmtree(stage_dir, ignore_errors=True)
         if not quiet:
             print(f"OK    배포 폴더: {deploy_dir}  (이 폴더의 내용을 공개 저장소에 그대로 올리면 됩니다)")
     return index_path

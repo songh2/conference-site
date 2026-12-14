@@ -1,15 +1,30 @@
 #!/usr/bin/env python3
 """인쇄 프리플라이트(유효 PPI·슬롯 초과·4모듈 QR·도련/재단선) 및 배포용 ZIP / 내부 인수인계 패키지 점검·생성."""
+import copy
 import hashlib
 import io
 import json
+import os
 import re
+import shutil
 import struct
+import tempfile
 import zipfile
 from pathlib import Path
 
 HTTPS_PREFIX = "https" + "://"
 HTTP_PREFIX = "http" + "://"
+GH_IO_DOMAIN = "songh2." + "github" + ".io"
+PUBLIC_STATIC_TOP_FILES = frozenset({"index.html", "conference.json", ".nojekyll", "README.md"})
+SITE_README_TEMPLATE = (
+    "# {title}\n\n"
+    f"이 저장소는 [conference-site 웹 도구]({HTTPS_PREFIX}{GH_IO_DOMAIN}/conference-site/)로 만든 행사 홈페이지입니다.\n\n"
+    "- 홈페이지 주소: 저장소 **Settings → Pages** 에 표시됩니다.\n"
+    "- 내용을 고칠 때: 웹 도구에서 보관해 둔 **원본 conference.json**(또는 내부 인수인계 패키지)을 불러와 고친 뒤, "
+    "새 게시용 ZIP 의 파일을 이 저장소에 다시 올립니다(같은 이름은 덮어쓰기).\n"
+    "- 이 저장소의 `conference.json` 은 공개본입니다. 이메일은 수집 방지 처리(`email_enc`)되어 있으며, "
+    "평문 이메일이나 비공개 파일이 든 내부 원본은 여기에 올리지 마세요.\n"
+)
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 ADMIN_EDIT_RE = re.compile(r"/(?:edit|aring|admin)(?:[/?#]|$)", re.IGNORECASE)
 EXTERNAL_FONT_RE = re.compile(r"fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net/gh/orioncactus/pretendard", re.IGNORECASE)
@@ -313,8 +328,333 @@ def strip_jpeg_exif(raw_bytes):
     return bytes(out)
 
 
+def normalize_local_asset_ref(raw_ref):
+    """로컬 assets/... 참조 경로를 정규화하고 상위 경로(..)·역슬래시·루트 경로를 차단한다."""
+    if raw_ref is None:
+        return (None, None)
+    s = str(raw_ref).strip()
+    if not s:
+        return (None, None)
+    low = s.lower()
+    if s.startswith((HTTPS_PREFIX, HTTP_PREFIX)) or low.startswith(("data:", "mailto:", "tel:", "#")):
+        return (None, None)
+    if "\x00" in s or "\\" in s:
+        return (None, "경로에 허용되지 않는 문자(\\\\ 또는 제어문자)가 포함되어 있습니다")
+    clean = s.split("#", 1)[0].split("?", 1)[0].strip()
+    if clean.startswith("./"):
+        clean = clean[2:]
+    if clean.startswith("/"):
+        return (None, "절대 경로(/...)는 허용되지 않습니다. assets/... 상대 경로를 사용하세요")
+    parts = [p for p in clean.split("/") if p != ""]
+    if not parts:
+        return (None, None)
+    if any(p in (".", "..") for p in parts):
+        return (None, "상위 경로(..) 또는 현재 경로(.) 참조는 허용되지 않습니다")
+    if parts[0] != "assets":
+        return (None, "로컬 첨부 파일은 반드시 assets/ 폴더 아래 경로여야 합니다")
+    if len(parts) < 2:
+        return (None, "assets/ 뒤에 실제 파일 경로가 필요합니다")
+    return ("/".join(parts), None)
+
+
+def iter_schema_asset_fields(data, include_unconsented_portraits=False):
+    """스키마에서 공개·첨부 파일을 담을 수 있는 명시적 필드만 순회한다 (_todo·자유 텍스트 제외)."""
+    if not isinstance(data, dict):
+        return
+    hero = data.get("hero")
+    if isinstance(hero, dict) and hero.get("image"):
+        yield ("hero.image", hero.get("image"))
+    logo = data.get("logo")
+    if isinstance(logo, dict) and logo.get("src"):
+        yield ("logo.src", logo.get("src"))
+    poster = data.get("poster")
+    if isinstance(poster, dict) and poster.get("image"):
+        yield ("poster.image", poster.get("image"))
+    pub_poster = data.get("published_poster")
+    if isinstance(pub_poster, dict):
+        if pub_poster.get("image"):
+            yield ("published_poster.image", pub_poster.get("image"))
+        if pub_poster.get("pdf"):
+            yield ("published_poster.pdf", pub_poster.get("pdf"))
+    ab = data.get("abstract_book")
+    if isinstance(ab, dict) and ab.get("file"):
+        yield ("abstract_book.file", ab.get("file"))
+    venue = data.get("venue")
+    if isinstance(venue, dict):
+        if venue.get("campus_map_url"):
+            yield ("venue.campus_map_url", venue.get("campus_map_url"))
+        cm = venue.get("campus_map")
+        if isinstance(cm, dict) and cm.get("src"):
+            yield ("venue.campus_map.src", cm.get("src"))
+        for i, rt in enumerate(venue.get("routes") or []):
+            if isinstance(rt, dict) and rt.get("source"):
+                src_val = str(rt.get("source")).strip()
+                if src_val.startswith(("assets/", "./assets/", "../", "/")) or "\\" in src_val:
+                    yield (f"venue.routes[{i}].source", src_val)
+    for i, sp in enumerate(data.get("speakers") or []):
+        if not isinstance(sp, dict):
+            continue
+        if sp.get("photo"):
+            if include_unconsented_portraits or sp.get("portrait_consent") is True:
+                yield (f"speakers[{i}].photo", sp.get("photo"))
+        slides = sp.get("slides")
+        if isinstance(slides, str) and slides.strip():
+            yield (f"speakers[{i}].slides", slides)
+        elif isinstance(slides, list):
+            for j, sl in enumerate(slides):
+                if isinstance(sl, dict) and sl.get("url"):
+                    yield (f"speakers[{i}].slides[{j}].url", sl.get("url"))
+    for i, dl in enumerate(data.get("downloads") or []):
+        if isinstance(dl, dict) and dl.get("url"):
+            yield (f"downloads[{i}].url", dl.get("url"))
+    for i, gl in enumerate(data.get("gallery") or []):
+        if isinstance(gl, dict) and gl.get("src"):
+            yield (f"gallery[{i}].src", gl.get("src"))
+    for i, spn in enumerate(data.get("sponsors") or []):
+        if isinstance(spn, dict) and spn.get("logo"):
+            yield (f"sponsors[{i}].logo", spn.get("logo"))
+
+
+def scrub_private_fields(raw_data):
+    """원본 객체에서 비공개 메모(_*), 미동의 참가자, 비공개 회의, 명시적 동의 없는 연사 사진을 제거한 공개 사본을 반환한다."""
+    def _strip_underscore(obj):
+        if isinstance(obj, dict):
+            return {k: _strip_underscore(v) for k, v in obj.items() if not str(k).startswith("_")}
+        if isinstance(obj, list):
+            return [_strip_underscore(x) for x in obj]
+        return obj
+
+    out = _strip_underscore(copy.deepcopy(raw_data))
+    if not isinstance(out, dict):
+        return {}
+    if "participants" in out:
+        if isinstance(out["participants"], list):
+            consented = [
+                p for p in out["participants"]
+                if isinstance(p, dict) and (p.get("public_consent") is True or p.get("public") is True)
+            ]
+            if consented:
+                out["participants"] = consented
+            else:
+                del out["participants"]
+    if isinstance(out.get("poster"), dict) and isinstance(out["poster"].get("online_meeting"), dict):
+        if out["poster"]["online_meeting"].get("public") is not True:
+            del out["poster"]["online_meeting"]
+    for sp in out.get("speakers") or []:
+        if isinstance(sp, dict) and sp.get("portrait_consent") is not True:
+            sp.pop("photo", None)
+    return out
+
+
+def is_safe_local_asset_file(site_dir, norm_ref):
+    """site_dir/assets 안의 실제 일반 파일인지 검증하고 외부를 가리키는 심볼릭 링크를 차단한다."""
+    norm, err = normalize_local_asset_ref(norm_ref)
+    if err or not norm:
+        return (False, err or "유효하지 않은 자산 경로")
+    site_root = Path(site_dir)
+    if not site_root.exists():
+        return (False, "사이트 폴더가 없습니다")
+    site_resolved = site_root.resolve()
+    assets_dir = site_root / "assets"
+    if assets_dir.is_symlink():
+        try:
+            assets_dir.resolve().relative_to(site_resolved)
+        except ValueError:
+            return (False, "assets 폴더가 사이트 외부 경로를 가리키는 심볼릭 링크입니다")
+    cur = site_root
+    for part in norm.split("/"):
+        cur = cur / part
+        if cur.is_symlink():
+            try:
+                cur.resolve().relative_to((site_root / "assets").resolve())
+            except ValueError:
+                return (False, f"심볼릭 링크가 사이트 assets 외부 경로를 가리킵니다 ({norm})")
+    try:
+        resolved = cur.resolve()
+        resolved.relative_to((site_root / "assets").resolve())
+    except ValueError:
+        return (False, f"파일 경로가 assets 폴더 바깥을 가리킵니다 ({norm})")
+    if not resolved.is_file():
+        return (False, "파일이 존재하지 않습니다")
+    return (True, "")
+
+
+def inspect_public_asset_policy(raw_data, site_dir=None):
+    """초상권 명시 동의·과거 미입력 재확인·거부 사진 타 필드 충돌·상위 경로·심볼릭 링크 정책을 일괄 검사한다."""
+    errors, warnings = [], []
+    rejected_map = {}
+    unconfirmed_map = {}
+
+    for i, sp in enumerate((raw_data or {}).get("speakers") or []):
+        if not isinstance(sp, dict):
+            continue
+        raw_photo = str(sp.get("photo") or "").strip()
+        consent = sp.get("portrait_consent")
+        if consent not in (None, "", True, False):
+            errors.append(f"speakers[{i}].portrait_consent 는 true 또는 false 여야 합니다 → {consent!r}")
+        if not raw_photo:
+            continue
+        norm, perr = normalize_local_asset_ref(raw_photo)
+        if perr:
+            errors.append(f"speakers[{i}].photo: {perr} → {raw_photo!r}")
+            key = raw_photo
+        else:
+            key = norm or raw_photo
+        if consent is True:
+            continue
+        if consent is False:
+            rejected_map.setdefault(key, []).append(f"speakers[{i}].photo")
+        else:
+            unconfirmed_map.setdefault(key, []).append(f"speakers[{i}].photo")
+            warnings.append(
+                f"[초상권 재확인 대상] speakers[{i}].photo ({raw_photo}): 과거 동의값(portrait_consent)이 비어 있습니다. "
+                "원본 경로는 유지되나 본인 동의를 재확인해 체크(true)하기 전에는 공개 배포본에서 제외됩니다."
+            )
+
+    allowed_refs = set()
+    excluded_symlinks = []
+    for field_path, val in iter_schema_asset_fields(raw_data, include_unconsented_portraits=False):
+        s_val = str(val or "").strip()
+        if not s_val:
+            continue
+        norm, perr = normalize_local_asset_ref(s_val)
+        if perr:
+            errors.append(f"{field_path}: {perr} → {s_val!r}")
+            continue
+        key = norm or s_val
+        if key in rejected_map:
+            owners = ", ".join(rejected_map[key])
+            errors.append(
+                f"초상권 거부 사진 참조 충돌: {owners} 에서 공개 거부(portrait_consent=false)된 파일 '{key}' 이(가) "
+                f"'{field_path}' 에서도 참조되고 있습니다. 조용히 포함할 수 없으므로 중복 참조를 제거하거나 동의를 확인하세요."
+            )
+            continue
+        if key in unconfirmed_map:
+            owners = ", ".join(unconfirmed_map[key])
+            errors.append(
+                f"초상권 미확인 사진 참조 충돌: {owners} 의 재확인 대상 파일 '{key}' 이(가) "
+                f"'{field_path}' 에서도 참조되고 있습니다. 초상권 동의를 먼저 확인하거나 중복 참조를 제거하세요."
+            )
+            continue
+        if norm:
+            if site_dir is not None:
+                cand = Path(site_dir) / norm
+                if cand.exists() or cand.is_symlink():
+                    safe_ok, reason = is_safe_local_asset_file(site_dir, norm)
+                    if not safe_ok:
+                        excluded_symlinks.append((field_path, norm, reason))
+                        warnings.append(f"{field_path}: {reason} — 공개 배포 파일에서 제외합니다")
+                        continue
+            allowed_refs.add(norm)
+
+    return {
+        "errors": errors,
+        "warnings": warnings,
+        "allowed_refs": sorted(allowed_refs),
+        "rejected_refs": sorted(rejected_map.keys()),
+        "unconfirmed_refs": sorted(unconfirmed_map.keys()),
+        "excluded_symlinks": excluded_symlinks,
+    }
+
+
+def collect_public_asset_refs(public_data, want_ics=False):
+    """공개용 객체(public_data)의 허용 필드에서 로컬 assets/... 파일 목록만 산출한다."""
+    refs = set()
+    for _fp, val in iter_schema_asset_fields(public_data, include_unconsented_portraits=False):
+        norm, err = normalize_local_asset_ref(val)
+        if norm and not err:
+            refs.add(norm)
+    if want_ics:
+        refs.add("assets/conference.ics")
+    return sorted(refs)
+
+
+def stage_public_site(site_dir, index_html_text, public_data, want_ics=False, ics_text="", default_readme_text=""):
+    """새 임시 스테이징 폴더에 공개 허용된 파일만 조립해 반환한다 (원본→공개객체→허용참조→새임시폴더)."""
+    stage_dir = Path(tempfile.mkdtemp(prefix="conf-public-stage-"))
+    (stage_dir / "index.html").write_text(index_html_text, encoding="utf-8")
+    (stage_dir / "conference.json").write_text(json.dumps(public_data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (stage_dir / ".nojekyll").write_text("", encoding="utf-8")
+
+    site_root = Path(site_dir)
+    readme_src = site_root / "README.md"
+    if readme_src.exists() and not readme_src.is_symlink() and readme_src.is_file():
+        shutil.copy2(readme_src, stage_dir / "README.md")
+    elif default_readme_text:
+        (stage_dir / "README.md").write_text(default_readme_text, encoding="utf-8")
+
+    copied = []
+    skipped_warnings = []
+    for norm_ref in collect_public_asset_refs(public_data, want_ics=False):
+        cand = site_root / norm_ref
+        if not cand.exists() and not cand.is_symlink():
+            continue
+        safe_ok, reason = is_safe_local_asset_file(site_root, norm_ref)
+        if not safe_ok:
+            skipped_warnings.append(f"{norm_ref}: {reason} — 배포에서 제외됨")
+            continue
+        dst = stage_dir / norm_ref
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        raw_bytes = cand.read_bytes()
+        if cand.suffix.lower() in (".jpg", ".jpeg"):
+            raw_bytes = strip_jpeg_exif(raw_bytes)
+        dst.write_bytes(raw_bytes)
+        copied.append(norm_ref)
+
+    if want_ics and ics_text:
+        ics_dst = stage_dir / "assets" / "conference.ics"
+        ics_dst.parent.mkdir(parents=True, exist_ok=True)
+        ics_dst.write_text(ics_text, encoding="utf-8")
+        copied.append("assets/conference.ics")
+
+    return stage_dir, sorted(set(copied)), skipped_warnings
+
+
+def sync_staged_to_deploy(stage_dir, deploy_dir, site_dir=None):
+    """스테이징 폴더의 공개 산출물을 deploy_dir 로 반영한다."""
+    stage_root = Path(stage_dir)
+    deploy_root = Path(deploy_dir)
+    if site_dir is not None and deploy_root.resolve() == Path(site_dir).resolve():
+        raise ValueError("배포 폴더(--deploy)는 원본 폴더(site_dir)와 같을 수 없습니다.")
+    deploy_root.mkdir(parents=True, exist_ok=True)
+
+    target_assets = deploy_root / "assets"
+    if site_dir is not None and target_assets.exists():
+        if target_assets.resolve() == (Path(site_dir) / "assets").resolve():
+            raise ValueError("배포 assets 경로가 원본 assets 경로와 같습니다.")
+    if target_assets.is_symlink() or target_assets.is_file():
+        target_assets.unlink()
+    elif target_assets.is_dir():
+        shutil.rmtree(target_assets)
+
+    staged_assets = stage_root / "assets"
+    if staged_assets.is_dir():
+        shutil.copytree(staged_assets, target_assets)
+
+    for top_name in PUBLIC_STATIC_TOP_FILES:
+        src = stage_root / top_name
+        dst = deploy_root / top_name
+        if src.is_file():
+            if dst.is_symlink():
+                dst.unlink()
+            shutil.copy2(src, dst)
+        elif top_name == "README.md" and dst.is_symlink():
+            dst.unlink()
+
+
+def pack_dir_to_zip_bytes(folder_dir):
+    """스테이징 또는 배포 폴더의 파일들을 결정론적 순서의 ZIP 바이트로 묶는다."""
+    root = Path(folder_dir)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for p in sorted(root.rglob("*")):
+            if p.is_file() and not p.is_symlink():
+                zf.write(p, p.relative_to(root).as_posix())
+    return buf.getvalue()
+
+
 def audit_public_zip(zip_bytes):
-    """공개 홈페이지 게시용 ZIP 을 배포 전 점검한다 (25MiB/100개 한도·중첩·대소문자·평문 이메일·비공개 메모·EXIF)."""
+    """공개 홈페이지 게시용 ZIP 을 배포 전 점검한다 (허용 파일 목록·25MiB/100개 한도·중첩·대소문자·평문 이메일·비공개 메모·초상권·EXIF)."""
     errors, warnings, files = [], [], []
     max_one = 25 * 1024 * 1024
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
@@ -325,17 +665,52 @@ def audit_public_zip(zip_bytes):
 
         if "index.html" not in name_set:
             errors.append("ZIP 최상위에 index.html 이 없습니다(폴더가 한 겹 더 감싸졌는지 확인하세요).")
+        if "conference.json" not in name_set:
+            errors.append("ZIP 최상위에 공개본 conference.json 이 없습니다.")
         if len(infos) > 100:
             warnings.append(f"파일 수가 {len(infos)}개로 GitHub 웹 화면 드래그 업로드 한도(100개)를 넘습니다. Git CLI 로 올리거나 불필요한 파일을 줄이세요.")
+
+        conf_data = None
+        allowed_assets = set()
+        if "conference.json" in name_set:
+            try:
+                conf_data = json.loads(zf.read("conference.json").decode("utf-8"))
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"conference.json JSON 파싱 오류: {exc}")
+            if isinstance(conf_data, dict):
+                priv_keys = [k for k in conf_data.keys() if str(k).startswith("_")]
+                if priv_keys:
+                    errors.append(f"conference.json 에 내부 전용 키({', '.join(priv_keys)})가 남아 있습니다.")
+                for idx, pt in enumerate(conf_data.get("participants") or []):
+                    if not isinstance(pt, dict) or not (pt.get("public_consent") is True or pt.get("public") is True):
+                        errors.append(f"conference.json participants[{idx}] 에 공개 동의 없는 참가자가 남아 있습니다.")
+                        break
+                for idx, sp in enumerate(conf_data.get("speakers") or []):
+                    if isinstance(sp, dict) and sp.get("photo") and sp.get("portrait_consent") is not True:
+                        errors.append(f"conference.json speakers[{idx}].photo 에 명시적 초상권 동의(portrait_consent=true) 없는 사진이 남아 있습니다.")
+                pol = inspect_public_asset_policy(conf_data)
+                errors.extend(pol["errors"])
+                want_ics = bool(conf_data.get("calendar_ics")) or any(
+                    isinstance(dl, dict) and dl.get("url") == "assets/conference.ics"
+                    for dl in (conf_data.get("downloads") or [])
+                )
+                allowed_assets = set(collect_public_asset_refs(conf_data, want_ics=want_ics))
 
         for inf in infos:
             nm = inf.filename
             sz = inf.file_size
             files.append({"path": nm, "bytes": sz})
+            if ".." in nm.split("/") or nm.startswith("/"):
+                errors.append(f"허용되지 않는 압축 경로({nm})가 포함되어 있습니다.")
             if nm.lower().endswith(".zip"):
                 errors.append(f"ZIP 안에 또 다른 압축 파일({nm})이 들어 있습니다.")
-            if nm.startswith("internal/") or nm in ("HANDOVER.md", "ASSET_RIGHTS.json"):
+            if nm.startswith("internal/") or nm in ("HANDOVER.md", "ASSET_RIGHTS.json", "DO_NOT_PUBLISH_TO_GITHUB.txt"):
                 errors.append(f"공개용 ZIP 에 내부 인수인계 전용 파일({nm})이 포함되어 있습니다.")
+            elif nm.startswith("assets/"):
+                if conf_data is not None and nm not in allowed_assets:
+                    errors.append(f"공개 허용 목록에 없는 미참조·비동의 파일({nm})이 ZIP 에 포함되어 있습니다.")
+            elif nm not in PUBLIC_STATIC_TOP_FILES:
+                errors.append(f"공개 허용 목록에 없는 최상위 파일({nm})이 ZIP 에 포함되어 있습니다.")
             if sz > max_one:
                 errors.append(f"{nm} 크기가 {sz / (1024 * 1024):.1f} MiB 로 GitHub 웹 업로드 한도(25 MiB)를 초과합니다.")
             raw = zf.read(nm)
@@ -347,7 +722,6 @@ def audit_public_zip(zip_bytes):
                     errors.append(f"{nm}: 비공개 내부 메모(_todo)가 남아 있습니다.")
                 if nm.endswith((".html", ".json")):
                     scrub = re.sub(r"data:[^\"')]+", "", txt)
-                    leaked = [m for m in EMAIL_RE.findall(scrub) if not m.endswith("example.org") or nm.endswith((".html", ".json"))]
                     if EMAIL_RE.search(scrub):
                         errors.append(f"{nm}: 난독화되지 않은 평문 이메일 주소가 포함되어 있습니다.")
                 if nm.endswith(".html"):
