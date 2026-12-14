@@ -390,7 +390,7 @@ def import_zip(path):
 
 
 def archetypes_list():
-    """완성형 홈페이지 샘플 6종(+기본형) 및 학술 포스터 샘플 7종 목록."""
+    """완성형 홈페이지 샘플 7종(+기본형) 및 학술 포스터 샘플 7종 목록."""
     return json.dumps({
         "web": [{"id": k, "label": lab} for k, lab in ARCH.WEB_ARCHETYPE_LIST],
         "poster": [{"id": k, "label": lab} for k, lab in ARCH.POSTER_ARCHETYPE_LIST],

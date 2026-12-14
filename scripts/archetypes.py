@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""완성형 홈페이지 샘플 아키타입 6종 및 학술 포스터 샘플 아키타입 7종 렌더러.
+"""완성형 홈페이지 샘플 아키타입 7종 및 학술 포스터 샘플 아키타입 7종 렌더러.
 
 단일 원본(conference.json)의 행사 데이터를 그대로 받아, 디자인 비전문가 직원이
 샘플 갤러리에서 고른 실제 학회 수준의 레이아웃·타이포그래피·조판 밀도로 출력한다.
@@ -28,6 +28,7 @@ WEB_ARCHETYPE_LIST = [
     ("qisk-society", "샘플 4 · 정기학술대회 포털·트랙형"),
     ("husnu-monograph", "샘플 5 · 공동 심포지엄 모노그래프형"),
     ("dgt-modern", "샘플 6 · 현대 기하·역학 테셀레이션형"),
+    ("icbbs-congress", "샘플 7 · ICBBS 국제 학술대회 컨벤션형"),
 ]
 WEB_ARCHETYPE_IDS = tuple(k for k, _ in WEB_ARCHETYPE_LIST if k != "default")
 
@@ -156,12 +157,28 @@ def _web_palette(style_id):
             "body_font": LOCAL_SANS,
             "radius": "8px",
         },
+        "icbbs-congress": {
+            "bg": "#f2f6fa",
+            "surface": "#ffffff",
+            "ink": "#0f1d2e",
+            "muted": "#475569",
+            "line": "#cfdbe8",
+            "brand": "#071f3a",
+            "brand2": "#0d4a7a",
+            "accent": "#0b5cab",
+            "accent_ink": "#ffffff",
+            "hero_ink": "#ffffff",
+            "hero_muted": "#d8eefc",
+            "head_font": LOCAL_SANS,
+            "body_font": LOCAL_SANS,
+            "radius": "8px",
+        },
     }
     return palettes.get(style_id, palettes["kias-symposia"])
 
 
 def build_web_archetype(public_data, style_id, embedded_only=False, has_static_ics=False):
-    """6종 완성형 학회 홈페이지 아키타입 단일 HTML을 생성한다 (공개용 email_enc 데이터 사용)."""
+    """7종 완성형 학회 홈페이지 아키타입 단일 HTML을 생성한다 (공개용 email_enc 데이터 사용)."""
     p = _web_palette(style_id)
     lang = public_data.get("lang_default") or "ko"
     title_txt = tx(public_data.get("title"), lang).replace("\n", " ") or "학술행사 홈페이지"
@@ -185,6 +202,7 @@ def build_web_archetype(public_data, style_id, embedded_only=False, has_static_i
     split_hero = style_id == "fepw-international"
     portal_hero = style_id == "qisk-society"
     tess_hero = style_id == "dgt-modern"
+    congress_hero = style_id == "icbbs-congress"
 
     hero_svg = ""
     if style_id == "kias-symposia":
@@ -201,6 +219,22 @@ def build_web_archetype(public_data, style_id, embedded_only=False, has_static_i
             '<polygon points="940,30 1020,76 1020,168 940,214 860,168 860,76"/>'
             '<polygon points="1020,76 1100,122 1100,214 1020,260 940,214 940,122"/>'
             '<polygon points="860,168 940,214 940,306 860,352 780,306 780,214"/></g></svg>'
+        )
+    elif congress_hero:
+        hero_svg = (
+            '<svg class="arch-bg-svg" viewBox="0 0 1280 420" preserveAspectRatio="xMidYMid slice" aria-hidden="true">'
+            '<defs><linearGradient id="icbbsGlow" x1="0" y1="0" x2="1" y2="1">'
+            '<stop offset="0%" stop-color="#38bdf8" stop-opacity="0.22"/>'
+            '<stop offset="100%" stop-color="#14b8a6" stop-opacity="0.04"/></linearGradient></defs>'
+            '<path d="M0 332 Q280 268 560 314 T1120 286 T1280 304 L1280 420 L0 420 Z" fill="url(#icbbsGlow)"/>'
+            '<path d="M0 366 Q340 312 680 348 T1280 330" fill="none" stroke="#7dd3fc" stroke-opacity="0.24" stroke-width="1.6"/>'
+            '<g stroke="#bae6fd" stroke-opacity="0.17" fill="none" stroke-width="1.2">'
+            '<path d="M760 72 C830 22, 910 142, 980 92 S1130 22, 1210 82"/>'
+            '<path d="M760 112 C830 162, 910 42, 980 92 S1130 162, 1210 102"/>'
+            '<line x1="808" y1="58" x2="808" y2="126"/><line x1="872" y1="74" x2="872" y2="110"/>'
+            '<line x1="936" y1="104" x2="936" y2="80"/><line x1="1024" y1="68" x2="1024" y2="116"/>'
+            '<line x1="1096" y1="54" x2="1096" y2="130"/><line x1="1166" y1="72" x2="1166" y2="112"/>'
+            '<circle cx="980" cy="92" r="148" stroke-dasharray="5 7"/></g></svg>'
         )
 
     css = f"""
@@ -240,7 +274,9 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .topbar {{
   position: sticky; top: 0; z-index: 60;
   background: {('#fffdf9' if light_hero else '#ffffff')};
+  border-top: {('4px solid var(--accent)' if congress_hero else 'none')};
   border-bottom: {('2px solid var(--ink)' if style_id == 'fomas-editorial' else '1px solid var(--line)')};
+  box-shadow: {('0 2px 12px rgba(7, 31, 58, 0.06)' if congress_hero else 'none')};
 }}
 .topbar-inner {{
   display: flex; align-items: center; justify-content: space-between;
@@ -255,7 +291,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .nav-link {{
   display: inline-flex; align-items: center; justify-content: center;
   min-height: 44px; min-width: 44px; padding: 8px 12px;
-  color: var(--ink); text-decoration: none; font-weight: 600; font-size: 0.93rem;
+  color: var(--ink); text-decoration: none; font-weight: {('700' if congress_hero else '600')}; font-size: 0.93rem;
   border-radius: var(--radius);
 }}
 .nav-link:hover {{ background: rgba(15, 23, 42, 0.06); }}
@@ -271,7 +307,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 }}
 .hero {{
   position: relative; overflow: hidden;
-  background: {('transparent' if light_hero else 'linear-gradient(135deg, var(--brand) 0%, var(--brand2) 100%)')};
+  background: {('transparent' if light_hero else ('linear-gradient(128deg, #06182e 0%, var(--brand) 42%, var(--brand2) 100%)' if congress_hero else 'linear-gradient(135deg, var(--brand) 0%, var(--brand2) 100%)'))};
   color: var(--hero-ink);
   padding: {('44px 0 32px' if light_hero else '52px 0 44px')};
   border-bottom: {('3px double var(--ink)' if style_id == 'husnu-monograph' else ('2px solid var(--ink)' if style_id == 'fomas-editorial' else '1px solid var(--line)'))};
@@ -280,7 +316,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .hero-grid {{
   position: relative; z-index: 1;
   display: grid; gap: 24px;
-  grid-template-columns: {('1.35fr 0.9fr' if (split_hero or portal_hero) else '1fr')};
+  grid-template-columns: {('1.35fr 0.9fr' if (split_hero or portal_hero or congress_hero) else '1fr')};
   align-items: start;
   text-align: {('center' if style_id == 'husnu-monograph' else 'left')};
 }}
@@ -396,7 +432,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .portal-tab[aria-selected="true"] {{ background: var(--brand); color: #ffffff; border-color: var(--brand); }}
 .fee-table {{ width: 100%; border-collapse: collapse; margin: 8px 0; background: var(--surface); border: 1px solid var(--line); }}
 .fee-table th, .fee-table td {{ padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: left; font-size: 0.92rem; }}
-.fee-badge {{ display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 800; background: rgba(15,23,42,0.08); color: var(--ink); }}
+.fee-badge {{ display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 800; background: rgba(15,23,42,0.08); color: var(--ink); white-space: nowrap; }}
 .part-grid-4 {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }}
 .part-item {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; font-size: 0.9rem; }}
 .notice-list, .clean-list {{ list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }}
@@ -424,11 +460,113 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
   background: #e2e8f0; color: #0f172a; padding: 10px 14px; border-radius: 6px;
   text-align: center; user-select: none; margin: 10px 0;
 }}
+.icbbs-slogan {{
+  margin: 0 0 18px; padding: 8px 14px; border-left: 3px solid #38bdf8;
+  background: rgba(255, 255, 255, 0.08); border-radius: 0 6px 6px 0;
+  font-size: 1.02rem; font-style: italic; color: #f0f9ff; max-width: 68ch;
+}}
+.icbbs-quick-grid {{
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+  margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line);
+}}
+.icbbs-quick-link {{
+  display: inline-flex; align-items: center; justify-content: space-between;
+  min-height: 44px; min-width: 44px; padding: 8px 12px;
+  background: var(--bg); color: var(--brand); border: 1px solid var(--line);
+  border-radius: 6px; font-weight: 700; font-size: 0.85rem; text-decoration: none;
+}}
+.icbbs-quick-link:hover {{ background: #e0effa; border-color: var(--accent); }}
+.icbbs-keydates-band {{
+  background: #ffffff; border-bottom: 2px solid var(--line); padding: 20px 0;
+}}
+.icbbs-keydates-head {{
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  flex-wrap: wrap; margin-bottom: 12px;
+}}
+.icbbs-keydates-tag {{
+  display: inline-block; padding: 3px 10px; border-radius: 999px;
+  background: var(--brand); color: #ffffff; font-size: 0.76rem; font-weight: 800;
+  letter-spacing: 0.08em; text-transform: uppercase;
+}}
+.icbbs-keydates-grid {{
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px;
+}}
+.icbbs-kd-card {{
+  background: var(--bg); border: 1px solid var(--line); border-left: 4px solid var(--accent);
+  border-radius: 6px; padding: 12px 14px; min-width: 0;
+}}
+.icbbs-kd-date {{
+  font-variant-numeric: tabular-nums; font-weight: 800; font-size: 0.94rem; color: var(--accent);
+}}
+.icbbs-kd-label {{ font-weight: 700; font-size: 0.92rem; color: var(--ink); margin-top: 3px; }}
+.icbbs-ov-table {{
+  width: 100%; border-collapse: collapse; background: var(--surface);
+  border: 1px solid var(--line); border-top: 2px solid var(--brand); margin-bottom: 16px;
+}}
+.icbbs-ov-table th, .icbbs-ov-table td {{
+  padding: 11px 14px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; font-size: 0.93rem;
+}}
+.icbbs-ov-table th {{
+  width: 170px; background: #f4f8fc; color: var(--brand); font-weight: 800;
+}}
+.icbbs-spk-card {{
+  background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--brand2);
+  border-radius: var(--radius); padding: 18px; min-width: 0;
+  display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 16px; align-items: start;
+}}
+.icbbs-portrait {{
+  width: 84px; aspect-ratio: 3 / 4; border-radius: 6px; overflow: hidden;
+  border: 1px solid var(--line); background: var(--brand); flex-shrink: 0;
+}}
+.icbbs-portrait img, .icbbs-portrait svg {{ width: 100%; height: 100%; display: block; object-fit: cover; }}
+.icbbs-role-badge {{
+  display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 0.75rem;
+  font-weight: 800; letter-spacing: 0.03em; background: #e0effa; color: #083c73; margin-bottom: 6px;
+}}
+.icbbs-glance-box {{
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 16px; margin-bottom: 18px;
+}}
+.icbbs-glance-grid {{
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 10px;
+}}
+.icbbs-glance-col {{
+  border: 1px solid var(--line); border-radius: 6px; background: var(--bg);
+  display: flex; flex-direction: column; justify-content: space-between; min-width: 0; overflow: hidden;
+}}
+.icbbs-glance-top {{
+  background: var(--brand); color: #ffffff; padding: 8px 10px; font-weight: 800; font-size: 0.86rem;
+}}
+.icbbs-glance-items {{ padding: 8px 10px; display: grid; gap: 5px; font-size: 0.81rem; }}
+.icbbs-glance-chip {{
+  padding: 4px 7px; border-radius: 4px; background: #ffffff; border: 1px solid var(--line);
+  color: var(--ink); font-weight: 600; line-height: 1.35;
+}}
+.icbbs-glance-chip.soft {{ background: #eef3f8; color: var(--muted); font-weight: 500; }}
+.icbbs-glance-btn {{
+  min-height: 44px; min-width: 44px; width: 100%; border: none; border-top: 1px solid var(--line);
+  background: #ffffff; color: var(--accent); font-weight: 800; font-size: 0.82rem; cursor: pointer;
+}}
+.icbbs-glance-btn[aria-pressed="true"] {{ background: var(--accent); color: #ffffff; }}
+.icbbs-soc-strip {{
+  margin-top: 20px; padding: 16px 18px; background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius);
+}}
+.icbbs-soc-pills {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }}
+.icbbs-soc-pill {{
+  display: inline-flex; align-items: center; padding: 6px 12px; border-radius: 6px;
+  border: 1px solid var(--line); background: var(--bg); font-weight: 700; font-size: 0.86rem; color: var(--brand);
+}}
 @media (max-width: 920px) {{
   .part-grid-4 {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
 }}
 @media (max-width: 760px) {{
-  .hero-grid, .cards-2, .cards-3, .part-grid-4 {{ grid-template-columns: 1fr; }}
+  .hero-grid, .cards-2, .cards-3, .part-grid-4, .icbbs-quick-grid, .icbbs-keydates-grid, .icbbs-glance-grid {{ grid-template-columns: 1fr; }}
+  .icbbs-spk-card {{ grid-template-columns: 68px minmax(0, 1fr); gap: 12px; padding: 14px; }}
+  .icbbs-portrait {{ width: 68px; }}
+  .icbbs-ov-table, .icbbs-ov-table tbody, .icbbs-ov-table tr, .icbbs-ov-table th, .icbbs-ov-table td {{ display: block; width: 100%; }}
+  .icbbs-ov-table th {{ border-bottom: none; padding-bottom: 4px; }}
+  .icbbs-ov-table td {{ padding-top: 4px; }}
   .sched-table, .sched-table thead, .sched-table tbody, .sched-table tr, .sched-table td {{ display: block; width: 100%; }}
   .sched-table thead {{ display: none; }}
   .sched-table tr {{ border-bottom: 2px solid var(--line); padding: 8px 0; }}
@@ -445,32 +583,38 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
   var HAS_STATIC_ICS = {static_ics_flag};
   var LABELS = {{
     ko: {{
-      home: '소개', program: '프로그램', speakers: '초청 연사', registration: '사전등록',
-      venue: '오시는 길', committee: '조직위원회', notices: '공지사항', downloads: '자료실',
-      contact: '문의처', dates: '일시', place: '장소', host: '주최·주관', deadline: '등록 마감',
+      home: '소개', congress_home: '대회 개요', program: '프로그램', speakers: '초청 연사', plenary: '기조·초청연사', registration: '사전등록',
+      venue: '오시는 길', venue_hotel: '장소·숙박', committee: '조직위원회', notices: '공지사항', downloads: '자료실',
+      contact: '문의처', dates: '일시', place: '장소', host: '주최·주관', deadline: '등록 마감', theme: '주제·슬로건',
       fee: '등록비', reg_open: '사전등록 신청하기', reg_soon: '등록 준비 중', reg_closed: '사전등록 마감',
       reg_none: '별도 사전등록 없음 (현장 참석)', ics: '일정(.ics) 저장', all_days: '전체 일정',
       abstract: '초록 보기', abstract_hide: '초록 닫기', tba: '추후 공지', show_email: '이메일 확인',
       modal_title: '이메일 주소 자동수집 방지 확인', modal_desc: '아래 5자리 확인 숫자를 입력하면 문의 이메일 주소가 표시됩니다.',
       confirm: '확인', close: '닫기', wrong: '숫자가 일치하지 않습니다. 다시 입력해 주세요.',
-      map_open: '지도 바로가기', sponsors: '후원·지원 기관', archive: '역대 행사 아카이브',
+      map_open: '지도 바로가기', sponsors: '공동주관·후원 학회 및 기관', archive: '역대 행사 아카이브',
       participants: '참석 확정자 명단 (공개 동의자)', excerpt: '주요 일정 발췌', full_program: '전체 일정 탭으로 이동 →',
-      no_downloads: '현재 게시된 공문·초록집 첨부 파일이 없습니다.', fee_cat: '구분', fee_amt: '금액', fee_state: '상태',
-      fee_free: '무료', fee_paid: '유료', fee_tbd: '미정'
+      no_downloads: '현재 게시된 공문·초록집 첨부 파일이 없습니다.', fee_cat: '등록 구분', fee_amt: '등록비', fee_state: '구분',
+      fee_free: '무료', fee_paid: '유료', fee_tbd: '미정',
+      key_dates: '주요 일정 (Key Dates)', congress_dates: '학술대회 개최', glance: '전체 일정 한눈에 보기 (Program at a Glance)',
+      filter_day: '이 날짜 일정 보기', showing_day: '선택됨 (전체 보기)', hotel: '숙박 및 지정 호텔 안내',
+      title_lbl: '대회명', invited_badge: '초청강연', slides_dl: '발표자료'
     }},
     en: {{
-      home: 'Overview', program: 'Program', speakers: 'Speakers', registration: 'Registration',
-      venue: 'Venue', committee: 'Committees', notices: 'Notices', downloads: 'Downloads',
-      contact: 'Contact', dates: 'Dates', place: 'Venue', host: 'Organized by', deadline: 'Deadline',
+      home: 'Overview', congress_home: 'Overview', program: 'Program', speakers: 'Speakers', plenary: 'Plenary & Speakers', registration: 'Registration',
+      venue: 'Venue', venue_hotel: 'Venue & Hotel', committee: 'Committees', notices: 'News & Notices', downloads: 'Downloads',
+      contact: 'Secretariat', dates: 'Dates', place: 'Venue', host: 'Organized by', deadline: 'Registration Deadline', theme: 'Theme',
       fee: 'Fee', reg_open: 'Register Now', reg_soon: 'Registration Opening Soon', reg_closed: 'Registration Closed',
       reg_none: 'No Advance Registration Required', ics: 'Save Calendar (.ics)', all_days: 'All Days',
       abstract: 'Show Abstract', abstract_hide: 'Hide Abstract', tba: 'TBA', show_email: 'Reveal Email',
       modal_title: 'Confirm Email Address', modal_desc: 'Enter the 5-digit code below to view the contact email address.',
       confirm: 'Verify', close: 'Close', wrong: 'Code mismatch. Please try again.',
-      map_open: 'Open Map', sponsors: 'Sponsors', archive: 'Past Workshops & Archive',
+      map_open: 'Open Map', sponsors: 'Host & Supporting Societies', archive: 'Past Workshops & Archive',
       participants: 'Confirmed Participants (Public Consent)', excerpt: 'Schedule Highlights', full_program: 'View Full Program →',
-      no_downloads: 'No downloadable documents are currently posted.', fee_cat: 'Category', fee_amt: 'Amount', fee_state: 'Status',
-      fee_free: 'Free', fee_paid: 'Paid', fee_tbd: 'TBD'
+      no_downloads: 'No downloadable documents are currently posted.', fee_cat: 'Category', fee_amt: 'Registration Fee', fee_state: 'Type',
+      fee_free: 'Free', fee_paid: 'Paid', fee_tbd: 'TBD',
+      key_dates: 'Key Dates', congress_dates: 'Congress Dates', glance: 'Program at a Glance',
+      filter_day: 'Filter This Day', showing_day: 'Selected (Show All)', hotel: 'Hotel & Accommodation',
+      title_lbl: 'Title', invited_badge: 'Invited Lecture', slides_dl: 'Slides'
     }}
   }};
 
@@ -513,7 +657,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
   function classifyFeeState(txt) {{
     var s = String(txt || '').trim().toLowerCase();
     if (!s || /미정|추후|tba|tbd/.test(s)) return t('fee_tbd');
-    if (/무료|free|0원|\\$0\\b|면제/.test(s)) return t('fee_free');
+    if (/무료|free|(?:^|[^0-9,])0\\s*원|\\$0\\b|면제/.test(s)) return t('fee_free');
     return t('fee_paid');
   }}
   function collectDownloads() {{
@@ -638,11 +782,14 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
     if (langGroup) langGroup.hidden = !HAS_BILINGUAL;
 
     var isPortal = (STYLE_ID === 'qisk-society');
+    var isCongress = (STYLE_ID === 'icbbs-congress');
     var nav = document.getElementById('top-nav');
     nav.innerHTML = '';
     var navItems = isPortal
       ? PORTAL_TABS.map(function(id) {{ return [id, id]; }})
-      : [['home', 'home'], ['program', 'program'], ['speakers', 'speakers'], ['registration', 'registration'], ['venue', 'venue']];
+      : (isCongress
+        ? [['home', 'congress_home'], ['speakers', 'plenary'], ['program', 'program'], ['registration', 'registration'], ['venue', 'venue_hotel']]
+        : [['home', 'home'], ['program', 'program'], ['speakers', 'speakers'], ['registration', 'registration'], ['venue', 'venue']]);
     navItems.forEach(function(pair) {{
       var a = h('a', {{ class: 'nav-link', href: '#' + pair[0], text: t(pair[1]) }});
       if (isPortal) {{
@@ -665,7 +812,9 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
     var left = h('div');
     if (tx(DATA.kicker)) left.appendChild(h('p', {{ class: 'kicker', text: tx(DATA.kicker) }}));
     left.appendChild(h('h1', {{ text: tx(DATA.title) }}));
-    if (tx(DATA.subtitle)) left.appendChild(h('p', {{ class: 'hero-sub', text: tx(DATA.subtitle) }}));
+    if (tx(DATA.subtitle)) {{
+      left.appendChild(h('p', {{ class: isCongress ? 'icbbs-slogan' : 'hero-sub', text: tx(DATA.subtitle) }}));
+    }}
     left.appendChild(h('div', {{ class: 'meta-pills' }}, [
       h('span', {{ text: t('dates') + ': ' + dateStr }}),
       h('span', {{ text: t('place') + ': ' + venueStr }})
@@ -673,21 +822,72 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
     left.appendChild(h('div', {{ class: 'cta-row' }}, [makeCtaButton(true), makeIcsButton()]));
     heroMount.appendChild(left);
 
-    if ({'true' if (split_hero or portal_hero) else 'false'}) {{
+    if ({'true' if (split_hero or portal_hero or congress_hero) else 'false'}) {{
       var dl = h('dl');
       dl.appendChild(h('dt', {{ text: t('dates') }})); dl.appendChild(h('dd', {{ text: dateStr }}));
       dl.appendChild(h('dt', {{ text: t('place') }})); dl.appendChild(h('dd', {{ text: venueStr }}));
       if (tx(DATA.host)) {{ dl.appendChild(h('dt', {{ text: t('host') }})); dl.appendChild(h('dd', {{ text: tx(DATA.host) }})); }}
-      var r = DATA.registration || {{}};
-      if (tx(r.deadline_display) || r.deadline) {{
+      var rHero = DATA.registration || {{}};
+      if (tx(rHero.deadline_display) || rHero.deadline) {{
         dl.appendChild(h('dt', {{ text: t('deadline') }}));
-        dl.appendChild(h('dd', {{ text: tx(r.deadline_display) || r.deadline }}));
+        dl.appendChild(h('dd', {{ text: tx(rHero.deadline_display) || rHero.deadline }}));
       }}
-      heroMount.appendChild(h('aside', {{ class: 'hero-fact-card' }}, [dl]));
+      var factKids = [dl];
+      if (isCongress) {{
+        var qGrid = h('div', {{ class: 'icbbs-quick-grid' }}, [
+          h('a', {{ class: 'icbbs-quick-link', href: '#speakers' }}, [h('span', {{ text: t('plenary') }}), h('span', {{ 'aria-hidden': 'true', text: '→' }})]),
+          h('a', {{ class: 'icbbs-quick-link', href: '#program' }}, [h('span', {{ text: t('program') }}), h('span', {{ 'aria-hidden': 'true', text: '→' }})]),
+          h('a', {{ class: 'icbbs-quick-link', href: '#registration' }}, [h('span', {{ text: t('registration') }}), h('span', {{ 'aria-hidden': 'true', text: '→' }})]),
+          h('a', {{ class: 'icbbs-quick-link', href: '#venue' }}, [h('span', {{ text: t('venue_hotel') }}), h('span', {{ 'aria-hidden': 'true', text: '→' }})])
+        ]);
+        factKids.push(qGrid);
+      }}
+      heroMount.appendChild(h('aside', {{ class: 'hero-fact-card' }}, factKids));
     }}
 
     var main = document.getElementById('main-content');
     main.innerHTML = '';
+
+    if (isCongress) {{
+      var kdItems = [];
+      if (Array.isArray(DATA.key_dates) && DATA.key_dates.length) {{
+        DATA.key_dates.forEach(function(kd) {{
+          if (kd && (tx(kd.label) || tx(kd.date))) {{
+            kdItems.push({{ date: tx(kd.date) || kd.date || '', label: tx(kd.label) || '' }});
+          }}
+        }});
+      }} else {{
+        (DATA.notices || []).filter(function(n) {{ return n && n.date && tx(n.text); }}).slice(0, 2).forEach(function(n) {{
+          var rawTxt = tx(n.text);
+          kdItems.push({{ date: n.date, label: rawTxt.length > 54 ? (rawTxt.slice(0, 52) + '…') : rawTxt }});
+        }});
+        var regKd = DATA.registration || {{}};
+        if (tx(regKd.deadline_display) || regKd.deadline) {{
+          kdItems.push({{ date: tx(regKd.deadline_display) || regKd.deadline, label: t('deadline') }});
+        }}
+        if (dateStr && dateStr !== t('tba')) {{
+          kdItems.push({{ date: dateStr, label: t('congress_dates') }});
+        }}
+      }}
+      if (kdItems.length) {{
+        var kdBand = h('section', {{ class: 'icbbs-keydates-band', id: 'key-dates', 'aria-label': t('key_dates') }});
+        var kdWrap = h('div', {{ class: 'wrap' }});
+        kdWrap.appendChild(h('div', {{ class: 'icbbs-keydates-head' }}, [
+          h('span', {{ class: 'icbbs-keydates-tag', text: 'KEY DATES' }}),
+          h('strong', {{ style: 'font-size:0.98rem;color:var(--brand)', text: t('key_dates') }})
+        ]));
+        var kdGrid = h('div', {{ class: 'icbbs-keydates-grid' }});
+        kdItems.forEach(function(item) {{
+          kdGrid.appendChild(h('div', {{ class: 'icbbs-kd-card' }}, [
+            h('div', {{ class: 'icbbs-kd-date', text: item.date }}),
+            h('div', {{ class: 'icbbs-kd-label', text: item.label }})
+          ]));
+        }});
+        kdWrap.appendChild(kdGrid);
+        kdBand.appendChild(kdWrap);
+        main.appendChild(kdBand);
+      }}
+    }}
 
     if (isPortal) {{
       var tabWrap = h('div', {{ class: 'wrap' }});
@@ -725,15 +925,64 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
       main.appendChild(secEl);
     }}
 
+    function makeMonogramNode(nameTxt, idx) {{
+      var raw = String(nameTxt || '').replace(/\\([^)]*\\)/g, ' ').replace(/(?:^|\\s)(?:Prof\\.?|Dr\\.?|Professor)(?=\\s|$)/gi, ' ').replace(/(명예교수|부교수|조교수|교수|박사|연구원|선생님|원장|소장)/g, ' ').replace(/[.,]/g, ' ').trim();
+      var parts = raw.split(/\\s+/).filter(Boolean);
+      var ini = 'SP';
+      if (parts.length && raw.charCodeAt(0) < 128) {{
+        var pick = parts.length >= 2 ? [parts[0], parts[parts.length - 1]] : [parts[0]];
+        ini = pick.map(function(p) {{ return p.charAt(0); }}).join('').toUpperCase() || 'SP';
+      }} else {{
+        var cl = raw.replace(/[^가-힣A-Za-z0-9]/g, '');
+        ini = (cl.length >= 2 ? cl.slice(-2) : (cl || '연사')).toUpperCase();
+      }}
+      var tones = ['#0a2e52', '#0e4c75', '#134e5e', '#1e3a5f'];
+      var bg = tones[idx % tones.length];
+      var ns = 'http' + '://www.w3.org/2000/svg';
+      var svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('viewBox', '0 0 120 160');
+      svg.setAttribute('aria-hidden', 'true');
+      var rect = document.createElementNS(ns, 'rect');
+      rect.setAttribute('width', '120'); rect.setAttribute('height', '160'); rect.setAttribute('fill', bg);
+      var cir = document.createElementNS(ns, 'circle');
+      cir.setAttribute('cx', '60'); cir.setAttribute('cy', '58'); cir.setAttribute('r', '25');
+      cir.setAttribute('fill', '#ffffff'); cir.setAttribute('fill-opacity', '0.16');
+      var sh = document.createElementNS(ns, 'path');
+      sh.setAttribute('d', 'M18 152 C24 112 96 112 102 152');
+      sh.setAttribute('fill', '#ffffff'); sh.setAttribute('fill-opacity', '0.16');
+      var txt = document.createElementNS(ns, 'text');
+      txt.setAttribute('x', '60'); txt.setAttribute('y', '74'); txt.setAttribute('text-anchor', 'middle');
+      txt.setAttribute('fill', '#ffffff'); txt.setAttribute('font-weight', '800'); txt.setAttribute('font-size', '25');
+      txt.textContent = ini;
+      svg.appendChild(rect); svg.appendChild(cir); svg.appendChild(sh); svg.appendChild(txt);
+      return svg;
+    }}
+
     var days = DATA.program || [];
     var spkMap = {{}};
     (DATA.speakers || []).forEach(function(s) {{ if (s.id) spkMap[s.id] = s; }});
     var dls = collectDownloads();
 
-    // 1. Overview + Notices (+ Portal Excerpt / Archive)
+    // 1. Overview + Notices (+ Congress Overview Table / Portal Excerpt / Archive)
     var homeSec = h('section', {{ class: 'sec', id: 'home' }});
     var homeWrap = h('div', {{ class: 'wrap' }});
-    homeWrap.appendChild(h('div', {{ class: 'sec-head' }}, [h('h2', {{ text: t('home') }})]));
+    homeWrap.appendChild(h('div', {{ class: 'sec-head' }}, [h('h2', {{ text: isCongress ? t('congress_home') : t('home') }})]));
+    if (isCongress) {{
+      var ovTbl = h('table', {{ class: 'icbbs-ov-table' }});
+      var ovBody = h('tbody');
+      var ovRows = [[t('title_lbl'), tx(DATA.title).replace(/\\n/g, ' ')]];
+      if (tx(DATA.subtitle)) ovRows.push([t('theme'), tx(DATA.subtitle)]);
+      ovRows.push([t('dates'), dateStr]);
+      ovRows.push([t('place'), venueStr]);
+      if (tx(DATA.host)) ovRows.push([t('host'), tx(DATA.host)]);
+      var rOv = DATA.registration || {{}};
+      if (tx(rOv.fee)) ovRows.push([t('fee'), tx(rOv.fee)]);
+      ovRows.forEach(function(pair) {{
+        if (pair[1]) ovBody.appendChild(h('tr', {{}}, [h('th', {{ scope: 'row', text: pair[0] }}), h('td', {{ text: pair[1] }})]));
+      }});
+      ovTbl.appendChild(ovBody);
+      homeWrap.appendChild(ovTbl);
+    }}
     if (tx(DATA.about)) {{
       var abCard = h('div', {{ class: 'card', style: 'margin-bottom:16px' }});
       tx(DATA.about).split(/\\n\\s*\\n/).forEach(function(par) {{
@@ -794,11 +1043,48 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
     homeSec.appendChild(homeWrap);
     mountSection('home', homeSec);
 
-    // 2. Program (Explicit Date Header on Every Day Block)
-    if (days.length || isPortal) {{
+    // Helper builders for Program & Speakers (Congress mounts Plenary Showcase before Program, matching icbbs2026.org)
+    function buildProgramSection() {{
+      if (!(days.length || isPortal)) return null;
       var progSec = h('section', {{ class: 'sec', id: 'program' }});
       var progWrap = h('div', {{ class: 'wrap' }});
       progWrap.appendChild(h('div', {{ class: 'sec-head' }}, [h('h2', {{ text: t('program') }})]));
+      if (isCongress && days.length >= 2) {{
+        var glBox = h('div', {{ class: 'icbbs-glance-box' }});
+        glBox.appendChild(h('strong', {{ style: 'font-size:0.98rem;color:var(--brand)', text: t('glance') }}));
+        var glGrid = h('div', {{ class: 'icbbs-glance-grid' }});
+        days.forEach(function(d, idx) {{
+          var key = String(idx);
+          var active = state.dayFilter === key;
+          var col = h('div', {{ class: 'icbbs-glance-col' }});
+          var topBlock = h('div');
+          topBlock.appendChild(h('div', {{ class: 'icbbs-glance-top', text: tx(d.label) || d.date || ('Day ' + (idx + 1)) }}));
+          var chips = h('div', {{ class: 'icbbs-glance-items' }});
+          (d.items || []).slice(0, 4).forEach(function(it) {{
+            var sp = it.speaker_id ? spkMap[it.speaker_id] : null;
+            var ttl = (sp && tx(sp.title)) ? tx(sp.title) : tx(it.title);
+            if (!ttl) return;
+            var isSoft = ['break', 'meal', 'social', 'registration'].indexOf(it.kind) >= 0;
+            var line = (it.time ? (it.time + ' ') : '') + (ttl.length > 34 ? (ttl.slice(0, 32) + '…') : ttl);
+            chips.appendChild(h('div', {{ class: 'icbbs-glance-chip' + (isSoft ? ' soft' : ''), text: line }}));
+          }});
+          topBlock.appendChild(chips);
+          col.appendChild(topBlock);
+          var fBtn = h('button', {{
+            type: 'button', class: 'icbbs-glance-btn',
+            'aria-pressed': active ? 'true' : 'false',
+            text: active ? t('showing_day') : t('filter_day')
+          }});
+          fBtn.addEventListener('click', function() {{
+            state.dayFilter = active ? 'all' : key;
+            render();
+          }});
+          col.appendChild(fBtn);
+          glGrid.appendChild(col);
+        }});
+        glBox.appendChild(glGrid);
+        progWrap.appendChild(glBox);
+      }}
       if (days.length > 1) {{
         var bar = h('div', {{ class: 'day-filter' }});
         var allBtn = h('button', {{ type: 'button', class: 'day-pill', 'aria-pressed': state.dayFilter === 'all' ? 'true' : 'false', text: t('all_days') }});
@@ -848,25 +1134,28 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
         progWrap.appendChild(blk);
       }});
       progSec.appendChild(progWrap);
-      mountSection('program', progSec);
+      return progSec;
     }}
 
-    // 3. Speakers (Unicode collation on fepw-international + aria-expanded accessible abstract toggle)
-    var spks = (DATA.speakers || []).filter(function(s) {{ return tx(s.name); }}).slice();
-    if (STYLE_ID === 'fepw-international' && typeof Intl !== 'undefined' && Intl.Collator) {{
-      var coll = new Intl.Collator([state.lang, 'en', 'ko'], {{ sensitivity: 'base' }});
-      spks.sort(function(a, b) {{ return coll.compare(tx(a.name), tx(b.name)); }});
-    }}
-    if (spks.length || isPortal) {{
+    function buildSpeakersSection() {{
+      var spks = (DATA.speakers || []).filter(function(s) {{ return tx(s.name); }}).slice();
+      if (STYLE_ID === 'fepw-international' && typeof Intl !== 'undefined' && Intl.Collator) {{
+        var coll = new Intl.Collator([state.lang, 'en', 'ko'], {{ sensitivity: 'base' }});
+        spks.sort(function(a, b) {{ return coll.compare(tx(a.name), tx(b.name)); }});
+      }}
+      if (!(spks.length || isPortal)) return null;
       var spSec = h('section', {{ class: 'sec', id: 'speakers' }});
       var spWrap = h('div', {{ class: 'wrap' }});
-      spWrap.appendChild(h('div', {{ class: 'sec-head' }}, [h('h2', {{ text: t('speakers') }})]));
+      spWrap.appendChild(h('div', {{ class: 'sec-head' }}, [h('h2', {{ text: isCongress ? t('plenary') : t('speakers') }})]));
       var grid = h('div', {{ class: 'cards-2' }});
       spks.forEach(function(s, sIdx) {{
-        var c = h('article', {{ class: 'card', id: s.id ? ('spk-' + s.id) : null }});
-        c.appendChild(h('div', {{ class: 'spk-name', text: tx(s.name) }}));
-        if (tx(s.affiliation)) c.appendChild(h('div', {{ class: 'spk-aff', text: tx(s.affiliation) }}));
-        c.appendChild(h('div', {{ class: 'spk-talk', text: tx(s.title) || t('tba') }}));
+        var bodyBox = h('div', {{ style: 'min-width:0' }});
+        if (isCongress) {{
+          bodyBox.appendChild(h('span', {{ class: 'icbbs-role-badge', text: tx(s.group) || t('invited_badge') }}));
+        }}
+        bodyBox.appendChild(h('div', {{ class: 'spk-name', text: tx(s.name) }}));
+        if (tx(s.affiliation)) bodyBox.appendChild(h('div', {{ class: 'spk-aff', text: tx(s.affiliation) }}));
+        bodyBox.appendChild(h('div', {{ class: 'spk-talk', text: tx(s.title) || t('tba') }}));
         var absTxt = tx(s.abstract);
         if (absTxt) {{
           var pid = 'abs-panel-' + (s.id || sIdx);
@@ -878,14 +1167,40 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
             btn.textContent = open ? t('abstract') : t('abstract_hide');
             panel.hidden = open;
           }});
-          c.appendChild(btn);
-          c.appendChild(panel);
+          bodyBox.appendChild(btn);
+          bodyBox.appendChild(panel);
         }}
-        grid.appendChild(c);
+        if (isCongress) {{
+          var pFrame = h('div', {{ class: 'icbbs-portrait' }});
+          if (s.photo && s.portrait_consent !== false) {{
+            var fpos = s.photo_focus === 'top' ? 'center 18%' : (s.photo_focus === 'bottom' ? 'center 82%' : 'center 50%');
+            pFrame.appendChild(h('img', {{ src: s.photo, alt: '', style: 'object-position:' + fpos }}));
+          }} else {{
+            pFrame.appendChild(makeMonogramNode(tx(s.name), sIdx));
+          }}
+          var cardEl = h('article', {{ class: 'icbbs-spk-card', id: s.id ? ('spk-' + s.id) : null }}, [pFrame, bodyBox]);
+          grid.appendChild(cardEl);
+        }} else {{
+          var c = h('article', {{ class: 'card', id: s.id ? ('spk-' + s.id) : null }});
+          while (bodyBox.firstChild) c.appendChild(bodyBox.firstChild);
+          grid.appendChild(c);
+        }}
       }});
       spWrap.appendChild(grid);
       spSec.appendChild(spWrap);
-      mountSection('speakers', spSec);
+      return spSec;
+    }}
+
+    if (isCongress) {{
+      var spBuilt = buildSpeakersSection();
+      if (spBuilt) mountSection('speakers', spBuilt);
+      var prBuilt = buildProgramSection();
+      if (prBuilt) mountSection('program', prBuilt);
+    }} else {{
+      var prBuilt2 = buildProgramSection();
+      if (prBuilt2) mountSection('program', prBuilt2);
+      var spBuilt2 = buildSpeakersSection();
+      if (spBuilt2) mountSection('speakers', spBuilt2);
     }}
 
     // 4. Registration (+ Fee Table Free/Paid/TBD + Consented Participants 4-col grid)
@@ -898,7 +1213,16 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
     if (tx(r.deadline_display) || r.deadline) facts.push(t('deadline') + ': ' + (tx(r.deadline_display) || r.deadline));
     if (tx(r.fee)) facts.push(t('fee') + ': ' + tx(r.fee));
     if (facts.length) regBox.appendChild(h('div', {{ style: 'font-weight:700', text: facts.join('  ·  ') }}));
-    var tiers = Array.isArray(r.tiers) && r.tiers.length ? r.tiers : (isPortal ? [{{ label: {{ ko: '일반 참가자', en: 'General Registration' }}, fee: r.fee || {{ ko: '미정', en: 'TBD' }} }}] : []);
+    var tiers = [];
+    if (Array.isArray(r.tiers) && r.tiers.length) {{
+      tiers = r.tiers;
+    }} else if (isCongress && Array.isArray(r.attendance_options) && r.attendance_options.length) {{
+      tiers = r.attendance_options.map(function(ao) {{
+        return {{ label: ao.label, fee: ao.fee || r.fee || {{ ko: '미정', en: 'TBD' }} }};
+      }});
+    }} else if (isPortal || isCongress) {{
+      tiers = [{{ label: {{ ko: '일반 참가 등록', en: 'General Registration' }}, fee: r.fee || {{ ko: '미정', en: 'TBD' }} }}];
+    }}
     if (tiers.length) {{
       var ft = h('table', {{ class: 'fee-table' }});
       ft.appendChild(h('thead', {{}}, [h('tr', {{}}, [h('th', {{ text: t('fee_cat') }}), h('th', {{ text: t('fee_amt') }}), h('th', {{ text: t('fee_state') }})])]));
@@ -953,7 +1277,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
       mountSection('downloads', dlSec);
     }}
 
-    // 6 & 7. Committees + Venue
+    // 6 & 7. Committees + Venue (+ Official Hotel / Accommodation & Joint Host Societies Strip)
     function buildCommitteeCard() {{
       var cCard = h('div', {{ class: 'card', id: isPortal ? null : 'committee' }});
       (DATA.committees || []).forEach(function(g) {{
@@ -994,19 +1318,49 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 
     var venSec = h('section', {{ class: 'sec', id: 'venue' }});
     var venWrap = h('div', {{ class: 'wrap' }});
-    venWrap.appendChild(h('div', {{ class: 'sec-head' }}, [h('h2', {{ text: isPortal ? t('venue') : (t('venue') + ' · ' + t('committee')) }})]));
+    venWrap.appendChild(h('div', {{ class: 'sec-head' }}, [h('h2', {{ text: isPortal ? t('venue') : ((isCongress ? t('venue_hotel') : t('venue')) + ' · ' + t('committee')) }})]));
     var vGrid = h('div', {{ class: isPortal ? '' : 'cards-2' }});
     var vCard = h('div', {{ class: 'card' }});
     vCard.appendChild(h('h3', {{ text: venueStr }}));
     if (tx(venue.address)) vCard.appendChild(h('p', {{ class: 'muted', text: tx(venue.address) }}));
     if (tx(venue.directions)) vCard.appendChild(h('p', {{ class: 'muted', text: tx(venue.directions) }}));
-    if (venue.map_url) vCard.appendChild(h('a', {{ class: 'btn btn-secondary', style: 'color:var(--ink);border-color:var(--line)', href: venue.map_url, target: '_blank', rel: 'noopener noreferrer', text: t('map_open') + ' ↗' }}));
+    if (Array.isArray(venue.routes) && venue.routes.length) {{
+      var rtList = h('ul', {{ class: 'clean-list', style: 'margin:10px 0' }});
+      venue.routes.forEach(function(rt) {{
+        if (rt && tx(rt.title)) {{
+          var stTxt = (rt.steps || []).map(tx).filter(Boolean).join(' → ');
+          rtList.appendChild(h('li', {{ text: tx(rt.title) + (stTxt ? ': ' + stTxt : '') }}));
+        }}
+      }});
+      vCard.appendChild(rtList);
+    }}
+    if (tx(DATA.accommodation)) {{
+      var hBox = h('div', {{ style: 'margin-top:14px;padding-top:12px;border-top:1px dashed var(--line)' }});
+      hBox.appendChild(h('h3', {{ text: t('hotel') }}));
+      hBox.appendChild(h('p', {{ class: 'muted', style: 'margin:0;white-space:pre-line', text: tx(DATA.accommodation) }}));
+      vCard.appendChild(hBox);
+    }}
+    if (venue.map_url) vCard.appendChild(h('a', {{ class: 'btn btn-secondary', style: 'margin-top:12px;color:var(--ink);border-color:var(--line)', href: venue.map_url, target: '_blank', rel: 'noopener noreferrer', text: t('map_open') + ' ↗' }}));
     vGrid.appendChild(vCard);
     if (!isPortal) vGrid.appendChild(buildCommitteeCard());
     venWrap.appendChild(vGrid);
 
     var sponsors = (DATA.sponsors || []).filter(function(s) {{ return tx(s.name); }});
-    if (sponsors.length) {{
+    if (isCongress && (tx(DATA.host) || sponsors.length)) {{
+      var socStrip = h('div', {{ class: 'icbbs-soc-strip', id: 'sponsors' }});
+      socStrip.appendChild(h('strong', {{ style: 'font-size:0.95rem;color:var(--brand)', text: t('sponsors') }}));
+      var pills = h('div', {{ class: 'icbbs-soc-pills' }});
+      if (tx(DATA.host)) {{
+        tx(DATA.host).split(/[,·\\/]/).map(function(x) {{ return x.trim(); }}).filter(Boolean).forEach(function(org) {{
+          pills.appendChild(h('span', {{ class: 'icbbs-soc-pill', text: org }}));
+        }});
+      }}
+      sponsors.forEach(function(s) {{
+        pills.appendChild(h('span', {{ class: 'icbbs-soc-pill', text: tx(s.name) }}));
+      }});
+      socStrip.appendChild(pills);
+      venWrap.appendChild(socStrip);
+    }} else if (sponsors.length) {{
       var spLine = h('div', {{ id: 'sponsors', style: 'margin-top:18px;font-size:0.92rem', class: 'muted' }});
       spLine.textContent = t('sponsors') + ': ' + sponsors.map(function(s) {{ return tx(s.name); }}).join(' · ');
       venWrap.appendChild(spLine);
@@ -1101,13 +1455,16 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 
 def _avatar_svg_data_uri(name_txt, bg_hex="#1e3a5f", fg_hex="#ffffff"):
     """연사 사진이 없을 때 사용하는 깔끔한 벡터 이니셜 모노그램."""
-    raw_nm = re.sub(r"\b(Prof\.?|Dr\.?|Professor)\b", "", str(name_txt or ""), flags=re.I)
-    raw_nm = re.sub(r"(명예교수|부교수|조교수|교수|박사|연구원|선생님|원장|소장)$", "", raw_nm.strip()).strip()
+    raw_nm = re.sub(r"\([^)]*\)", " ", str(name_txt or ""))
+    raw_nm = re.sub(r"(?:^|\s)(?:Prof\.?|Dr\.?|Professor)(?=\s|$)", " ", raw_nm, flags=re.I)
+    raw_nm = re.sub(r"(명예교수|부교수|조교수|교수|박사|연구원|선생님|원장|소장)", " ", raw_nm)
+    raw_nm = re.sub(r"[.,]", " ", raw_nm).strip()
     parts = [p for p in re.split(r"\s+", raw_nm) if p]
     if parts and ord(parts[0][0]) < 128:
-        initials = "".join(p[0] for p in parts[:2]).upper() or "SP"
+        pick = [parts[0], parts[-1]] if len(parts) >= 2 else [parts[0]]
+        initials = "".join(p[0] for p in pick).upper() or "SP"
     else:
-        clean = re.sub(r"\s+", "", raw_nm)
+        clean = re.sub(r"[^가-힣A-Za-z0-9]", "", raw_nm)
         initials = (clean[-2:] if len(clean) >= 2 else (clean or "연사")).upper()
     svg = (
         f'<svg xmlns="{SVG_NS}" viewBox="0 0 160 200">'

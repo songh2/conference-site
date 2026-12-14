@@ -532,7 +532,8 @@ def selftest_work_order_v2():
         example = ROOT / "sites" / "example-2027"
         base_data = json.loads((example / "conference.json").read_text(encoding="utf-8"))
 
-        # (1) 6종 완성형 홈페이지 아키타입 빌드 + 외부 글꼴 0건 + 평문 이메일 0건 + .ics 생성
+        # (1) 7종 완성형 홈페이지 아키타입 빌드 + 외부 글꼴 0건 + 평문 이메일 0건 + .ics 생성
+        ok("icbbs-congress" in WEB_ARCHETYPE_IDS and len(WEB_ARCHETYPE_IDS) == 7, "완성형 홈페이지 샘플 7종(icbbs-congress 포함) 등록 확인")
         for ws in WEB_ARCHETYPE_IDS:
             d = json.loads(json.dumps(base_data))
             d["web_style"] = ws
@@ -545,13 +546,26 @@ def selftest_work_order_v2():
             build(src, out, quiet=True)
             html_out = (out / "index.html").read_text(encoding="utf-8")
             ics_out = (out / "assets" / "conference.ics").read_text(encoding="utf-8")
+            extra_icbbs = (
+                ws != "icbbs-congress"
+                or all(cls in html_out for cls in ("icbbs-keydates-band", "icbbs-ov-table", "icbbs-spk-card", "icbbs-glance-grid", "icbbs-soc-strip"))
+            )
+            node_chk = "/opt/homebrew/bin/node" if Path("/opt/homebrew/bin/node").is_file() else shutil.which("node")
+            js_syntax_ok = True
+            if node_chk:
+                inline_scripts = re.findall(r"<script>(.*?)</script>", html_out, flags=re.S)
+                js_tmp = tmp / f"inline-{ws}.js"
+                js_tmp.write_text(inline_scripts[-1] if inline_scripts else "", encoding="utf-8")
+                js_syntax_ok = subprocess.run([node_chk, "--check", str(js_tmp)], capture_output=True).returncode == 0
             ok(
                 f'data-web-style="{ws}"' in html_out
+                and extra_icbbs
+                and js_syntax_ok
                 and not EXTERNAL_FONT_RE.search(html_out)
                 and not EMAIL_RE.search(re.sub(r"data:[^\"')]+", "", html_out))
                 and '"_todo"' not in html_out
                 and "BEGIN:VCALENDAR" in ics_out and "BEGIN:VEVENT" in ics_out,
-                f"완성형 홈페이지 '{ws}': 오프라인 로컬 글꼴·평문 이메일 0건·_todo 제거·.ics 생성",
+                f"완성형 홈페이지 '{ws}': 인라인 JS 문법·오프라인 로컬 글꼴·평문 이메일 0건·_todo 제거·.ics 생성",
             )
 
         # (2) 관리자 /edit 주소 차단 및 not_required 등록 상태 허용

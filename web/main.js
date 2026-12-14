@@ -357,6 +357,7 @@ const WEB_SAMPLE_META = [
   { id: 'qisk-society', tag: '샘플 4 · 학회 정기총회·다중 세션', title: '정기학술대회 포털·트랙형', desc: '병렬 트랙/세션 태그 표 + 공지사항 보드 + 등록비·마감 안내 박스', swatch: ['#141e46', '#1c4ed8', '#f4f6fb'] },
   { id: 'husnu-monograph', tag: '샘플 5 · 대학 간 공동 심포지엄', title: '한·일 공동 심포지엄 모노그래프형', desc: '차분한 미색 학술지 조판 + 중앙 정렬 헤더 + 초청 연사·조직위 2단 명단', swatch: ['#f7f3eb', '#243746', '#dcd4c6'] },
   { id: 'dgt-modern', tag: '샘플 6 · 현대 수학·물리 워크숍', title: '현대 기하·역학 테셀레이션형', desc: '코발트 기하 테셀레이션 헤더 + 깔끔한 스위스 그리드 시간표', swatch: ['#163b73', '#2558a5', '#f6f8fc'] },
+  { id: 'icbbs-congress', tag: '샘플 7 · 국제 연합 학술대회·컨벤션', title: 'ICBBS 국제 학술대회 컨벤션형', desc: '주요 일정(Key Dates) 띠 + 기조연사 3:4 초상 쇼케이스 + 한눈에 보는 다중일 시간표·등록비 표', swatch: ['#071f3a', '#0d4a7a', '#38bdf8'] },
   { id: 'default', tag: '기본 표준형', title: '4탭 분리 표준형 (서울대·일반 배색 지원)', desc: '홈·프로그램·등록·오시는 길 4개 탭 분리형 (내장 구글 시트 등록 폼 지원)', swatch: ['#0f2a46', '#173a5e', '#c69214'] },
 ];
 
@@ -388,7 +389,7 @@ function designSpecBanner() {
   });
   return h('div', { class: 'box', style: 'margin-bottom:16px' }, [
     h('h3', { text: '완성형 학회 홈페이지 샘플 선택 (클릭 즉시 우측 미리보기 반영)' }),
-    h('p', { class: 'f-help', text: '단과대학 색상만 바꾸는 대신 실제 학회 홈페이지 수준의 6가지 완성형 조판 샘플 중 마음에 드는 것을 고르세요. 샘플을 바꿔도 입력한 행사명·일정·연사 데이터는 절대 덮어써지지 않습니다.' }),
+    h('p', { class: 'f-help', text: '단과대학 색상만 바꾸는 대신 실제 학회 홈페이지 수준의 7가지 완성형 조판 샘플 중 마음에 드는 것을 고르세요. 샘플을 바꿔도 입력한 행사명·일정·연사 데이터는 절대 덮어써지지 않습니다.' }),
     h('div', { class: 'theme-grid', style: 'grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin-top:10px' }, cards),
   ]);
 }

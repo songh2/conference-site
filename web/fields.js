@@ -14,6 +14,7 @@ export const WEB_STYLES = [
   ['qisk-society', '완성형 샘플 4 · 정기학술대회 포털·트랙형'],
   ['husnu-monograph', '완성형 샘플 5 · 공동 심포지엄 모노그래프형'],
   ['dgt-modern', '완성형 샘플 6 · 현대 기하·역학 테셀레이션형'],
+  ['icbbs-congress', '완성형 샘플 7 · ICBBS 국제 학술대회 컨벤션형'],
 ];
 
 export const POSTER_LAYOUTS = [
@@ -249,7 +250,7 @@ export const TABS = [
   },
   {
     id: 'design', title: '디자인', icon: '⑦', fields: [
-      { type: 'select', key: 'web_style', label: '완성형 홈페이지 샘플 레이아웃 (6종 + 기본형)', options: WEB_STYLES, help: '입력한 행사 정보는 그대로 유지되며 홈페이지 전체 조판·구성만 고른 샘플로 바뀝니다.' },
+      { type: 'select', key: 'web_style', label: '완성형 홈페이지 샘플 레이아웃 (7종 + 기본형)', options: WEB_STYLES, help: '입력한 행사 정보는 그대로 유지되며 홈페이지 전체 조판·구성만 고른 샘플로 바뀝니다.' },
       { type: 'check', key: 'calendar_ics', label: '일정 캘린더 파일(assets/conference.ics) 함께 생성·배포' },
       { type: 'theme', key: 'theme', label: '보조 배색 (기본 4탭형 및 포스터 테마)' },
       {
@@ -525,8 +526,8 @@ export const WIZARD_STEPS = [
     step: 3,
     icon: '3',
     title: '샘플 디자인 선택',
-    sub: '완성형 홈페이지 6종 · 배색',
-    lead: '디자인을 몰라도 실제 학회 수준의 완성형 홈페이지 샘플 6종(또는 기본 4탭형) 중 마음에 드는 구성을 고르기만 하면 입력하신 행사 정보로 즉시 완성됩니다.',
+    sub: '완성형 홈페이지 7종 · 배색',
+    lead: '디자인을 몰라도 실제 학회 수준의 완성형 홈페이지 샘플 7종(또는 기본 4탭형) 중 마음에 드는 구성을 고르기만 하면 입력하신 행사 정보로 즉시 완성됩니다.',
     custom: 'wizTheme',
     fields: [
       { type: 'select', key: 'web_style', label: '완성형 홈페이지 샘플 고르기 (데이터 덮어쓰기 없음)', options: WEB_STYLES, help: '샘플을 바꿔도 1·2단계에서 입력한 행사명·일시·연사 데이터는 절대 지워지지 않습니다.' },

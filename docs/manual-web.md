@@ -192,7 +192,7 @@
 
 ## 9. v2.0 주요 개선 사항 요약
 
-- **완성형 홈페이지 샘플 6종 + 학술 포스터 샘플 7종 선택기**: 디자인 지식이 없어도 3단계 디자인 화면과 포스터 탭에서 완성형 홈페이지 샘플 6종(`kias-symposia`, `fomas-editorial`, `fepw-international`, `qisk-society`, `husnu-monograph`, `dgt-modern` + 기본 4탭형)과 학술 포스터 샘플 7종을 카드 클릭 한 번으로 전환할 수 있으며, 전환해도 입력한 행사 데이터(`conference.json`)는 덮어써지지 않습니다.
+- **완성형 홈페이지 샘플 7종 + 학술 포스터 샘플 7종 선택기**: 디자인 지식이 없어도 3단계 디자인 화면과 포스터 탭에서 완성형 홈페이지 샘플 7종(`kias-symposia`, `fomas-editorial`, `fepw-international`, `qisk-society`, `husnu-monograph`, `dgt-modern`, `icbbs-congress` + 기본 4탭형)과 학술 포스터 샘플 7종을 카드 클릭 한 번으로 전환할 수 있으며, 전환해도 입력한 행사 데이터(`conference.json`)는 덮어써지지 않습니다.
 - **등록 상태·관리자 주소 차단·캘린더(`.ics`)**: `registration.status` 에 `not_required`(별도 사전등록 없음)가 추가되었고, 구글 설문 `/edit` 관리자 편집 주소 입력 시 공개 배포가 즉시 차단됩니다. `calendar_ics: true` 이면 표준 일정 파일(`assets/conference.ics`)이 함께 만들어집니다.
 - **공개 게시용 ZIP과 내부 인수인계 패키지 분리**: `[홈페이지 게시용 ZIP]`은 내려받기 전 파일 목록·용량·JPEG 위치정보(EXIF/GPS) 제거·비공개 메모(`_todo`) 제외·평문 이메일 0건 검사를 거치며, `[내부 인수인계용 패키지]`에는 `DO_NOT_PUBLISH_TO_GITHUB.txt` 경고문과 수정용 `internal/conference.json`, 이미지 권리 대장(`ASSET_RIGHTS.json`), 비밀정보 없는 `HANDOVER.md`(개인 계정 Owner 2인 이상·전년도 저장소 이름 변경 금지·공유 드라이브 및 설문·시트 이중 권한 이관 절차)가 담깁니다.
 - **팩트챗(FactChat) 유료 호출 격리 및 로컬 안전 예산**: 가짜 모델 이름을 제거하고 텍스트 호출 시 `/estimate/` 엔드포인트를 호출하지 않으며, 로컬 안전 예산(`15 / 120 cr`) 원장과 타임아웃·5xx·차감액 누락 시 새로고침 뒤에도 유지되는 `정산 미확인` 잠금(자동 재시도 금지), 발송 전 이메일·전화번호·비공개 메모 마스킹, 추출 후보 체크박스 선택 반영, `[이 브라우저/PC에서 키 삭제]`와 `[포털에서 키 영구 해지 안내]` 분리를 적용했습니다.
