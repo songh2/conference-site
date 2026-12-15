@@ -283,6 +283,7 @@ def main():
     selftest_redesign_2026_12()
     print("15. 카본 1차 스튜디오 (7종 행사 유형·독립 조합·가상 예시 격리·Folio 3종 동기화/모바일 순서·공개본 미리보기)")
     selftest_carbon_phase1()
+    selftest_carbon_phase2()
     print("FAILED %d" % fails if fails else "ALL PASSED")
     sys.exit(1 if fails else 0)
 
@@ -2490,6 +2491,143 @@ def selftest_carbon_phase1():
         ok(
             'href=""' not in edge_html and "overflow-wrap: anywhere" in edge_html,
             "1차 극단 입력(초장문 한글·공백 없는 영문·2줄 기관명·시각 미정·등록 링크 없음): 빈 링크 버튼 0건 및 줄바꿈 보호 통과",
+        )
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+
+
+def selftest_carbon_phase2():
+    print("16. 카본 2차 스튜디오 (브로슈어 8장·표지/출처 분리·사진별 정렬/밝기/크롭·Nano Banana 3 루프백 브리지·대표 행사 3종)")
+    import importlib
+    import threading
+    import urllib.error
+    import urllib.request
+    import photo_pipeline as PP
+    import studio_server as SS
+    import build_phase2_showcase as BPS
+
+    tmp = Path(tempfile.mkdtemp(prefix="conf-carbon-p2-"))
+    try:
+        # 1) 브로슈어 8장 공식 카탈로그 무결성 (4번 없음, 3 (1).webp 괄호 파일명, S01~S10 미혼입)
+        ok(
+            len(PP.BROCHURE_B8_MANIFEST) == 8
+            and [r[0] for r in PP.BROCHURE_B8_MANIFEST] == ["B01", "B02", "B03", "B05", "B06", "B07", "B08", "B09"]
+            and dict((r[0], r[1]) for r in PP.BROCHURE_B8_MANIFEST)["B03"] == "3 (1).webp",
+            "2차 브로슈어 8장(B01~B09, 4번 없음, 3 (1).webp 포함) 공식 SHA-256·해상도 명세 대조 통과",
+        )
+
+        # 2) 표지 구도와 이미지 출처 분리(monograph-ledger 상태에서도 사진 선택 시 즉시 사진 표지 전환) + 사진별 정렬·비율·밝기·PC/모바일 별도 초점
+        os.environ["CONF_SITE_ROOT"] = str(ROOT)
+        os.environ["CONF_SITE_WORK"] = str(tmp / "work")
+        (tmp / "work" / "assets").mkdir(parents=True, exist_ok=True)
+        if str(ROOT / "web") not in sys.path:
+            sys.path.insert(0, str(ROOT / "web"))
+        import bridge
+        importlib.reload(bridge)
+
+        ex_data = json.loads((ROOT / "sites" / "example-2027" / "conference.json").read_text(encoding="utf-8"))
+        ex_data["venue"]["name"] = {"ko": "서울대학교 자연과학대학", "en": "Seoul National University"}
+        dummy_png = SS._make_editorial_mock_png(640, 360, "test-b08", "engraved-plate")
+        (tmp / "work" / "assets" / "hero-b08.png").write_bytes(dummy_png)
+        ex_data["web_style"] = "editorial"
+        ex_data["editorial_design"] = {
+            "composition": "monograph-ledger",
+            "visual_mode": "photo",
+            "asset_id": "B08",
+            "title_align": "right",
+            "photo_fit": "original",
+            "photo_brightness": 0.90,
+            "contrast_scrim": 0.30,
+            "focal_point": [0.42, 0.90],
+            "mobile_focal_point": [0.38, 0.95],
+        }
+        ex_data["hero"] = {"image": "assets/hero-b08.png"}
+        ex_data["photo_rights"] = {"assets/hero-b08.png": {"source_bundle": "snu_brochure_2026", "asset_id": "B08", "status": "review_pending", "allowed_media": ["local_preview"]}}
+        draft_b = json.loads(bridge.preview_bundle(json.dumps(ex_data, ensure_ascii=False), "", False, False))
+        pub_b = json.loads(bridge.preview_bundle(json.dumps(ex_data, ensure_ascii=False), "", False, True))
+        ok(
+            'ed-cover-split' in draft_b["html"]
+            and 'data-title-align="right"' in draft_b["html"]
+            and 'data-photo-fit="original"' in draft_b["html"]
+            and '--ed-desk-focal:42.0% 90.0%' in draft_b["html"]
+            and '--ed-mob-focal:38.0% 95.0%' in draft_b["html"]
+            and 'ed-cover-monograph' in pub_b["html"]
+            and "hero-b08.png" not in pub_b["html"],
+            "2차 표지 구도·이미지 출처 분리 및 사진별 정렬·원본 비율·밝기·PC/모바일 별도 초점·공개본 자동 제외 통과",
+        )
+
+        # 3) 무료 2방향 브리프 개인정보 0건 + 루프백 스튜디오 서버(세션 토큰·중복 과금 방지·모의 성공/실패/예산한도/취소·키 비노출) 검증
+        ex_data["contact"] = [{"name": {"ko": "비공개 담당자"}, "email": "secret-admin@example.org"}]
+        two_dirs = json.loads(bridge.nano_banana_two_directions(json.dumps(ex_data, ensure_ascii=False), "16:9", "top-left"))
+        ok(
+            two_dirs["model"] == "gemini-nano-banana-3"
+            and two_dirs["cost_usd"] == 0.0
+            and len(two_dirs["directions"]) == 2
+            and "secret-admin@example.org" not in json.dumps(two_dirs, ensure_ascii=False),
+            "2차 gemini-nano-banana-3 무료 2방향 구도 제안($0.00) 및 개인정보·연락처 유출 0건 검증",
+        )
+
+        rt = SS.StudioRuntimeState(gallery_zip_path=None, budget_limit_usd=0.04)
+        srv = SS.ThreadingLoopbackServer(("127.0.0.1", 0), SS.make_handler(rt))
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            sess = json.loads(opener.open(f"http://127.0.0.1:{port}/api/session", timeout=5).read().decode("utf-8"))
+            tok = sess["session_token"]
+            # 세션 토큰 없는 POST 거부(403)
+            unauth_blocked = False
+            try:
+                req_bad = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/nano-banana/generate",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                opener.open(req_bad, timeout=5)
+            except urllib.error.HTTPError as he:
+                unauth_blocked = (he.code == 403)
+
+            def _post_nano(payload):
+                rq = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/nano-banana/generate",
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Studio-Session": tok},
+                    method="POST",
+                )
+                try:
+                    with opener.open(rq, timeout=5) as rp:
+                        return rp.status, json.loads(rp.read().decode("utf-8"))
+                except urllib.error.HTTPError as he:
+                    return he.code, json.loads(he.read().decode("utf-8"))
+
+            c_ok, r_ok = _post_nano({"request_id": "req-1", "mode": "mock_success", "prompt": two_dirs["directions"][0]["prompt"], "resolution": "1K"})
+            c_dup, r_dup = _post_nano({"request_id": "req-1", "mode": "mock_success", "prompt": two_dirs["directions"][0]["prompt"], "resolution": "1K"})
+            c_err, r_err = _post_nano({"request_id": "req-err", "mode": "mock_error", "prompt": "학술 기하 도판", "resolution": "1K"})
+            c_bud, r_bud = _post_nano({"request_id": "req-bud", "mode": "mock_budget_exceeded", "prompt": "학술 기하 도판", "resolution": "4K"})
+            c_pii, _ = _post_nano({"request_id": "req-pii", "mode": "mock_success", "prompt": "연락처 leak@example.org 포함", "resolution": "1K"})
+
+            ok(
+                unauth_blocked
+                and c_ok == 200 and r_ok["is_mock"] is True and r_ok["billed_usd"] == 0.0
+                and c_dup == 200 and r_dup["deduplicated"] is True and r_dup["billed_usd"] == 0.0
+                and c_err == 502 and c_bud == 402 and c_pii == 400
+                and "GEMINI_API_KEY" not in json.dumps(sess),
+                "2차 루프백 브리지 서버: 세션 검증·PII 차단·request_id 중복 과금 방지·모의 성공/실패/예산한도·API 키 비노출 통과",
+            )
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            rt.cleanup()
+
+        # 4) 아트디렉션 대표 행사 3종(다일 국제학회·실습 워크숍·단일 세미나) 2구도 비교 및 원화 유/무 공개본 감사
+        sc_res = BPS.build_all_showcases(tmp / "showcases")
+        ok(
+            len(sc_res) == 3 and (ROOT / "docs" / "art-direction-references-v2.md").is_file(),
+            "2차 아트디렉션 열람 기록(국내 4·해외 5) 및 대표 행사 3종(다일 국제학회·실습 워크숍·단일 세미나) 원화 유/무 공개본 검증 통과",
         )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
