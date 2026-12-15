@@ -353,6 +353,7 @@ export function renderHeroMediaSelectorPanel(hooks) {
     refreshCheck,
     fastPatchPreviewStyle,
     toast,
+    onOpenFactchatReadiness,
   } = hooks;
 
   const st = getState();
@@ -940,6 +941,9 @@ export function renderHeroMediaSelectorPanel(hooks) {
     const remUsd = Math.max(0, (srv.budgetLimitUsd || 0.5) - (srv.spentUsd || 0));
 
     root.appendChild(h('div', { class: 'hero-ai-Connection' }, [
+      typeof onOpenFactchatReadiness === 'function' ? h('div', { class: 'row', style: 'justify-content:flex-end;margin-bottom:6px' }, [
+        h('button', { type: 'button', class: 'mini', id: 'btn-jump-factchat-readiness', text: '스누챗·FactChat 키 준비 및 안전 연결 열기 →', onclick: () => onOpenFactchatReadiness() }),
+      ]) : null,
       h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px' }, [
         h('b', { text: `생성 모델: gemini-nano-banana-3 (해상도 ${heroUiState.aiResolution} · 1장 · 예상 출력 단가 $${unitUsd.toFixed(4)} · 잔여 예산 $${remUsd.toFixed(4)})` }),
         h('span', {

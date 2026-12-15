@@ -1,5 +1,8 @@
-// 자료(공문·포스터·안내 메일)를 AI 에 보내 conference.json 후보를 받는다 (P0-6 유료 실행 격리 적용).
-// API 키는 사용자의 것이며 이 브라우저에서 고른 AI 서비스로만 보낸다(이 웹 도구의 서버는 없다).
+// 자료(공문·포스터·안내 메일)를 AI 에 보내 conference.json 후보를 받는다 (P0-6 유료 실행 격리 + FactChat 브라우저 키 저장 원천 차단 적용).
+// - FactChat 키는 localStorage / sessionStorage / 쿠키 / URL / 진단 객체에 절대 저장하지 않으며,
+//   기존 버전이 conf-builder:aikey 에 남겨 둔 FactChat 키가 있으면 값을 표시하거나 자동 전송하지 않고
+//   사용자가 [기존 키 지우기]를 눌렀을 때만 다른 서비스(OpenAI 등)의 키를 건드리지 않고 안전하게 삭제한다.
+// - 서비스(factchat / openai / custom) 전환 시 키·모델·예산 원장·캐시가 서로 섞이지 않도록 공급자별로 분리한다.
 // 주의: 텍스트 요청에는 /v1/gateway/estimate/ 를 절대 호출하지 않는다(팩트챗 공식 문서상 이미지 생성 전용).
 import { writeTemp, call } from './engine.js';
 
@@ -12,9 +15,9 @@ export const PROVIDERS = {
     base: `${HTTPS}api.baze.co/v1/gateway`,
     model: '',
     slash: true,
-    keyHelp: '서울대 팩트챗 API Gateway 에서 만든 전용 키를 넣으세요. 사용료는 키 소유 계정의 크레딧에서 차감됩니다.',
-    modelHelp: '"모델 목록 불러오기"를 눌러 현재 계정에 허용된 모델을 고르거나 모델 ID를 직접 입력하세요(claude-… 계열은 포스터 이미지도 읽음).',
-    revokeText: '이 브라우저에서 키를 지워도 발급된 키 자체는 살아 있습니다. 키 유출이 의심되거나 작업이 끝났다면 서울대 팩트챗 웹 포털 → 왼쪽 아래 [API Gateway] → 해당 키 옆 [삭제/해지]를 눌러 포털에서 영구 해지하세요.',
+    keyHelp: '서울대 팩트챗 API Gateway 에서 만든 전용 키입니다. 브라우저에 저장되지 않으며, 이미지 생성과 안전한 연결은 상단 [준비 사항 → 안전하게 연결]에서 로컬 서버로 연결하세요.',
+    modelHelp: '"모델 목록 불러오기"를 눌러 현재 계정에 허용된 텍스트 모델을 고르거나 모델 ID를 직접 입력하세요(claude-… 계열은 포스터 이미지도 읽음).',
+    revokeText: '로컬 연결을 해제하거나 브라우저 메모리를 비워도 발급된 키 자체는 살아 있습니다. 키 유출이 의심되거나 작업이 끝났다면 서울대 스누챗·팩트챗 웹 화면 → 왼쪽 아래 [API Gateway] → 해당 키 옆 메뉴에서 영구 폐기(해지)하세요.',
   },
   openai: {
     name: 'OpenAI (개인 계정)',
@@ -40,68 +43,183 @@ export const PROVIDERS = {
 
 const SKEY = 'conf-builder:ai';
 const KKEY = 'conf-builder:aikey';
+const KKEY_OWNER = 'conf-builder:aikey-provider';
 export const LEDGER_KEY = 'conf-builder:ai-ledger';
-let memoryKey = '';
+const memoryKeysByProvider = { factchat: '', openai: '', custom: '' };
 export const OFFICIAL_HOSTS = ['api.baze.co', 'factchat-cloud.mindlogic.ai', 'api.openai.com'];
 const OLD_FACTCHAT_BASE = `${HTTPS}factchat-cloud.mindlogic.ai/v1/gateway`;
 
 export const DEFAULT_BUDGET = { perCallLimit: 15, sessionLimit: 120 };
 
-export function loadSettings() {
-  let s = {};
-  try { s = JSON.parse(localStorage.getItem(SKEY) || '{}'); } catch (e) { s = {}; }
-  s.provider = PROVIDERS[s.provider] ? s.provider : 'factchat';
-  const p = PROVIDERS[s.provider];
-  s.base = s.base || p.base;
-  if (s.provider === 'factchat' && s.base.replace(/\/+$/, '') === OLD_FACTCHAT_BASE) s.base = p.base;
-  // 예전 판에 하드코딩되어 있던 가짜/고정 모델값 정리
-  if (s.model === 'gpt-6-luna') s.model = '';
-  s.model = s.model || p.model;
-  s.remember = !!s.remember;
-  s.redactPii = s.redactPii !== false;
-  s.perCallLimit = Number(s.perCallLimit) > 0 ? Number(s.perCallLimit) : DEFAULT_BUDGET.perCallLimit;
-  s.sessionLimit = Number(s.sessionLimit) > 0 ? Number(s.sessionLimit) : DEFAULT_BUDGET.sessionLimit;
+function readRawSettingsObj() {
+  try { return JSON.parse(localStorage.getItem(SKEY) || '{}') || {}; } catch (e) { return {}; }
+}
+
+function activeProviderFromStorage() {
+  const raw = readRawSettingsObj();
+  return PROVIDERS[raw.provider] ? raw.provider : 'factchat';
+}
+
+export function inspectLegacyBrowserKey() {
+  let hasRawKey = false;
+  let owner = '';
+  try {
+    const val = localStorage.getItem(KKEY);
+    hasRawKey = Boolean(val && String(val).trim());
+    owner = String(localStorage.getItem(KKEY_OWNER) || '').trim();
+  } catch (e) {
+    return { hasLegacyFactchatKey: false, hasOtherProviderBrowserKey: false, storedProvider: '' };
+  }
+  if (!hasRawKey) {
+    return { hasLegacyFactchatKey: false, hasOtherProviderBrowserKey: false, storedProvider: '' };
+  }
+  const raw = readRawSettingsObj();
+  const effectiveOwner = owner || (PROVIDERS[raw.provider] ? raw.provider : 'factchat');
+  return {
+    hasLegacyFactchatKey: effectiveOwner === 'factchat',
+    hasOtherProviderBrowserKey: effectiveOwner !== 'factchat',
+    storedProvider: effectiveOwner,
+  };
+}
+
+export function clearLegacyFactchatBrowserKey() {
+  memoryKeysByProvider.factchat = '';
+  const info = inspectLegacyBrowserKey();
+  if (!info.hasLegacyFactchatKey) {
+    return { cleared: false, preservedOtherProvider: info.hasOtherProviderBrowserKey };
+  }
+  try {
+    localStorage.removeItem(KKEY);
+    localStorage.removeItem(KKEY_OWNER);
+    sessionStorage.removeItem(KKEY);
+    const raw = readRawSettingsObj();
+    if (raw.provider === 'factchat' || !raw.provider) raw.remember = false;
+    if (raw.byProvider && raw.byProvider.factchat) raw.byProvider.factchat.remember = false;
+    localStorage.setItem(SKEY, JSON.stringify(raw));
+  } catch (e) { /* ignore */ }
+  return { cleared: true, preservedOtherProvider: false };
+}
+
+export function loadSettings(targetProvider = null) {
+  const raw = readRawSettingsObj();
+  const prov = (targetProvider && PROVIDERS[targetProvider])
+    ? targetProvider
+    : (PROVIDERS[raw.provider] ? raw.provider : 'factchat');
+  const p = PROVIDERS[prov];
+  const byProv = (raw.byProvider && typeof raw.byProvider === 'object' && raw.byProvider[prov]) ? raw.byProvider[prov] : {};
+
+  let base = (byProv.base !== undefined ? byProv.base : (raw.provider === prov ? raw.base : '')) || p.base;
+  if (prov === 'factchat' && base && base.replace(/\/+$/, '') === OLD_FACTCHAT_BASE) {
+    // 두 공식 게이트웨이 모두 유효하나 기본 표시값은 게이트웨이 설정을 유지
+    base = OLD_FACTCHAT_BASE;
+  }
+  let model = (byProv.model !== undefined ? byProv.model : (raw.provider === prov ? raw.model : '')) || p.model;
+  if (model === 'gpt-6-luna') model = '';
+
+  // FactChat 은 브라우저 영구 저장(remember)을 원천 비활성화한다
+  const remember = prov === 'factchat' ? false : Boolean(byProv.remember !== undefined ? byProv.remember : (raw.provider === prov && raw.remember));
+  const redactPii = (byProv.redactPii !== undefined ? byProv.redactPii : raw.redactPii) !== false;
+  const perCallLimit = Number(byProv.perCallLimit || raw.perCallLimit) > 0 ? Number(byProv.perCallLimit || raw.perCallLimit) : DEFAULT_BUDGET.perCallLimit;
+  const sessionLimit = Number(byProv.sessionLimit || raw.sessionLimit) > 0 ? Number(byProv.sessionLimit || raw.sessionLimit) : DEFAULT_BUDGET.sessionLimit;
+
   let stored = '';
   try {
     sessionStorage.removeItem(KKEY);
-    stored = s.remember ? (localStorage.getItem(KKEY) || '') : '';
-    if (!s.remember) localStorage.removeItem(KKEY);
+    if (prov !== 'factchat' && remember) {
+      const info = inspectLegacyBrowserKey();
+      if (!info.hasLegacyFactchatKey && (!info.storedProvider || info.storedProvider === prov)) {
+        stored = localStorage.getItem(KKEY) || '';
+      }
+    }
   } catch (e) { stored = ''; }
-  s.key = memoryKey || stored;
-  return s;
+
+  // 주의: 기존 브라우저에 저장된 FactChat 키(conf-builder:aikey)는 절대 자동 로드하거나 화면에 표시하지 않는다!
+  const key = memoryKeysByProvider[prov] || (prov === 'factchat' ? '' : stored);
+
+  return {
+    provider: prov,
+    base,
+    model,
+    remember,
+    sendImages: byProv.sendImages !== undefined ? byProv.sendImages : raw.sendImages,
+    redactPii,
+    perCallLimit,
+    sessionLimit,
+    key,
+  };
 }
 
 export function saveSettings(s) {
-  memoryKey = s.key || '';
+  const prov = PROVIDERS[s.provider] ? s.provider : 'factchat';
+  const safeRemember = prov === 'factchat' ? false : Boolean(s.remember);
+  memoryKeysByProvider[prov] = s.key || '';
+
   try {
-    localStorage.setItem(SKEY, JSON.stringify({
-      provider: s.provider,
-      base: s.base,
-      model: s.model,
-      remember: s.remember,
+    const prevRaw = readRawSettingsObj();
+    const byProvider = Object.assign({}, prevRaw.byProvider || {});
+    byProvider[prov] = {
+      base: s.base || PROVIDERS[prov].base,
+      model: s.model || '',
+      remember: safeRemember,
       sendImages: s.sendImages,
       redactPii: s.redactPii !== false,
       perCallLimit: Number(s.perCallLimit) > 0 ? Number(s.perCallLimit) : DEFAULT_BUDGET.perCallLimit,
       sessionLimit: Number(s.sessionLimit) > 0 ? Number(s.sessionLimit) : DEFAULT_BUDGET.sessionLimit,
+    };
+    localStorage.setItem(SKEY, JSON.stringify({
+      provider: prov,
+      base: byProvider[prov].base,
+      model: byProvider[prov].model,
+      remember: safeRemember,
+      sendImages: s.sendImages,
+      redactPii: byProvider[prov].redactPii,
+      perCallLimit: byProvider[prov].perCallLimit,
+      sessionLimit: byProvider[prov].sessionLimit,
+      byProvider,
     }));
-    if (s.remember && s.key) localStorage.setItem(KKEY, s.key); else localStorage.removeItem(KKEY);
+
+    // FactChat 키는 절대 conf-builder:aikey 에 기록하지 않으며, 다른 서비스가 저장해 둔 키도 임의 삭제하지 않는다.
+    if (prov !== 'factchat') {
+      const info = inspectLegacyBrowserKey();
+      if (safeRemember && s.key) {
+        localStorage.setItem(KKEY, s.key);
+        localStorage.setItem(KKEY_OWNER, prov);
+      } else if (!info.hasLegacyFactchatKey && (!info.storedProvider || info.storedProvider === prov)) {
+        localStorage.removeItem(KKEY);
+        localStorage.removeItem(KKEY_OWNER);
+      }
+    }
     sessionStorage.removeItem(KKEY);
   } catch (e) { /* 저장 불가 시 현재 메모리에서만 유지 */ }
 }
 
-export function forgetKey() {
-  memoryKey = '';
-  try { localStorage.removeItem(KKEY); sessionStorage.removeItem(KKEY); } catch (e) { /* ignore */ }
+export function forgetKey(provider = null) {
+  const prov = provider && PROVIDERS[provider] ? provider : activeProviderFromStorage();
+  memoryKeysByProvider[prov] = '';
+  try {
+    const info = inspectLegacyBrowserKey();
+    if (!provider || info.storedProvider === prov || (prov === 'factchat' && info.hasLegacyFactchatKey)) {
+      localStorage.removeItem(KKEY);
+      localStorage.removeItem(KKEY_OWNER);
+    }
+    sessionStorage.removeItem(KKEY);
+  } catch (e) { /* ignore */ }
 }
 
 export function revokeGuidance(provider) {
   return (PROVIDERS[provider] || PROVIDERS.factchat).revokeText;
 }
 
-// ---------- 로컬 앱 예산 예약 원장 (정산 미확인 잠금 영속 보존) ----------
-export function loadLedger() {
+// ---------- 로컬 앱 예산 예약 원장 (공급자별 분리 + 정산 미확인 잠금 영속 보존) ----------
+function ledgerStorageKeyFor(provider = null) {
+  const prov = provider && PROVIDERS[provider] ? provider : activeProviderFromStorage();
+  return prov === 'factchat' ? LEDGER_KEY : `${LEDGER_KEY}:${prov}`;
+}
+
+export function loadLedger(provider = null) {
   let l = {};
-  try { l = JSON.parse(localStorage.getItem(LEDGER_KEY) || '{}'); } catch (e) { l = {}; }
+  const lKey = ledgerStorageKeyFor(provider);
+  try { l = JSON.parse(localStorage.getItem(lKey) || '{}'); } catch (e) { l = {}; }
   return {
     spentCredits: typeof l.spentCredits === 'number' ? Math.round(l.spentCredits * 1000) / 1000 : 0,
     reservedCredits: typeof l.reservedCredits === 'number' ? Math.round(l.reservedCredits * 1000) / 1000 : 0,
@@ -111,8 +229,9 @@ export function loadLedger() {
   };
 }
 
-function saveLedger(l) {
-  try { localStorage.setItem(LEDGER_KEY, JSON.stringify(l)); } catch (e) { /* ignore */ }
+function saveLedger(l, provider = null) {
+  const lKey = ledgerStorageKeyFor(provider);
+  try { localStorage.setItem(lKey, JSON.stringify(l)); } catch (e) { /* ignore */ }
   return l;
 }
 
@@ -126,15 +245,16 @@ export function estimateLocalMaxCredits(s, charCount, imageCount, maxTokens = 16
 }
 
 export function reserveBudget(s, estimatedCredits) {
-  const l = loadLedger();
+  const prov = (s && s.provider) || activeProviderFromStorage();
+  const l = loadLedger(prov);
   if (l.pendingSettlement) {
     throw new Error(`이전 유료 AI 호출이 '정산 미확인' 상태입니다(${l.pendingSettlement.reason}). 자동 재시도로 인한 이중 과금을 막기 위해 잠겨 있으니, 포털에서 크레딧 차감 여부를 확인한 뒤 [정산 확인 완료 · 잠금 해제]를 눌러 주세요.`);
   }
   if (l.inFlight) {
     throw new Error('이미 AI 요청이 진행 중입니다. 중복 과금을 막기 위해 응답이 끝날 때까지 기다려 주세요.');
   }
-  const perLimit = Number(s.perCallLimit) || DEFAULT_BUDGET.perCallLimit;
-  const sesLimit = Number(s.sessionLimit) || DEFAULT_BUDGET.sessionLimit;
+  const perLimit = Number(s && s.perCallLimit) || DEFAULT_BUDGET.perCallLimit;
+  const sesLimit = Number(s && s.sessionLimit) || DEFAULT_BUDGET.sessionLimit;
   const est = Math.max(0.1, Number(estimatedCredits) || 1);
   if (est > perLimit) {
     throw new Error(`이번 요청의 예상 최대 비용(${est} cr)이 이 앱에 설정한 1회 안전 한도(${perLimit} cr)를 넘습니다. 파일/쪽수를 줄이거나 한도를 조정하세요.`);
@@ -145,12 +265,13 @@ export function reserveBudget(s, estimatedCredits) {
   const txId = 'tx-' + Date.now();
   l.inFlight = true;
   l.reservedCredits = est;
-  saveLedger(l);
-  return { txId, reserved: est };
+  saveLedger(l, prov);
+  return { txId, reserved: est, provider: prov };
 }
 
 export function settleBudget(tx, s, resBody, errObj) {
-  const l = loadLedger();
+  const prov = (tx && tx.provider) || (s && s.provider) || activeProviderFromStorage();
+  const l = loadLedger(prov);
   l.inFlight = false;
   const reserved = l.reservedCredits || (tx && tx.reserved) || 0;
   l.reservedCredits = 0;
@@ -160,13 +281,13 @@ export function settleBudget(tx, s, resBody, errObj) {
       // 타임아웃·네트워크 단절·5xx 등 서버 과금 여부를 확신할 수 없는 경우 예약분을 보수적으로 유지하고 정산 미확인 잠금
       l.pendingSettlement = {
         at: new Date().toISOString(),
-        model: s.model || '',
+        model: (s && s.model) || '',
         reserved,
         reason: errObj.message || '응답 지연 또는 연결 중단',
       };
       l.spentCredits = Math.round((l.spentCredits + reserved) * 1000) / 1000;
     }
-    saveLedger(l);
+    saveLedger(l, prov);
     return l;
   }
 
@@ -174,39 +295,39 @@ export function settleBudget(tx, s, resBody, errObj) {
     ? resBody.billing.deducted_credit
     : null;
 
-  if (s.provider === 'factchat' && deducted === null) {
+  if ((s && s.provider) === 'factchat' && deducted === null) {
     // 팩트챗 게이트웨이 응답에 billing.deducted_credit 가 누락된 경우 정산 미확인 상태로 표시
     l.pendingSettlement = {
       at: new Date().toISOString(),
-      model: s.model || '',
+      model: (s && s.model) || '',
       reserved,
       reason: '응답에 billing.deducted_credit 정산 필드가 없습니다',
     };
     l.spentCredits = Math.round((l.spentCredits + reserved) * 1000) / 1000;
-    saveLedger(l);
+    saveLedger(l, prov);
     return l;
   }
 
   const actual = deducted !== null ? deducted : reserved;
   l.spentCredits = Math.round((l.spentCredits + actual) * 1000) / 1000;
-  l.history.push({ at: new Date().toISOString(), model: s.model || '', credits: actual, exact: deducted !== null });
-  saveLedger(l);
+  l.history.push({ at: new Date().toISOString(), model: (s && s.model) || '', credits: actual, exact: deducted !== null });
+  saveLedger(l, prov);
   return l;
 }
 
-export function clearPendingSettlement(adjustSpentToZero = false) {
-  const l = loadLedger();
+export function clearPendingSettlement(adjustSpentToZero = false, provider = null) {
+  const l = loadLedger(provider);
   if (l.pendingSettlement && adjustSpentToZero) {
     l.spentCredits = Math.max(0, Math.round((l.spentCredits - (l.pendingSettlement.reserved || 0)) * 1000) / 1000);
   }
   l.pendingSettlement = null;
   l.inFlight = false;
   l.reservedCredits = 0;
-  return saveLedger(l);
+  return saveLedger(l, provider);
 }
 
-export function resetLedger() {
-  return saveLedger({ spentCredits: 0, reservedCredits: 0, inFlight: false, pendingSettlement: null, history: [] });
+export function resetLedger(provider = null) {
+  return saveLedger({ spentCredits: 0, reservedCredits: 0, inFlight: false, pendingSettlement: null, history: [] }, provider);
 }
 
 // ---------- 발신 전 개인정보·비공개 메모 마스킹 ----------
@@ -253,7 +374,8 @@ export function keyShape(k) {
   if (/[^\x21-\x7e]/.test(v.trim())) return { ok: false, text: '키에 한글이나 특수 기호가 섞여 있습니다. 다시 복사해 붙여 넣으세요.' };
   const t = v.trim();
   const trimmed = t !== v ? ' · 앞뒤 빈칸은 자동으로 지웁니다' : '';
-  return { ok: true, text: t.length > 10 ? `입력됨: ${t.slice(0, 4)}…${t.slice(-4)} (${t.length}자)${trimmed}` : `입력됨: ${t.length}자 — 너무 짧습니다. 끝까지 복사했는지 확인하세요.` };
+  // 화면 캡처나 DOM 진단에서 키 일부 문자조차 노출되지 않도록 길이만 표시
+  return { ok: t.length > 10, text: t.length > 10 ? `입력됨 (${t.length}자 · 마스킹 보호됨)${trimmed}` : `입력됨: ${t.length}자 — 너무 짧습니다. 끝까지 복사했는지 확인하세요.` };
 }
 
 function endpoint(s, path) {
@@ -321,7 +443,6 @@ export async function listModels(s) {
 }
 
 // ---------- 자료 읽기 ----------
-const MAX_PAGES = 8;
 const MAX_IMAGES = 12;
 const LONG_SIDE = 1568;
 
@@ -450,7 +571,7 @@ export async function extract(s, system, rawParts, extra) {
 
 export async function chat(s, system, messages, opts) {
   const o = opts || {};
-  if (!s.key) throw new Error('API 키를 넣어 주세요 ("시작하기" 탭의 AI 칸).');
+  if (!s.key) throw new Error('API 키를 넣어 주세요 ("시작하기" 탭의 AI 칸 또는 상단 준비 사항).');
   if (!s.model || !s.model.trim()) throw new Error('모델 이름을 먼저 선택하거나 입력해 주세요 ("시작하기" 탭의 AI 칸).');
   const st = baseStatus(s.base); if (!st.ok) throw new Error(st.reason);
 
@@ -498,7 +619,6 @@ export function parseJson(text) {
   if (b > a) {
     try { return JSON.parse(t.slice(a, b + 1)); } catch (e) { /* 부분 복구 시도 */ }
   }
-  // 응답 잘림 등으로 닫는 괄호가 깨진 경우 최상위 유효 필드만 안전 추출 시도
   const partial = {};
   const slice = t.slice(a);
   for (const key of ['slug', 'title', 'subtitle', 'dates', 'venue', 'host', 'about', 'speakers', 'program', 'registration', '_todo']) {

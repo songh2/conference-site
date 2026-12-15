@@ -10,6 +10,10 @@ import {
 import { PRESET_HTML_CACHE } from './presets_cache.js';
 import { resolveFieldGuide, STUDIO_CONTROL_GUIDES } from './field_guides.js';
 import { renderHeroMediaSelectorPanel, refreshGalleryRuntimeState, heroUiState } from './hero_studio.js';
+import {
+  renderReadinessPanel, refreshFactchatSessionStatus, openReadinessCard,
+  renderReadinessReturnChip, readinessUiState, loadOrgReadiness,
+} from './readiness_panel.js';
 
 const ICON_ALERT = '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>';
 const ICON_KEY = '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3m-3 3 3 3m-5.5-.5 2.5 2.5"/></svg>';
@@ -59,6 +63,7 @@ window.__confStudioDiag = () => ({
   engineReady: E.isReady(),
   perfLog: state.lastPerfLog.slice(-60),
   hasVirtualSampleInData: Boolean(state.data && state.data._virtual_sample), iframeH1: state.iframeObserved.h1, iframeLang: state.iframeObserved.lang, iframeScrollY: state.iframeObserved.scrollY,
+  readinessOrg: loadOrgReadiness(), factchatState: readinessUiState.factchat.state, legacyKeyInfo: AI.inspectLegacyBrowserKey(),
 });
 
 const $ = (sel) => document.querySelector(sel);
@@ -410,6 +415,7 @@ async function init() {
   renderPreEngineCachedPreview();
   updatePcPreviewScale();
   bootEngine();
+  refreshFactchatSessionStatus().then(() => { if ($('#studio-readiness-section') || $('#hero-studio-panel')) renderTab(); });
   refreshGalleryRuntimeState().then(() => { if ($('#hero-studio-panel')) renderTab(); });
 }
 
@@ -1773,6 +1779,13 @@ function heroStudioHooks() {
     refreshCheck,
     fastPatchPreviewStyle,
     toast,
+    onOpenFactchatReadiness: () => {
+      if (!['wiz-basic', 'start'].includes(state.tab)) {
+        state.tab = state.mode === 'wizard' ? 'wiz-basic' : 'start';
+        renderNav();
+      }
+      openReadinessCard('factchat', () => renderTab());
+    },
   };
 }
 
@@ -2007,6 +2020,7 @@ function renderTab() {
   }
   if (state.mode === 'wizard') {
     if (tab.id === 'wiz-basic') {
+      panel.appendChild(renderReadinessPanel({ onRerender: () => { saveNow(); renderTab(); }, toast }));
       panel.appendChild(renderEventTypeStarterPanel({ closable: false }));
     }
     const dots = h('span', { class: 'wiz-dots', 'aria-hidden': 'true' }, WIZARD_STEPS.map((s) => h('i', { class: s.step < tab.step ? 'done' : (s.step === tab.step ? 'cur' : '') })));
@@ -2680,12 +2694,19 @@ function urlBox(where) {
 // ---------------------------------------------------------------- AI 디자인 (OpenDesign 방식, 사용자 키·크레딧 사용)
 function aiKeyInfo() {
   const s = AI.loadSettings();
-  if (!s.key) return h('div', { class: 'msg warn', text: '먼저 "시작하기" 탭의 AI 칸에 API 키(서울대 구성원은 팩트챗에서 발급)를 넣어 주세요. 키는 새로고침하면 다시 넣어야 합니다.' });
-  return h('div', { class: 'f-help', text: `쓰는 AI: ${(AI.PROVIDERS[s.provider] || {}).name || s.provider} · 모델 ${s.model} (모델은 "시작하기" 탭에서 바꿉니다. 더 정교한 결과는 claude-opus 계열 — 크레딧이 더 듭니다)` });
+  if (!s.key) {
+    return h('div', { class: 'msg warn' }, [
+      '이 선택형 AI 시안 기능은 API 키가 필요합니다(일반 홈페이지 제작·갤러리·픽토그램·활자 표지는 키 없이 무료 사용 가능). ',
+      '서울대 구성원은 상단 ',
+      h('b', { text: '준비 사항 → 안전하게 연결' }),
+      ' 안내를 확인하거나 "시작하기" 탭의 AI 칸에서 현재 세션에만 키를 연결하세요(브라우저 저장 안 함).',
+    ]);
+  }
+  return h('div', { class: 'f-help', text: `현재 연결된 텍스트 AI: ${(AI.PROVIDERS[s.provider] || {}).name || s.provider} · 모델 ${s.model || '(미선택)'} (브라우저 영구 저장 안 함)` });
 }
 function aiReady() {
   const s = AI.loadSettings();
-  if (!s.key) { toast('먼저 "시작하기" 탭의 AI 칸에 API 키를 넣어 주세요.', 'bad'); return null; }
+  if (!s.key) { toast('이 기능을 쓰려면 먼저 API 키를 현재 세션에 연결해 주세요(브라우저 저장소에 남기지 않음).', 'bad'); return null; }
   if (!guardBase(s)) return null;
   return s;
 }
@@ -3060,6 +3081,7 @@ const CUSTOM = {
 
   start() {
     const box = h('div', { class: 'custom' });
+    box.appendChild(renderReadinessPanel({ onRerender: () => { saveNow(); renderTab(); }, toast }));
     box.appendChild(renderEventTypeStarterPanel({ closable: false }));
     box.appendChild(h('div', { class: 'mode-callout' }, [
       h('p', { text: '처음 홈페이지를 만드시나요? 어려운 기술 용어 없이 4단계만 따라가며 완성할 수 있는 초보자 안내 모드가 준비되어 있습니다.' }),
@@ -3301,14 +3323,22 @@ const CUSTOM = {
   },
 
   registration() {
-    return renderSheetGuide({
+    const wrap = h('div', { class: 'custom' });
+    wrap.appendChild(h('div', { class: 'row', style: 'justify-content:flex-end;margin-bottom:8px' }, [
+      renderReadinessReturnChip('account', '업무용 Google 계정·공유 드라이브 준비 안내 열기 →', () => {
+        state.tab = state.mode === 'wizard' ? 'wiz-basic' : 'start';
+        renderNav(); renderTab();
+      }),
+    ]));
+    wrap.appendChild(renderSheetGuide({
       getRoot: () => state.data,
       onChanged: changed,
       makeScript: () => E.callJson('registration_code', JSON.stringify(state.data)),
       saveFile: save,
       onJump: jumpToPath,
       toast,
-    });
+    }));
+    return wrap;
   },
 
   poster() {
@@ -3385,6 +3415,12 @@ const CUSTOM = {
 
   deploy() {
     const box = h('div', { class: 'custom' });
+    box.appendChild(h('div', { class: 'row', style: 'justify-content:flex-end;margin-bottom:8px' }, [
+      renderReadinessReturnChip('account', '업무용 계정·GitHub 기관 조직 준비 안내 열기 →', () => {
+        state.tab = state.mode === 'wizard' ? 'wiz-basic' : 'start';
+        renderNav(); renderTab();
+      }),
+    ]));
     box.appendChild(renderDeployGuide({
       getRoot: () => state.data,
       onChanged: changed,
@@ -3569,9 +3605,22 @@ function aiPanel() {
   const model = h('input', { class: 'f-input', type: 'text', value: s.model, list: 'ai-models' });
   const models = h('datalist', { id: 'ai-models' });
   const keyHelp = h('div', { class: 'f-help' }); const modelHelp = h('div', { class: 'f-help' });
-  const sync = () => { const p = AI.PROVIDERS[prov.value]; keyHelp.textContent = p.keyHelp; modelHelp.textContent = p.modelHelp + ' 지금 선택: ' + (AI.canSendImages({ ...s, provider: prov.value, model: model.value }) ? '그림까지 읽음' : '글자만 읽음'); };
+  const remChip = h('span', { class: 'chip' });
+  const sync = () => {
+    const p = AI.PROVIDERS[prov.value];
+    keyHelp.textContent = p.keyHelp;
+    modelHelp.textContent = p.modelHelp + ' 지금 선택: ' + (AI.canSendImages({ ...s, provider: prov.value, model: model.value }) ? '그림까지 읽음' : '글자만 읽음');
+    if (prov.value === 'factchat') {
+      remember.checked = false;
+      remember.disabled = true;
+      remChip.style.display = 'none';
+    } else {
+      remember.disabled = false;
+      remChip.style.display = '';
+    }
+  };
   const persist = () => { Object.assign(s, { provider: prov.value, base: base.value.trim(), key: key.value.trim(), model: model.value.trim(), remember: remember.checked }); AI.saveSettings(s); sync(); };
-  prov.addEventListener('change', () => { const p = AI.PROVIDERS[prov.value]; base.value = p.base; model.value = p.model; persist(); });
+  prov.addEventListener('change', () => { const nextS = AI.loadSettings(prov.value); Object.assign(s, nextS); base.value = nextS.base; model.value = nextS.model; key.value = nextS.key; remember.checked = nextS.remember; updShape(); sync(); AI.saveSettings(s); });
   [base, key, model].forEach((el) => el.addEventListener('change', persist));
   key.addEventListener('input', () => { s.key = key.value.trim(); AI.saveSettings(s); });
   model.addEventListener('input', sync);
@@ -3594,7 +3643,7 @@ function aiPanel() {
       h('label', { class: 'f-label' }, ['모델', model, models, modelHelp]),
     ]),
     h('div', { class: 'row' }, [
-      h('span', { class: 'chip' }, [remember, h('label', { for: 'ai-remember', text: '이 브라우저에 키 기억 (권장하지 않음)' })]),
+      (() => { remChip.append(remember, h('label', { for: 'ai-remember', text: '이 브라우저에 키 기억 (개인 OpenAI 등 전용 · FactChat은 브라우저 저장 차단)' })); sync(); return remChip; })(),
       h('button', { type: 'button', class: 'btn-sm ghost', text: '이 브라우저/PC에서 키 삭제', onclick: () => { AI.forgetKey(); key.value = ''; remember.checked = false; persist(); updShape(); setShown(false); toast('이 브라우저 메모리·저장소에서 키를 삭제했습니다. 포털의 키 자체는 살아 있으니 필요 시 옆의 포털 해지 안내를 확인하세요.'); } }),
       h('button', { type: 'button', class: 'btn-sm ghost', text: '포털에서 키 영구 해지 안내', onclick: () => alert(AI.revokeGuidance(prov.value)) }),
       h('button', { type: 'button', class: 'btn-sm ghost', text: '모델 목록 불러오기', onclick: async () => { persist(); if (!guardBase(s)) return; try { const ms = await AI.listModels(s); models.innerHTML = ''; ms.forEach((m) => models.appendChild(h('option', { value: m.id }))); toast(`모델 ${ms.length}개를 불러왔습니다. 모델 칸을 누르면 고를 수 있습니다.`); } catch (e) { toast(e.message, 'bad'); } } }),
@@ -3697,7 +3746,7 @@ function keyGuide() {
         ]),
         h('p', { class: 'f-help', text: '사용료는 키를 만든 계정의 크레딧에서 차감됩니다. 키 삭제(해지)는 같은 API Gateway 화면에서 언제든 할 수 있고, 해지는 되돌릴 수 없습니다. 노출되었다면 즉시 해지하고 새 키를 발급받으세요.' }),
         h('p', { class: 'f-help', text: '학교 ChatGPT Edu 에서는 API 키 발급 안내를 찾지 못했습니다. 서울대 구성원은 팩트챗 키를 쓰세요.' }),
-        h('p', { class: 'src' }, ['출처: 서울대 팩트챗 개발자 문서 ', a('https://docs.factchat.kr/docs/snu/api-gateway/getting-started/overview', '개요'), ' · ', a('https://docs.factchat.kr/docs/snu/api-gateway/getting-started/authentication', '인증(API 키)'), ' (2026-10-27 확인. 문서에는 로그인할 사이트가 "서울대학교 웹사이트"로만 적혀 있음)']),
+        h('p', { class: 'src' }, ['참고: ', a('https://www.factchat.bot/ko/', 'FactChat 공식 안내'), ' 및 ', a('https://my.snu.ac.kr/', '서울대학교 포털(스누챗 접속)'), ' (2026-12-15 확인. 서울대 세부 허용 모델·크레딧 정책은 학교 스누챗 화면 기준이며 외부 비공개 개발 문서 주소는 검증 후보로만 취급함)']),
       ]),
       h('section', {}, [
         h('h4', { text: '② 개인 LLM 서비스: 예) OpenAI 키 발급' }),
