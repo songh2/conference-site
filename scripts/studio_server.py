@@ -154,9 +154,13 @@ class StudioRuntimeState:
 
 
 def find_default_gallery_zip():
+    env_p = str(os.environ.get("CONF_GALLERY_ZIP") or "").strip()
     candidates = [
-        Path.home() / "Downloads" / "conference-site_Gallery_B_8.zip",
+        Path(env_p).expanduser() if env_p else REPO_ROOT / "__none__",
+        REPO_ROOT / "conference-site_Gallery_B_8.zip",
         REPO_ROOT.parent / "conference-site_Gallery_B_8.zip",
+        Path.home() / "Downloads" / "conference-site_Gallery_B_8.zip",
+        Path.home() / "Desktop" / "conference-site_Gallery_B_8.zip",
     ]
     for c in candidates:
         try:

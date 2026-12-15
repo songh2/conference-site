@@ -42,6 +42,7 @@ COMPOSITIONS = (
     "threshold-nocturne",
     "monograph-ledger",
     "split-panorama",
+    "schedule-strip",
     "illustrated-plate",
     "woodblock-plate",
     "horizon-plate",
@@ -459,7 +460,7 @@ def resolve_editorial_plan(data):
     ground_hex = str(art_manifest.get("ground_hex") or ed.get("cover_ground") or "").strip()
     is_dark_ground_art = bool(ground_hex and _rel_lum(ground_hex) < 0.08)
 
-    PHOTO_COMPATIBLE_COMPOSITIONS = ("band-architecture", "threshold-nocturne", "split-panorama")
+    PHOTO_COMPATIBLE_COMPOSITIONS = ("band-architecture", "threshold-nocturne", "split-panorama", "schedule-strip")
     if active_fallback == "monograph-ledger":
         composition = "monograph-ledger"
     elif explicit_photo_mode and hero_img:
@@ -1549,16 +1550,52 @@ def _render_cover_html(data, plan, reg_state, lang="ko"):
           </div>
         </section>"""
 
-    # 3) split-panorama (하단 피사체 보존 파노라마 / 다인 심포지엄·관측·해안 학술대회 비대칭 표지)
+    # 3) split-panorama (강연 중심: 제목과 연사·강연 소개가 큰 영역, 옆에 보조 사진, 아래 초록·일정)
     if comp == "split-panorama":
         is_dark_sky = bool(plan["bottom_anchored_photo"] or (PP.CATALOG_EDITORIAL_GUIDE.get(plan["asset_id"]) or {}).get("dark_upper_sky"))
         masthead = _render_masthead_html(data, plan, reg_state, lang, dark_mode=is_dark_sky)
-        pic_html = _render_picture_html(data, plan, lang, cls="ed-split-picture", sizes="(max-width: 900px) 100vw, 58vw")
+        pic_html = _render_picture_html(data, plan, lang, cls="ed-split-picture", sizes="(max-width: 900px) 100vw, 46vw")
         cap_html = _render_photo_caption_html(data, plan, lang, dark_surface=is_dark_sky)
         cta_html = _render_primary_cta_html(reg_state, lang, variant="nocturne" if is_dark_sky else "editorial")
         host_obj = (data or {}).get("host")
         host_html = f'<div class="ed-kicker-host">{render_bi(host_obj, lang)}</div>' if (isinstance(host_obj, dict) and (host_obj.get("ko") or host_obj.get("en"))) else ""
         tone_cls = "is-night-dome" if is_dark_sky else "is-day-atelier"
+
+        spks = [s for s in ((data or {}).get("speakers") or []) if isinstance(s, dict) and (tx(s.get("name"), "ko") or tx(s.get("name"), "en"))]
+        spotlight_html = ""
+        if spks:
+            s0 = spks[0]
+            spk_label = {"ko": "초청 연사" if len(spks) == 1 else f"주요 연사 ({len(spks)}명)", "en": "Featured Speaker" if len(spks) == 1 else f"Featured Speakers ({len(spks)})"}
+            s0_name = render_bi(s0.get("name") or {}, lang)
+            s0_aff_obj = s0.get("affiliation") or {}
+            s0_aff = f' <span class="ed-split-spk-aff">· {render_bi(s0_aff_obj, lang)}</span>' if (tx(s0_aff_obj, "ko") or tx(s0_aff_obj, "en")) else ""
+            s0_talk_obj = s0.get("title") or {}
+            s0_talk = f'<div class="ed-split-talk-title">{render_bi(s0_talk_obj, lang)}</div>' if (tx(s0_talk_obj, "ko") or tx(s0_talk_obj, "en")) else ""
+            s0_abs_obj = s0.get("abstract") or {}
+            abs_ko = tx(s0_abs_obj, "ko")
+            abs_en = tx(s0_abs_obj, "en")
+            s0_abs_html = ""
+            if abs_ko or abs_en:
+                short_abs = {
+                    "ko": (abs_ko[:115] + "…") if len(abs_ko) > 118 else abs_ko,
+                    "en": (abs_en[:145] + "…") if len(abs_en) > 148 else abs_en,
+                }
+                s0_abs_html = f'<p class="ed-split-abs-lead">{render_bi(short_abs, lang)}</p>'
+            more_spks = ""
+            if len(spks) > 1:
+                others_ko = ", ".join(tx(x.get("name"), "ko") for x in spks[1:4] if tx(x.get("name"), "ko"))
+                others_en = ", ".join(tx(x.get("name"), "en") for x in spks[1:4] if tx(x.get("name"), "en"))
+                if others_ko or others_en:
+                    more_spks = f'<div class="ed-split-more-spks">+ {render_bi({"ko": others_ko, "en": others_en or others_ko}, lang)}</div>'
+            spotlight_html = f'''
+              <div class="ed-split-lecture-spotlight">
+                <div class="ed-split-spk-kicker">{render_bi(spk_label, lang)}</div>
+                <div class="ed-split-spk-who"><strong>{s0_name}</strong>{s0_aff}</div>
+                {s0_talk}
+                {s0_abs_html}
+                {more_spks}
+              </div>'''
+
         return f"""
         <section class="ed-cover ed-cover-split {tone_cls}" aria-label="행사 표지" data-title-align="{esc(plan['title_align'])}" data-photo-fit="{esc(plan['photo_fit'])}" style="--ed-photo-aspect:{esc(plan['photo_aspect'])};--ed-photo-scrim:{plan['contrast_scrim']};">
           {masthead}
@@ -1566,6 +1603,7 @@ def _render_cover_html(data, plan, reg_state, lang="ko"):
             <div class="ed-split-text">
               {host_html}
               {h1_block}
+              {spotlight_html}
               <dl class="ed-split-dl">
                 <div><dt>{render_bi({"ko": "일시", "en": "Dates"}, lang)}</dt><dd>{render_bi(date_obj, lang)} <span class="ed-fact-tz">{esc(tz)}</span></dd></div>
                 <div><dt>{render_bi({"ko": "장소", "en": "Venue"}, lang)}</dt><dd>{render_bi(venue_obj, lang)} {copy_btn_html}</dd></div>
@@ -1576,6 +1614,44 @@ def _render_cover_html(data, plan, reg_state, lang="ko"):
               <div class="ed-split-frame">{pic_html}</div>
               {cap_html}
             </figure>
+          </div>
+        </section>"""
+
+    # 3-0) schedule-strip (일정 중심: 얕은 사진 띠 + 간결한 제목·일시 바 + 곧바로 일자별 시간표 진입)
+    if comp == "schedule-strip":
+        masthead = _render_masthead_html(data, plan, reg_state, lang, dark_mode=False)
+        pic_html = _render_picture_html(data, plan, lang, cls="ed-strip-picture", sizes="100vw")
+        has_pic = bool(pic_html)
+        cap_html = _render_photo_caption_html(data, plan, lang, dark_surface=False) if has_pic else ""
+        cta_html = _render_primary_cta_html(reg_state, lang, variant="editorial")
+        host_obj = (data or {}).get("host")
+        host_html = f'<span class="ed-strip-host">{render_bi(host_obj, lang)}</span>' if (isinstance(host_obj, dict) and (host_obj.get("ko") or host_obj.get("en"))) else ""
+        band_html = ""
+        if has_pic:
+            band_html = f'''
+          <figure class="ed-strip-photo-band" id="ed-motion-anchor-band">
+            <div class="ed-strip-band-frame">{pic_html}</div>
+            <div class="ed-grid-wrap ed-strip-cap-wrap">{cap_html}</div>
+          </figure>'''
+        return f"""
+        {masthead}
+        <section class="ed-cover ed-cover-schedule-strip" aria-label="행사 표지" data-title-align="{esc(plan['title_align'])}" data-photo-fit="{esc(plan['photo_fit'])}" style="--ed-photo-aspect:{esc(plan['photo_aspect'])};--ed-photo-scrim:{plan['contrast_scrim']};">
+          {band_html}
+          <div class="ed-grid-wrap ed-strip-compact-header">
+            <div class="ed-strip-title-col">
+              {host_html}
+              {h1_block}
+            </div>
+            <div class="ed-strip-meta-row">
+              <div class="ed-strip-facts">
+                <strong class="ed-strip-when">{render_bi(_compact_date_summary_obj(data), lang)}</strong>
+                <span class="ed-fact-sep" aria-hidden="true">·</span>
+                <span class="ed-strip-where">{render_bi(venue_obj, lang)}</span>
+                <span class="ed-fact-tz">{esc(tz)}</span>
+                {copy_btn_html}
+              </div>
+              <div class="ed-strip-cta">{cta_html}</div>
+            </div>
           </div>
         </section>"""
 
@@ -3380,8 +3456,68 @@ def _build_editorial_css(plan):
     .ed-cover-split.is-night-dome .ed-subtitle-official,
     .ed-cover-split.is-night-dome .ed-subtitle-topic {{ color: rgba(244, 242, 236, 0.76); }}
     .ed-split-grid {{
-      display: grid; grid-template-columns: 1fr 1.18fr; gap: 36px 48px;
-      align-items: end; padding-top: 36px; padding-bottom: 36px;
+      display: grid; grid-template-columns: 1.18fr 0.96fr; gap: 32px 44px;
+      align-items: center; padding-top: 30px; padding-bottom: 30px;
+    }}
+    .ed-split-lecture-spotlight {{
+      margin: 16px 0 6px; padding: 12px 15px;
+      border-left: 3px solid var(--ed-accent);
+      background: rgba(128, 128, 128, 0.06);
+    }}
+    .ed-split-spk-kicker {{
+      font-size: 0.76rem; font-weight: 700; letter-spacing: 0.04em;
+      color: var(--ed-accent); margin-bottom: 3px; text-transform: uppercase;
+    }}
+    .ed-cover-split.is-night-dome .ed-split-spk-kicker {{ color: #F5B95F; }}
+    .ed-split-spk-who {{ font-size: 1.02rem; line-height: 1.4; }}
+    .ed-split-spk-aff {{ font-size: 0.88rem; opacity: 0.82; }}
+    .ed-split-talk-title {{
+      margin-top: 5px; font-weight: 700; font-size: 1.06rem; line-height: 1.36;
+    }}
+    .ed-split-abs-lead {{
+      margin: 6px 0 0; font-size: 0.88rem; line-height: 1.52; opacity: 0.86;
+    }}
+    .ed-split-more-spks {{ margin-top: 5px; font-size: 0.83rem; opacity: 0.78; }}
+    /* --- 구성 3-0: schedule-strip (일정 중심: 얕은 사진 띠 + 간결한 제목 + 시간표 바로 진입) --- */
+    .ed-cover-schedule-strip {{
+      border-bottom: 1.5px solid var(--ed-rule-strong);
+      background: var(--ed-bg);
+    }}
+    .ed-strip-photo-band {{ margin: 0; width: 100%; }}
+    .ed-strip-band-frame {{
+      width: 100%; height: 138px; overflow: hidden;
+      background: var(--ed-band); border-bottom: 1px solid var(--ed-rule);
+    }}
+    .ed-strip-picture, .ed-strip-picture img {{
+      display: block; width: 100%; height: 100%;
+      object-fit: var(--ed-photo-fit, cover);
+      object-position: var(--ed-desk-focal, 50% 50%);
+      filter: brightness(var(--ed-photo-brightness, 1)) contrast(var(--ed-photo-contrast, 1));
+    }}
+    .ed-strip-cap-wrap {{ display: flex; justify-content: flex-end; padding-top: 2px; }}
+    .ed-strip-compact-header {{ padding-top: 14px; padding-bottom: 14px; }}
+    .ed-strip-host {{
+      display: block; font-size: 0.8rem; font-weight: 650; color: var(--ed-muted); margin-bottom: 4px;
+    }}
+    .ed-cover-schedule-strip .ed-h1,
+    .ed-cover-schedule-strip .ed-h1.is-display,
+    .ed-cover-schedule-strip .ed-h1.is-long {{
+      font-size: clamp(1.52rem, 2.7vw, 2.35rem);
+      line-height: 1.16;
+    }}
+    .ed-cover-schedule-strip .ed-subtitle-official,
+    .ed-cover-schedule-strip .ed-subtitle-topic {{
+      margin-top: 4px; font-size: 0.9rem;
+    }}
+    .ed-strip-meta-row {{
+      margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--ed-rule);
+      display: flex; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 10px 18px; font-size: 0.9rem;
+    }}
+    .ed-strip-facts {{ display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 7px; }}
+    @media (max-width: 760px) {{
+      .ed-strip-band-frame {{ height: 96px; }}
+      .ed-strip-picture img {{ object-position: var(--ed-mob-focal, var(--ed-desk-focal, 50% 50%)); }}
     }}
     .ed-cover-split .ed-h1.is-display {{ font-size: clamp(2.1rem, 4.1vw, 3.7rem); }}
     .ed-kicker-host {{ font-size: 0.84rem; font-weight: 600; letter-spacing: 0.04em; opacity: 0.78; margin-bottom: 12px; }}
@@ -5057,6 +5193,41 @@ def _build_editorial_js():
       if (searchInput) {
         var ph = searchInput.getAttribute('data-ph-' + msg.lang);
         if (ph) searchInput.setAttribute('placeholder', ph);
+      }
+    } else if (msg.type === 'conf-preview-fast-photo' && msg.photoUrl) {
+      var covPics = document.querySelectorAll('.ed-cover picture');
+      var firstIm = null;
+      covPics.forEach(function (pic) {
+        pic.querySelectorAll('source').forEach(function (s) { s.setAttribute('srcset', msg.photoUrl); });
+        var im = pic.querySelector('img');
+        if (im) {
+          if (!firstIm) firstIm = im;
+          im.setAttribute('src', msg.photoUrl);
+          if (msg.alt) im.setAttribute('alt', msg.alt);
+          if (msg.focalCss) im.style.objectPosition = msg.focalCss;
+        }
+      });
+      if (typeof msg.caption === 'string') {
+        document.querySelectorAll('.ed-cover .ed-photo-caption').forEach(function (cp) { cp.textContent = msg.caption; });
+      }
+      var sendAck = function () {
+        try {
+          window.parent.postMessage({
+            type: 'conf-preview-fast-photo-ack',
+            token: msg.token || 0,
+            photoId: msg.photoId || '',
+            naturalWidth: firstIm ? (firstIm.naturalWidth || 0) : 0,
+            caption: typeof msg.caption === 'string' ? msg.caption : '',
+          }, '*');
+        } catch (err) {}
+      };
+      if (firstIm && firstIm.decode) {
+        firstIm.decode().then(sendAck).catch(sendAck);
+      } else if (firstIm && !firstIm.complete) {
+        firstIm.onload = sendAck;
+        firstIm.onerror = sendAck;
+      } else {
+        sendAck();
       }
     } else if (msg.type === 'conf-preview-fast-style' && msg.styles && typeof msg.styles === 'object') {
       var st = msg.styles;

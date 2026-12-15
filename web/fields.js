@@ -352,16 +352,7 @@ export const TABS = [
 ];
 
 // 신입 직원·일반인용 5단계 마법사 모드 정의 — 동일한 conference.json 데이터를 공유하고 기술 용어를 숨긴다.
-export const WIZARD_STEPS = [
-  {
-    id: 'wiz-basic',
-    step: 1,
-    icon: '1',
-    title: '기본 정보·행사 유형',
-    sub: '행사명·일시·장소·문의',
-    lead: '별표(*)가 붙은 필수 칸(행사명, 시작일, 기관명)만 채워도 홈페이지와 포스터가 만들어집니다. 아직 정해지지 않은 칸은 비워 두세요.',
-    customTop: 'wizBasicTop',
-    fields: [
+export const WIZARD_BASIC_FIELDS = [
       { type: 'bi', key: 'title', label: '행사명', required: true, multiline: true, help: '행사 이름을 적으면 홈페이지 영문 주소 이름이 자동으로 만들어집니다. 줄을 바꾸면 화면에서도 줄이 나뉩니다.' },
       { type: 'bi', key: 'subtitle', label: '부제 (선택)', placeholder: '학회 주제나 영문 부제 한 줄' },
       {
@@ -459,17 +450,9 @@ export const WIZARD_STEPS = [
           { type: 'text', key: 'slug', label: '홈페이지 영문 주소 이름', required: true, placeholder: '예: ntc2027', help: '인터넷 주소 맨 뒤에 붙는 짧은 영문 이름입니다(영문 소문자·숫자·하이픈만 사용). 행사명을 적으면 자동으로 만들어지며, 원하는 짧은 이름으로 직접 고쳐도 됩니다.' },
         ],
       },
-    ],
-  },
-  {
-    id: 'wiz-schedule',
-    step: 2,
-    icon: '2',
-    title: '일정·연사',
-    sub: '강연자·날짜별 시간표',
-    lead: '먼저 연사를 추가해 이름을 적으면 연결 기호가 자동으로 만들어집니다. 이어서 아래 시간표에서 연사를 고르면 강연 제목과 초록이 자동으로 이어집니다.',
-    customTop: 'wizScheduleTop',
-    fields: [
+    ];
+
+export const WIZARD_SCHEDULE_FIELDS = [
       {
         type: 'list', key: 'speakers', label: '연사 및 강연 목록', addLabel: '연사 추가',
         help: '강연 제목이나 초록이 아직 미정이면 이름과 소속만 먼저 적어 두셔도 됩니다.',
@@ -519,30 +502,59 @@ export const WIZARD_STEPS = [
           },
         ],
       },
-    ],
+    ];
+
+// 이전 초안·바로가기·오류 위치 이동 호환 매핑 ('wiz-schedule' -> 'wiz-basic', 'wiz-deploy' -> 'wiz-finish')
+export const LEGACY_WIZARD_STEP_ALIASES = {
+  'wiz-schedule': 'wiz-basic',
+  'wiz-deploy': 'wiz-finish',
+};
+
+export const WIZARD_STEPS = [
+  {
+    id: 'wiz-type',
+    step: 1,
+    icon: '1',
+    title: '행사 형태',
+    sub: '어떤 행사인가요?',
+    lead: '강연이나 학회 형태를 누르면 제목, 연사, 날짜 탭과 시간표 구조가 오른쪽 화면에 바로 반영됩니다.',
+    custom: 'wizType',
   },
   {
     id: 'wiz-theme',
-    step: 3,
-    icon: '3',
-    title: '디자인·대표 이미지',
-    sub: '추천안 보기 · 다른 이미지 찾기 · 이 디자인 유지',
-    lead: '입력하신 주제·장소·계절에 맞춰 대표 장면과 본문 편집을 설계합니다. "이 디자인 유지"를 누르면 이후 시간표나 문구만 고쳐도 그림과 구도가 바뀌지 않습니다.',
+    step: 2,
+    icon: '2',
+    title: '전체 디자인',
+    sub: '어떤 분위기로 보여드릴까요?',
+    lead: '사진 중심 · 강연 중심 · 일정 중심 중 하나를 고르면 샘플 사진이 포함된 홈페이지가 오른쪽에 즉시 나타나고 바로 아래에서 다른 샘플 사진으로 바꿀 수 있습니다.',
     custom: 'wizTheme',
   },
   {
-    id: 'wiz-finish',
-    step: 4,
-    icon: '4',
-    title: '검사·내보내기',
-    sub: '점검·ZIP·포스터·초록집',
-    lead: '자동 점검 결과를 확인한 뒤 홈페이지 배포 파일(ZIP), 인쇄용 포스터, 초록집을 한곳에서 내려받으세요.',
-    custom: 'wizFinish',
+    id: 'wiz-photo',
+    step: 3,
+    icon: '3',
+    title: '대표 사진',
+    sub: '이 사진을 쓸까요?',
+    lead: '사진을 누르면 오른쪽 표지가 바로 바뀝니다. 내 사진을 올려 보관하면 다음 행사에서도 다시 선택할 수 있습니다.',
+    custom: 'wizPhoto',
   },
   {
-    id: 'wiz-deploy', step: 5, icon: '5', title: '홈페이지 공개·운영', sub: 'GitHub 저장소·업로드·버전·복구·인계',
-    lead: '코딩이나 터미널 없이 GitHub 웹 화면만 따라 행사 전용 저장소를 만들고 홈페이지를 공개·수정·인계합니다.',
-    custom: 'wizDeploy',
+    id: 'wiz-basic',
+    step: 4,
+    icon: '4',
+    title: '행사 내용',
+    sub: '실제 행사 내용을 넣어 주세요.',
+    lead: '기본 정보, 일정·연사, 참가 신청·오시는 길을 순서대로 입력합니다. 이미 입력한 정보는 그대로 유지됩니다.',
+    custom: 'wizContentUnified',
+    fields: [...WIZARD_BASIC_FIELDS, ...WIZARD_SCHEDULE_FIELDS],
+  },
+  {
+    id: 'wiz-finish',
+    step: 5,
+    icon: '5',
+    title: '홈페이지 공개·운영',
+    sub: '참가자에게 공개하기 전에 확인하세요.',
+    lead: '자동 점검, 수정용·공개용 ZIP 내려받기, GitHub 홈페이지 게시·같은 주소 재게시·복구를 한 흐름으로 진행합니다.',
+    custom: 'wizFinish',
   },
 ];
-

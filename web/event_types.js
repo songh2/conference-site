@@ -73,6 +73,138 @@ export const EVENT_TYPES_7 = [
   },
 ];
 
+
+export const EVENT_TYPE_GROUPS_3 = [
+  {
+    id: 'solo-group',
+    title: '연사 한 명',
+    desc: '초청 강연·집중 강좌·연속 특강',
+    typeIds: ['solo-single', 'solo-intensive', 'solo-series'],
+  },
+  {
+    id: 'multi-group',
+    title: '여러 연사',
+    desc: '하루 심포지엄·여러 날 학술대회',
+    typeIds: ['multi-single-day', 'multi-multi-day'],
+  },
+  {
+    id: 'other-group',
+    title: '그 밖의 구성',
+    desc: '실습 워크숍·한영 국제학회',
+    typeIds: ['small-workshop', 'intl-conference'],
+  },
+];
+
+export const OVERALL_DESIGNS_3 = [
+  {
+    id: 'photo-focus',
+    title: '사진 중심',
+    desc: '캠퍼스나 행사 분위기를 크게 보여 줍니다.',
+    layoutNote: '넓은 가로 사진, 사진과 분리된 제목, 바로 아래 일시·장소',
+    composition: 'band-architecture',
+    thumbSvg: `<svg viewBox="0 0 180 116" fill="none" aria-hidden="true">
+      <rect x="1" y="1" width="178" height="114" rx="8" fill="#FAF8F4" stroke="#D6D3CD"/>
+      <rect x="14" y="10" width="112" height="8" rx="2" fill="#181A1E"/>
+      <rect x="144" y="11" width="22" height="6" rx="1.5" fill="#8A8F99"/>
+      <line x1="14" y1="23" x2="166" y2="23" stroke="#181A1E" stroke-width="1"/>
+      <rect x="14" y="26" width="96" height="4" rx="1.5" fill="#5D6470"/>
+      <rect x="136" y="25" width="30" height="6" rx="2" fill="#181A1E"/>
+      <rect x="1" y="36" width="178" height="44" fill="#C9D6E3"/>
+      <path d="M1 72 L48 50 L86 66 L128 45 L179 70 L179 80 L1 80 Z" fill="#6D859E"/>
+      <circle cx="146" cy="48" r="6" fill="#F6E7C1"/>
+      <rect x="14" y="88" width="26" height="4.5" rx="1.5" fill="#9E5610"/>
+      <rect x="46" y="88" width="88" height="4.5" rx="1.5" fill="#181A1E"/>
+      <rect x="14" y="98" width="26" height="4.5" rx="1.5" fill="#70757F"/>
+      <rect x="46" y="98" width="76" height="4.5" rx="1.5" fill="#49505A"/>
+    </svg>`,
+  },
+  {
+    id: 'lecture-focus',
+    title: '강연 중심',
+    desc: '연사와 강연 제목을 먼저 읽게 합니다.',
+    layoutNote: '제목과 연사 소개가 큰 영역, 옆에 보조 사진, 아래 초록',
+    composition: 'split-panorama',
+    thumbSvg: `<svg viewBox="0 0 180 116" fill="none" aria-hidden="true">
+      <rect x="1" y="1" width="178" height="114" rx="8" fill="#FAF8F4" stroke="#D6D3CD"/>
+      <rect x="14" y="12" width="86" height="8" rx="2" fill="#181A1E"/>
+      <rect x="14" y="24" width="66" height="4.5" rx="1.5" fill="#70757F"/>
+      <rect x="14" y="33" width="86" height="24" rx="3" fill="#EFECE4"/>
+      <rect x="14" y="33" width="3" height="24" fill="#9E5610"/>
+      <rect x="21" y="37" width="44" height="4.5" rx="1.5" fill="#9E5610"/>
+      <rect x="21" y="45" width="72" height="5" rx="1.5" fill="#181A1E"/>
+      <rect x="14" y="63" width="76" height="4" rx="1.5" fill="#5D6470"/>
+      <rect x="108" y="13" width="58" height="54" rx="4" fill="#C9D6E3" stroke="#B5C2D0"/>
+      <path d="M108 58 L128 42 L145 52 L166 37 L166 67 L108 67 Z" fill="#6D859E"/>
+      <line x1="14" y1="76" x2="166" y2="76" stroke="#181A1E" stroke-width="1"/>
+      <rect x="14" y="83" width="42" height="5" rx="1.5" fill="#181A1E"/>
+      <rect x="14" y="92" width="146" height="3.8" rx="1.5" fill="#6B707B"/>
+      <rect x="14" y="99" width="132" height="3.8" rx="1.5" fill="#6B707B"/>
+    </svg>`,
+  },
+  {
+    id: 'schedule-focus',
+    title: '일정 중심',
+    desc: '여러 발표와 날짜를 빠르게 찾을 수 있습니다.',
+    layoutNote: '얕은 사진 띠, 간결한 제목, 일자별 시간표로 바로 진입',
+    composition: 'schedule-strip',
+    thumbSvg: `<svg viewBox="0 0 180 116" fill="none" aria-hidden="true">
+      <rect x="1" y="1" width="178" height="114" rx="8" fill="#FAF8F4" stroke="#D6D3CD"/>
+      <rect x="1" y="8" width="178" height="20" fill="#C9D6E3"/>
+      <path d="M1 25 L54 14 L106 23 L148 13 L179 24 L179 28 L1 28 Z" fill="#6D859E"/>
+      <rect x="14" y="34" width="96" height="7" rx="2" fill="#181A1E"/>
+      <rect x="132" y="34" width="34" height="7" rx="2" fill="#181A1E"/>
+      <line x1="14" y1="46" x2="166" y2="46" stroke="#181A1E" stroke-width="1.2"/>
+      <rect x="14" y="52" width="28" height="7" rx="2" fill="#9E5610"/>
+      <rect x="46" y="52" width="28" height="7" rx="2" fill="#E6E2D8"/>
+      <rect x="78" y="52" width="28" height="7" rx="2" fill="#E6E2D8"/>
+      <rect x="14" y="65" width="24" height="4.5" rx="1.5" fill="#181A1E"/>
+      <rect x="44" y="65" width="34" height="4.5" rx="1.5" fill="#49505A"/>
+      <rect x="84" y="65" width="80" height="4.5" rx="1.5" fill="#181A1E"/>
+      <rect x="14" y="76" width="24" height="4.5" rx="1.5" fill="#181A1E"/>
+      <rect x="44" y="76" width="34" height="4.5" rx="1.5" fill="#49505A"/>
+      <rect x="84" y="76" width="72" height="4.5" rx="1.5" fill="#181A1E"/>
+      <rect x="14" y="87" width="24" height="4.5" rx="1.5" fill="#70757F"/>
+      <rect x="44" y="87" width="110" height="4.5" rx="1.5" fill="#70757F"/>
+      <rect x="14" y="98" width="24" height="4.5" rx="1.5" fill="#181A1E"/>
+      <rect x="44" y="98" width="34" height="4.5" rx="1.5" fill="#49505A"/>
+      <rect x="84" y="98" width="76" height="4.5" rx="1.5" fill="#181A1E"/>
+    </svg>`,
+  },
+];
+
+// 각 행사 유형마다 딱 1개의 전체 디자인 카드에만 '추천' 배지를 부착 (§5)
+export const RECOMMENDED_DESIGN_BY_EVENT_TYPE = {
+  'solo-single': 'lecture-focus',
+  'solo-intensive': 'lecture-focus',
+  'solo-series': 'lecture-focus',
+  'multi-single-day': 'schedule-focus',
+  'multi-multi-day': 'photo-focus',
+  'small-workshop': 'schedule-focus',
+  'intl-conference': 'photo-focus',
+};
+
+export function getSampleScheduleSummaryForType(typeId) {
+  const fix = VIRTUAL_SAMPLE_FIXTURES[typeId] || VIRTUAL_SAMPLE_FIXTURES['multi-multi-day'];
+  const spMap = new Map(((fix && fix.speakers) || []).map((s) => [s.id, (s.name && (s.name.ko || s.name.en)) || '']));
+  const days = (fix && fix.program) || [];
+  const rows = [];
+  for (const d of days.slice(0, 2)) {
+    const dayLbl = (d.label && (d.label.ko || d.label.en)) || d.date || '';
+    for (const it of (d.items || []).slice(0, 3)) {
+      const who = it.speaker_id ? (spMap.get(it.speaker_id) || '') : ((it.speaker && (it.speaker.ko || it.speaker.en)) || '');
+      const title = (it.title && (it.title.ko || it.title.en)) || '';
+      rows.push({
+        day: days.length > 1 ? dayLbl : '',
+        time: it.time || '',
+        title: who ? `${title} (${who})` : title,
+      });
+      if (rows.length >= 4) break;
+    }
+    if (rows.length >= 4) break;
+  }
+  return rows;
+}
+
 export const EVENT_TYPE_BY_ID = Object.fromEntries(EVENT_TYPES_7.map((t) => [t.id, t]));
 
 // 원고가 비어 있는지 확인 (예시 데이터는 절대 원고로 세지 않음)
