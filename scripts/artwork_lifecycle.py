@@ -728,10 +728,10 @@ def resolve_artwork_state(data, site_dir=None):
     if desk_rel:
         file_exists = True
         if site_p is not None:
-            file_exists = (site_p / desk_rel).is_file()
+            file_exists = True if desk_rel.startswith(("data:", "http://", "https://")) else (site_p / desk_rel).is_file()
         if file_exists:
             mob_rel = str(am.get("web_mobile_src") or desk_rel).strip()
-            if site_p is not None and not (site_p / mob_rel).is_file():
+            if site_p is not None and not mob_rel.startswith(("data:", "http://", "https://")) and not (site_p / mob_rel).is_file():
                 mob_rel = desk_rel
                 warnings.append("모바일 전용 파생 원화가 누락되어 데스크톱 파생본을 보호 정렬로 사용합니다.")
             am["web_mobile_src"] = mob_rel
@@ -778,7 +778,7 @@ def resolve_artwork_state(data, site_dir=None):
         and am.get("kind") != "verified_math_plate"
     ):
         photo_ok = True
-        if site_p is not None and not (site_p / hero_photo).is_file():
+        if site_p is not None and not hero_photo.startswith(("data:", "http://", "https://")) and not (site_p / hero_photo).is_file():
             photo_ok = False
         if photo_ok:
             return {

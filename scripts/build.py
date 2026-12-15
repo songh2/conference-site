@@ -240,7 +240,7 @@ def build(site_dir, deploy_dir=None, quiet=False, allow_pending_preview=False):
         for cn in clearance_notes:
             if not quiet:
                 print(f"WARN  {cn}")
-        deploy_html = _render_html_for(deploy_public) if clearance_notes else out
+        deploy_html = _render_html_for(deploy_public) if (clearance_notes or deploy_public != public) else out
         readme_title = (title or data.get("slug") or "행사 홈페이지").replace("\n", " ")
         default_readme = SITE_README_TEMPLATE.format(title=readme_title)
         ics_body = build_ics(deploy_public, lang=lang) if want_ics else ""

@@ -1,0 +1,1659 @@
+// 2차 대표 이미지 4경로 통합 선택기 (사진 갤러리 / 내 사진 올리기 / 사진 없이 / AI 그림 만들기)
+// 표지 구도(composition)와 이미지 출처를 완전히 분리하여 활자↔사진 전환 시 설정 유실을 방지한다.
+
+import { h } from './form.js';
+import * as E from './engine.js';
+import * as GS from './gallery_store.js';
+
+const PHOTO_COMPOSITIONS = [
+  ['band-architecture', '수평 사진 띠', '밝은 제목 면 아래에 사진을 가로 전폭으로 펼칩니다'],
+  ['threshold-nocturne', '야경 문턱 전경', '첫 화면 전체 사진 위에 제목과 하단 일시 바를 얹습니다'],
+  ['split-panorama', '비대칭 좌우 분할', '왼쪽에 제목·일시, 오른쪽에 피사체 보존 사진을 둡니다'],
+];
+
+const NANO_PRICING_USD = { '1K': 0.0336, '2K': 0.0504, '4K': 0.1130, '8K': 0.3402 };
+
+export const heroUiState = {
+  activeTab: '',            // 'gallery' | 'upload' | 'no-photo' | 'ai-gen'
+  cropTarget: 'desktop',    // 'desktop' | 'mobile'
+  galleryItems: [],
+  galleryLoadedOnce: false,
+  lastImportReport: null,
+  serverInfo: { connected: false, localGalleryAvailable: false, hasGeminiApiKey: false, budgetLimitUsd: 0.5, spentUsd: 0 },
+  selectToken: 0,           // 빠른 연속 클릭 시 역순 지연 응답 폐기용 단조 증가 토큰
+  artificialDelayByPhotoId: {}, // 5차 자동 검증용 역순 지연 주입 훅
+  aiDirections: null,
+  selectedDirectionId: 'engraved-plate',
+  aiPromptText: '',
+  aiPublicTopic: '',
+  aiAspectRatio: '16:9',
+  aiSafeZone: 'top-left',
+  aiResolution: '1K',
+  aiMockScenario: 'mock_success',
+  aiUserConfirmedPaid: false,
+  aiInFlightReqId: '',
+  aiLastRequestKey: '',
+  aiLastRequestId: '',
+  aiStatusMsg: '',
+  aiCandidates: [],
+};
+
+if (typeof window !== 'undefined') {
+  window.__confStudioHeroState = heroUiState;
+}
+
+function makeOfflineMockArtworkDataUrl(promptText, directionId) {
+  const c = document.createElement('canvas');
+  c.width = 1280;
+  c.height = 720;
+  const ctx = c.getContext('2d');
+  let hash = 2166136261;
+  const src = `${directionId}:${promptText}`;
+  for (let i = 0; i < src.length; i++) {
+    hash ^= src.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const h1 = Math.abs(hash) % 45;
+  const isArch = directionId === 'architectural-material';
+  ctx.fillStyle = isArch ? '#F2ECE0' : '#F7F4EC';
+  ctx.fillRect(0, 0, 1280, 720);
+
+  // 좌상단 제목 보호 여백은 비워 두고 우측/하단에 학술 도판 작도
+  if (isArch) {
+    ctx.fillStyle = '#D6CCBA';
+    ctx.fillRect(560, 88, 616, 530);
+    ctx.fillStyle = `rgb(${36 + h1}, ${62 + (h1 % 30)}, 104)`;
+    ctx.beginPath();
+    ctx.moveTo(610, 618);
+    ctx.lineTo(920, 156);
+    ctx.lineTo(1176, 618);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#B25634';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(860, 390, 138, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    const cx = 876;
+    const cy = 392;
+    for (let i = 0; i < 7; i++) {
+      ctx.strokeStyle = i === 3 ? '#9A3B26' : `rgb(${20 + (h1 % 24)}, ${40 + (h1 % 28)}, 88)`;
+      ctx.lineWidth = i === 3 ? 4 : 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 70 + i * 38, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#1D3258';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(490, cy);
+    ctx.lineTo(1210, cy);
+    ctx.stroke();
+  }
+  return c.toDataURL('image/png');
+}
+
+function dataUrlToUint8(dataUrl) {
+  const b64 = dataUrl.split(',')[1] || '';
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function base64ToUint8(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+export async function refreshGalleryRuntimeState() {
+  const [items, cands, srv] = await Promise.all([
+    GS.listGalleryItemsMeta(),
+    GS.listAiCandidates(),
+    GS.checkLocalServerGallery(),
+  ]);
+  heroUiState.galleryItems = items;
+  heroUiState.aiCandidates = cands;
+  heroUiState.serverInfo = srv;
+  heroUiState.galleryLoadedOnce = true;
+}
+
+function inferCurrentHeroTab(data) {
+  const d = data || {};
+  const ed = d.editorial_design || {};
+  const heroImg = String((d.hero && d.hero.image) || '').trim();
+  if (heroImg && ed.visual_mode === 'photo') {
+    if (String(ed._hero_source || '') === 'ai_candidate' || heroImg.includes('ai-candidate')) return 'ai-gen';
+    if (String(ed.asset_id || '').startsWith('U_') || String(ed._hero_source || '') === 'user_upload') return 'upload';
+    return 'gallery';
+  }
+  if (ed.artwork_mode === 'create_new' && heroImg.includes('ai-candidate')) return 'ai-gen';
+  if (ed.folio || ed.visual_mode === 'illustration') return 'no-photo';
+  return 'gallery';
+}
+
+function recommendCompatiblePhotoComposition(itemMeta, data) {
+  const d = data || {};
+  const speakers = Array.isArray(d.speakers) ? d.speakers : [];
+  if (itemMeta && itemMeta.darkUpperSky && Array.isArray(itemMeta.preserveBox) && itemMeta.preserveBox[1] >= 0.65) {
+    return { comp: 'split-panorama', reason: '하단 주요 피사체(관측 돔 등)가 잘리지 않도록 좌우 비대칭 분할 구도를 자동 제안했습니다.' };
+  }
+  if (itemMeta && itemMeta.darkUpperSky) {
+    return { comp: 'threshold-nocturne', reason: '상단 밤하늘 암부에 명조 제목이 또렷이 읽히도록 야경 문턱 구도를 자동 제안했습니다.' };
+  }
+  if (speakers.length >= 8) {
+    return { comp: 'split-panorama', reason: '다수 연사 행사에 맞춰 제목·일시와 사진의 균형을 잡는 분할 구도를 제안했습니다.' };
+  }
+  return { comp: 'band-architecture', reason: '제목 가독성과 사진의 수평 비례를 함께 살리는 수평 사진 띠 구도를 적용했습니다.' };
+}
+
+// 활자/도판 구도에서 사진으로 전환할 때 이전 활자 구도를 보관하고 호환 사진 구도를 즉시 적용한다.
+export function applyPhotoToEventData(data, assetPath, itemMeta, pref, sourceKind = 'brochure_b8') {
+  data.web_style = 'editorial';
+  if (!data.editorial_design || typeof data.editorial_design !== 'object') data.editorial_design = {};
+  const eo = data.editorial_design;
+
+  const wasPhoto = eo.visual_mode === 'photo' && Boolean(data.hero && data.hero.image);
+  if (!wasPhoto) {
+    eo._stashed_typographic_config = {
+      web_style: data.web_style || 'editorial',
+      composition: eo.composition || 'monograph-ledger',
+      visual_mode: eo.visual_mode || 'typographic',
+      artwork_mode: eo.artwork_mode || 'typographic',
+      folio: eo.folio || '',
+      title_font: eo.title_font || 'auto',
+      accent: eo.accent || '',
+      paper_tone: eo.paper_tone || '',
+    };
+  }
+
+  delete eo.folio;
+  delete eo.active_fallback;
+  eo.visual_mode = 'photo';
+  eo.require_photo_clearance = true;
+  eo._hero_source = sourceKind;
+  eo.asset_id = itemMeta.id || 'custom';
+  eo.dark_upper_sky = Boolean(itemMeta.darkUpperSky);
+  if (Array.isArray(itemMeta.preserveBox)) eo.preserve_box = itemMeta.preserveBox.slice();
+  else delete eo.preserve_box;
+
+  const validPhotoComps = new Set(PHOTO_COMPOSITIONS.map((x) => x[0]));
+  const stashedPhotoComp = eo._stashed_photo_config && eo._stashed_photo_config.composition;
+  if (validPhotoComps.has(eo.composition)) {
+    // 현재 사진 호환 구도 유지 (단, 직전 사진 특성 전용 구도였으면 사진 특성에 맞게 추천 갱신 가능)
+    if (!eo._user_locked_photo_comp) {
+      const rec = recommendCompatiblePhotoComposition(itemMeta, data);
+      eo.composition = rec.comp;
+      eo._photo_comp_reason = rec.reason;
+    }
+  } else if (stashedPhotoComp && validPhotoComps.has(stashedPhotoComp) && eo._user_locked_photo_comp) {
+    eo.composition = stashedPhotoComp;
+  } else {
+    const rec = recommendCompatiblePhotoComposition(itemMeta, data);
+    eo.composition = rec.comp;
+    eo._photo_comp_reason = rec.reason;
+  }
+
+  applyPrefToEditorialObj(eo, itemMeta, pref);
+
+  if (!data.hero || typeof data.hero !== 'object') data.hero = {};
+  data.hero.image = assetPath;
+  data.hero.alt = {
+    ko: pref.alt_ko || itemMeta.sceneKo || '행사 대표 이미지',
+    en: pref.alt_en || itemMeta.sceneEn || itemMeta.sceneKo || 'Conference hero image',
+  };
+  if (sourceKind === 'brochure_b8') {
+    data.hero.credit = {
+      ko: `${itemMeta.sceneKo} (서울대학교 브로슈어 사진 · 공개 재게시 권리 확인 필요)`,
+      en: `${itemMeta.sceneEn} (SNU brochure photo · public clearance required)`,
+    };
+  } else if (sourceKind === 'ai_candidate') {
+    data.hero.credit = {
+      ko: pref.isMock ? 'AI 생성 구도 모의 시안 ($0.00)' : 'gemini-nano-banana-3 생성 원화 (SynthID 포함)',
+      en: pref.isMock ? 'Mock AI composition preview' : 'Generated with gemini-nano-banana-3',
+    };
+  }
+
+  if (!data.photo_rights || typeof data.photo_rights !== 'object') data.photo_rights = {};
+  const approvedForEvent = Boolean(pref.event_web_approved);
+  data.photo_rights[assetPath] = {
+    source_bundle: sourceKind === 'brochure_b8' ? 'snu_brochure_2026' : (sourceKind === 'ai_candidate' ? 'ai_generated_candidate' : 'custom_upload'),
+    asset_id: itemMeta.id || 'custom',
+    sha256: itemMeta.sha256 || '',
+    purpose: 'hero',
+    allowed_media: approvedForEvent ? ['local_preview', 'web_public'] : ['local_preview'],
+    modifiable: true,
+    credit: data.hero.credit || { ko: '', en: '' },
+    evidence: approvedForEvent
+      ? '운영자가 이 행사 홈페이지 공개 사용 권한을 확인함 (갤러리 원본 2차 재배포는 별도이며 허용하지 않음)'
+      : '권리 검토 대기(review_pending) — 편집 시안에서만 확인하며 공개본·배포용 ZIP에서는 활자 표지로 자동 전환됨',
+    status: approvedForEvent ? 'approved' : 'review_pending',
+  };
+}
+
+export function applyPrefToEditorialObj(eo, itemMeta, pref) {
+  eo.title_align = pref.title_align || 'left';
+  eo.photo_fit = pref.photo_fit || 'cover';
+  eo.photo_brightness = typeof pref.photo_brightness === 'number' ? pref.photo_brightness : 1.0;
+  eo.photo_contrast = typeof pref.photo_contrast === 'number' ? pref.photo_contrast : 1.0;
+  eo.contrast_scrim = typeof pref.contrast_scrim === 'number' ? pref.contrast_scrim : 0.0;
+  eo.desktop_crop = Array.isArray(pref.desktop_crop) ? pref.desktop_crop.slice() : [0.0, 0.14, 1.0, 0.90];
+  eo.mobile_crop = Array.isArray(pref.mobile_crop) ? pref.mobile_crop.slice() : [0.08, 0.16, 0.88, 0.92];
+  eo.focal_point = Array.isArray(pref.focal_point) ? pref.focal_point.slice() : [0.5, 0.5];
+  eo.mobile_focal_point = Array.isArray(pref.mobile_focal_point) ? pref.mobile_focal_point.slice() : eo.focal_point.slice();
+  if (itemMeta && itemMeta.width && itemMeta.height) {
+    eo.photo_aspect = `${itemMeta.width} / ${itemMeta.height}`;
+  }
+  if (!eo._photo_prefs_by_id || typeof eo._photo_prefs_by_id !== 'object') eo._photo_prefs_by_id = {};
+  if (itemMeta && itemMeta.id) {
+    eo._photo_prefs_by_id[itemMeta.id] = Object.assign({}, pref);
+  }
+}
+
+// 사진 선택 해제 시 갤러리 원본은 유지한 채 직전 활자/Folio/도판 구도를 복원한다.
+export function clearPhotoFromEventAndRestoreTypographic(data) {
+  if (!data.editorial_design || typeof data.editorial_design !== 'object') data.editorial_design = {};
+  const eo = data.editorial_design;
+  if (data.hero && data.hero.image) {
+    eo._stashed_photo_config = {
+      hero_image: data.hero.image,
+      asset_id: eo.asset_id || '',
+      composition: eo.composition || 'band-architecture',
+      hero_source: eo._hero_source || '',
+    };
+    data.hero.image = '';
+  }
+  delete eo.asset_id;
+  delete eo._hero_source;
+  delete eo.preserve_box;
+  delete eo.dark_upper_sky;
+
+  const snap = eo._stashed_typographic_config;
+  if (snap && typeof snap === 'object') {
+    data.web_style = snap.web_style || 'editorial';
+    if (snap.folio) {
+      eo.folio = snap.folio;
+      eo.composition = 'monograph-ledger';
+      eo.visual_mode = 'typographic';
+      eo.artwork_mode = 'typographic';
+      eo.title_font = 'sans';
+      if (snap.accent) eo.accent = snap.accent;
+    } else {
+      delete eo.folio;
+      eo.composition = (snap.composition && !PHOTO_COMPOSITIONS.some((p) => p[0] === snap.composition))
+        ? snap.composition
+        : 'monograph-ledger';
+      eo.visual_mode = snap.visual_mode === 'illustration' ? 'illustration' : 'typographic';
+      eo.artwork_mode = snap.artwork_mode === 'approved_original' ? 'approved_original' : 'typographic';
+      if (snap.title_font) eo.title_font = snap.title_font;
+      if (snap.accent) eo.accent = snap.accent; else delete eo.accent;
+      if (snap.paper_tone) eo.paper_tone = snap.paper_tone;
+    }
+  } else {
+    data.web_style = 'editorial';
+    delete eo.folio;
+    eo.composition = 'monograph-ledger';
+    eo.visual_mode = 'typographic';
+    eo.artwork_mode = 'typographic';
+  }
+}
+
+function openZoomInspectionDialog(itemMeta, fullUrl, pref) {
+  let dlg = document.getElementById('hero-zoom-dialog');
+  if (dlg) dlg.remove();
+  const deskFocal = `${((pref?.focal_point?.[0] ?? 0.5) * 100).toFixed(1)}% ${((pref?.focal_point?.[1] ?? 0.5) * 100).toFixed(1)}%`;
+  const mobFocal = `${((pref?.mobile_focal_point?.[0] ?? 0.5) * 100).toFixed(1)}% ${((pref?.mobile_focal_point?.[1] ?? 0.5) * 100).toFixed(1)}%`;
+
+  dlg = h('dialog', { id: 'hero-zoom-dialog', class: 'hero-zoom-dialog', 'aria-label': '원화 100% 확대 및 모바일 크롭 검수' }, [
+    h('div', { class: 'hero-zoom-head' }, [
+      h('div', {}, [
+        h('b', { text: `${itemMeta.id} · ${itemMeta.sceneKo || itemMeta.filename}` }),
+        h('span', { class: 'f-help', style: 'margin-left:10px', text: `${itemMeta.width || 1280}×${itemMeta.height || 720}px · 권리: ${pref?.event_web_approved ? '이 행사 사용 승인' : '검토 대기 (review_pending)'}` }),
+      ]),
+      h('button', { type: 'button', class: 'btn-sm ghost', text: '닫기 (Esc)', onclick: () => dlg.close() }),
+    ]),
+    h('div', { class: 'hero-zoom-grid' }, [
+      h('div', { class: 'hero-zoom-pane' }, [
+        h('div', { class: 'hero-zoom-label', text: '원본 100% 세부 검수 (스크롤하여 손·윤곽·가짜 글자·로고 잘림 확인)' }),
+        h('div', { class: 'hero-zoom-scroll' }, [
+          h('img', { src: fullUrl, alt: itemMeta.sceneKo || '', style: 'max-width:none;display:block' }),
+        ]),
+      ]),
+      h('div', { class: 'hero-zoom-pane is-mobile-crop' }, [
+        h('div', { class: 'hero-zoom-label', text: `휴대폰(390px) 표지 크롭 비교 (초점 ${mobFocal})` }),
+        h('div', { class: 'hero-zoom-mobile-box' }, [
+          h('img', { src: fullUrl, alt: itemMeta.sceneKo || '', style: `width:100%;height:100%;object-fit:cover;object-position:${mobFocal}` }),
+        ]),
+        h('div', { class: 'hero-zoom-label', style: 'margin-top:10px', text: `PC 가로 띠 크롭 비교 (초점 ${deskFocal})` }),
+        h('div', { class: 'hero-zoom-pc-box' }, [
+          h('img', { src: fullUrl, alt: itemMeta.sceneKo || '', style: `width:100%;height:100%;object-fit:cover;object-position:${deskFocal}` }),
+        ]),
+        itemMeta.preserveNoteKo ? h('p', { class: 'f-help', style: 'margin:8px 0 0', text: `보호 기준: ${itemMeta.preserveNoteKo}` }) : null,
+      ]),
+    ]),
+  ]);
+  document.body.appendChild(dlg);
+  dlg.addEventListener('close', () => dlg.remove());
+  if (typeof dlg.showModal === 'function') dlg.showModal();
+  else dlg.setAttribute('open', 'open');
+}
+
+export function renderHeroMediaSelectorPanel(hooks) {
+  const {
+    getState,
+    pushDesignUndo,
+    saveNow,
+    syncCheckpointToolbar,
+    renderNav,
+    renderTab,
+    refreshPreview,
+    refreshCheck,
+    fastPatchPreviewStyle,
+    toast,
+  } = hooks;
+
+  const st = getState();
+  const d = st.data || {};
+  const ed = d.editorial_design || {};
+  if (!heroUiState.activeTab) {
+    heroUiState.activeTab = inferCurrentHeroTab(d);
+  }
+
+  const root = h('section', { class: 'hero-studio-panel', id: 'hero-studio-panel', 'aria-label': '대표 이미지 및 표지 선택기' });
+
+  // 아직 IndexedDB 목록을 안 읽었으면 비동기 로드 후 현재 패널만 갱신
+  if (!heroUiState.galleryLoadedOnce) {
+    refreshGalleryRuntimeState().then(() => {
+      if (document.getElementById('hero-studio-panel')) renderTab();
+    });
+  }
+
+  const curHeroImg = String((d.hero && d.hero.image) || '').trim();
+  const curAssetId = String(ed.asset_id || '').trim();
+  const isPhotoActive = ed.visual_mode === 'photo' && Boolean(curHeroImg);
+
+  const commitChange = (immediate = true) => {
+    st.lastZipAudit = null;
+    ++st.changeSeq;
+    saveNow();
+    syncCheckpointToolbar();
+    renderNav();
+    renderTab();
+    refreshPreview({ immediate });
+    refreshCheck();
+  };
+
+  // 상단 제목 + 현재 상태 요약 + 사진 해제 버튼
+  const statusBadgeText = isPhotoActive
+    ? `사진 적용 중 (${curAssetId || curHeroImg.split('/').pop()})`
+    : (ed.folio ? `Folio 그래픽 (${ed.folio})` : (ed.visual_mode === 'illustration' ? '주제별 학술 도판' : '순수 활자 표지'));
+
+  root.appendChild(h('div', { class: 'hero-studio-head' }, [
+    h('div', {}, [
+      h('span', { class: 'starter-eyebrow', text: '대표 이미지 · 4가지 경로 실시간 합성' }),
+      h('h3', { class: 'starter-title', text: '표지 이미지를 고르거나 사진 없이 조판하세요' }),
+    ]),
+    h('div', { class: 'row', style: 'gap:6px;align-items:center' }, [
+      h('span', { class: 'badge ok', text: statusBadgeText }),
+      isPhotoActive ? h('button', {
+        type: 'button',
+        class: 'mini',
+        id: 'btn-clear-hero-photo',
+        text: '현재 사진 선택 해제 (사진 없이로 전환)',
+        onclick: () => {
+          pushDesignUndo('대표 사진 선택 해제');
+          ++heroUiState.selectToken; // 진행 중인 지연 사진 선택 무효화
+          clearPhotoFromEventAndRestoreTypographic(st.data);
+          heroUiState.activeTab = 'no-photo';
+          commitChange(true);
+          toast('행사 표지에서 사진을 해제하고 이전 활자·그래픽 구도를 복원했습니다. 갤러리 보관 사진은 그대로 유지됩니다.');
+        },
+      }) : null,
+    ]),
+  ]));
+
+  // 4개 경로 탭 막대
+  const tabs = [
+    ['gallery', '사진 갤러리 (8장)'],
+    ['upload', '내 사진 올리기'],
+    ['no-photo', '사진 없이'],
+    ['ai-gen', 'AI 그림 만들기'],
+  ];
+
+  const tabBar = h('div', { class: 'hero-tab-bar', role: 'tablist', 'aria-label': '대표 이미지 경로 선택' },
+    tabs.map(([tid, tlabel], idx) =>
+      h('button', {
+        type: 'button',
+        role: 'tab',
+        id: `hero-tab-${tid}`,
+        class: 'hero-tab-btn' + (heroUiState.activeTab === tid ? ' is-active' : ''),
+        'aria-selected': heroUiState.activeTab === tid ? 'true' : 'false',
+        onclick: () => {
+          heroUiState.activeTab = tid;
+          if (tid === 'no-photo' && isPhotoActive) {
+            pushDesignUndo('사진 없이 탭 전환');
+            ++heroUiState.selectToken;
+            clearPhotoFromEventAndRestoreTypographic(st.data);
+            commitChange(true);
+            return;
+          }
+          renderTab();
+        },
+        onkeydown: (ev) => {
+          if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
+            ev.preventDefault();
+            const nextIdx = (idx + (ev.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+            heroUiState.activeTab = tabs[nextIdx][0];
+            renderTab();
+            document.getElementById(`hero-tab-${tabs[nextIdx][0]}`)?.focus();
+          }
+        },
+      }, [h('span', { text: tlabel })])
+    )
+  );
+  root.appendChild(tabBar);
+
+  // 사진 선택 공통 실행 함수 (역순 지연 응답 레이스 방어 포함)
+  const selectGalleryOrUploadPhoto = async (itemMeta, sourceKind = 'brochure_b8') => {
+    const myToken = ++heroUiState.selectToken;
+    const tStart = performance.now();
+    const artificialMs = Number(heroUiState.artificialDelayByPhotoId[itemMeta.id] || 0);
+    if (artificialMs > 0) {
+      await new Promise((r) => setTimeout(r, artificialMs));
+    }
+    if (myToken !== heroUiState.selectToken) return; // 더 최근 클릭이 이미 발생함 -> 늦은 응답 즉시 폐기!
+
+    const fullRec = await GS.getGalleryFullRecord(itemMeta.id);
+    if (myToken !== heroUiState.selectToken) return;
+    if (!fullRec || !fullRec.bytes) {
+      toast(`${itemMeta.id} 원본 데이터를 찾을 수 없습니다. ZIP을 다시 가져와 주세요.`, 'bad');
+      return;
+    }
+
+    const savedPref = (ed._photo_prefs_by_id && ed._photo_prefs_by_id[itemMeta.id])
+      ? Object.assign(await GS.getPhotoPref(itemMeta.id), ed._photo_prefs_by_id[itemMeta.id])
+      : await GS.getPhotoPref(itemMeta.id);
+    if (myToken !== heroUiState.selectToken) return;
+
+    const ext = (fullRec.mime === 'image/jpeg') ? 'jpg' : (fullRec.mime === 'image/png' ? 'png' : 'webp');
+    const assetPath = `assets/hero-${itemMeta.id.toLowerCase()}.${ext}`;
+
+    pushDesignUndo(`대표 사진 선택 (${itemMeta.id})`);
+    await E.putAsset(assetPath, fullRec.bytes, fullRec.mime || 'image/webp', fullRec.filename);
+    if (myToken !== heroUiState.selectToken) return;
+
+    applyPhotoToEventData(st.data, assetPath, fullRec, savedPref, sourceKind);
+    st.lastZipAudit = null;
+    ++st.changeSeq;
+    saveNow();
+    syncCheckpointToolbar();
+    renderNav();
+    renderTab();
+    refreshPreview({ immediate: true, tStart, tBtn: Math.round(performance.now() - tStart) });
+    refreshCheck();
+  };
+
+  // 자동화 E2E(7x4=28 조합 및 8장 역순 지연 레이스) 호출용 훅
+  if (typeof window !== 'undefined') {
+    window.__confStudioHeroActions = {
+      selectPhotoById: async (id) => {
+        const it = heroUiState.galleryItems.find((x) => x.id === id);
+        if (!it) throw new Error('Photo not in gallery: ' + id);
+        return await selectGalleryOrUploadPhoto(it, it.source || 'brochure_b8');
+      },
+    };
+  }
+
+  // =========================================================================
+  // 탭 1: 사진 갤러리 (브로슈어 8장 일괄 등록 · 영구 보관 · 키보드 탐색)
+  // =========================================================================
+  if (heroUiState.activeTab === 'gallery') {
+    const brochureItems = heroUiState.galleryItems.filter((x) => x.source === 'brochure_b8');
+    const zipInput = h('input', {
+      type: 'file',
+      accept: '.zip,application/zip',
+      class: 'hidden-file',
+      id: 'input-gallery-zip',
+      onchange: async (ev) => {
+        const f = ev.target.files && ev.target.files[0];
+        if (!f) return;
+        try {
+          toast('브로슈어 8장 ZIP 무결성(SHA-256) 및 경량 썸네일을 준비하고 있습니다…');
+          const report = await GS.importBrochureGalleryZip(new Uint8Array(await f.arrayBuffer()));
+          heroUiState.lastImportReport = report;
+          await refreshGalleryRuntimeState();
+          renderTab();
+          toast(report.ok
+            ? `브로슈어 사진 ${report.importedCount}/8장을 갤러리에 영구 등록했습니다.`
+            : `갤러리 등록 결과: ${report.importedCount}/8장 성공 (누락 ${report.missing.length} · 불일치 ${report.hashMismatches.length})`,
+            report.ok ? 'ok' : 'bad');
+        } catch (err) {
+          toast('갤러리 ZIP 가져오기 실패: ' + err.message, 'bad');
+        }
+        ev.target.value = '';
+      },
+    });
+
+    const backupInput = h('input', {
+      type: 'file',
+      accept: '.json,application/json',
+      class: 'hidden-file',
+      onchange: async (ev) => {
+        const f = ev.target.files && ev.target.files[0];
+        if (!f) return;
+        try {
+          const n = await GS.importGallerySettingsBackupJson(await f.text());
+          await refreshGalleryRuntimeState();
+          renderTab();
+          toast(`사진별 초점·크롭·정렬 설정 ${n}건을 복원했습니다.`);
+        } catch (err) {
+          toast('백업 복원 실패: ' + err.message, 'bad');
+        }
+        ev.target.value = '';
+      },
+    });
+
+    const bar = h('div', { class: 'hero-import-bar' }, [
+      h('div', { class: 'hero-import-info' }, [
+        h('b', {
+          text: brochureItems.length === 8
+            ? '브로슈어 공식 사진 8장 등록 완료 (브라우저 영구 보관)'
+            : `브로슈어 사진 갤러리 (${brochureItems.length}/8장 등록됨)`,
+        }),
+        h('p', {
+          class: 'f-help',
+          style: 'margin:2px 0 0',
+          text: '한 번 ZIP으로 등록하면 새로고침이나 [새 행사]를 눌러도 갤러리가 유지됩니다. 기본 상태는 권리 검토 대기(review_pending)이므로 공개본·배포용 ZIP에는 자동 포함되지 않습니다.',
+        }),
+      ]),
+      h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, [
+        heroUiState.serverInfo.localGalleryAvailable ? h('button', {
+          type: 'button',
+          class: 'btn-sm' + (brochureItems.length === 8 ? ' ghost' : ''),
+          id: 'btn-import-local-gallery',
+          text: brochureItems.length === 8 ? '로컬 8장 재검증' : '로컬 Gallery_B_8.zip 한 번에 등록',
+          onclick: async () => {
+            try {
+              const report = await GS.importFromLocalServerGallery();
+              heroUiState.lastImportReport = report;
+              await refreshGalleryRuntimeState();
+              renderTab();
+              toast(`로컬 Gallery_B_8.zip ${report.importedCount}/8장 SHA-256 대조 및 등록 완료!`);
+            } catch (err) {
+              toast(err.message, 'bad');
+            }
+          },
+        }) : null,
+        h('button', {
+          type: 'button',
+          class: 'btn-sm' + (!heroUiState.serverInfo.localGalleryAvailable && brochureItems.length < 8 ? '' : ' ghost'),
+          id: 'btn-pick-gallery-zip',
+          text: 'ZIP 파일로 8장 가져오기',
+          onclick: () => zipInput.click(),
+        }),
+        brochureItems.length > 0 ? h('button', {
+          type: 'button',
+          class: 'mini',
+          text: '크롭 설정 백업',
+          onclick: async () => {
+            const json = await GS.exportGallerySettingsBackupJson();
+            const blob = new Blob([json], { type: 'application/json' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = 'gallery-photo-settings-backup.json';
+            a.click();
+          },
+        }) : null,
+        brochureItems.length > 0 ? h('button', {
+          type: 'button',
+          class: 'mini',
+          text: '설정 복원',
+          onclick: () => backupInput.click(),
+        }) : null,
+        zipInput,
+        backupInput,
+      ]),
+    ]);
+    root.appendChild(bar);
+
+    if (heroUiState.lastImportReport) {
+      const rep = heroUiState.lastImportReport;
+      root.appendChild(h('div', { class: 'hero-import-report ' + (rep.ok ? 'is-ok' : 'is-warn') }, [
+        h('b', { text: `최근 등록 검증: 읽힌 정상 사진 ${rep.importedCount}/${rep.totalExpected}장` + (rep.zipManifestCount ? ` (gallery.json ${rep.zipManifestCount}건 대조)` : '') }),
+        rep.missing.length ? h('div', { text: `누락: ${rep.missing.join(', ')}` }) : null,
+        rep.duplicates.length ? h('div', { text: `중복 건너뜀: ${rep.duplicates.join(', ')}` }) : null,
+        rep.hashMismatches.length ? h('div', { text: `해시/해상도 불일치: ${rep.hashMismatches.join(' / ')}` }) : null,
+        rep.corrupted.length ? h('div', { text: `손상 파일: ${rep.corrupted.join(' / ')}` }) : null,
+        rep.rejectedSecurity.length ? h('div', { text: `보안 차단: ${rep.rejectedSecurity.map((x) => `${x.name}(${x.reason})`).join(', ')}` }) : null,
+        rep.recoverySteps.length ? h('div', { class: 'f-help', style: 'margin-top:4px', text: '복구 안내: ' + rep.recoverySteps.join(' ') }) : null,
+      ]));
+    }
+
+    if (brochureItems.length === 0) {
+      root.appendChild(h('div', { class: 'hero-empty-gallery' }, [
+        h('p', { style: 'margin:0 0 6px;font-weight:600', text: '아직 등록된 브로슈어 사진이 없습니다.' }),
+        h('p', { class: 'f-help', style: 'margin:0', text: '위 [로컬 Gallery_B_8.zip 한 번에 등록] 또는 [ZIP 파일로 8장 가져오기]로 conference-site_Gallery_B_8.zip 을 한 번만 등록하면 B01~B09 8장(3 (1).webp 포함, 4번 없음)을 모든 행사에서 즉시 비교할 수 있습니다.' }),
+      ]));
+    } else {
+      const grid = h('div', { class: 'hero-gallery-grid', role: 'listbox', 'aria-label': '브로슈어 사진 8장 목록' });
+      brochureItems.forEach((item, idx) => {
+        const isSelected = isPhotoActive && curAssetId === item.id;
+        const imgEl = h('img', { alt: item.sceneKo, loading: 'lazy', decoding: 'async', width: 320, height: 210 });
+        GS.getGalleryThumbUrl(item.id).then((u) => { if (u) imgEl.src = u; });
+
+        const savedPref = (ed._photo_prefs_by_id && ed._photo_prefs_by_id[item.id]) || null;
+        const isApproved = Boolean(savedPref && savedPref.event_web_approved);
+
+        const card = h('div', {
+          class: 'hero-photo-card' + (isSelected ? ' is-selected' : ''),
+          role: 'option',
+          tabindex: '0',
+          'aria-selected': isSelected ? 'true' : 'false',
+          'data-photo-id': item.id,
+          onclick: () => selectGalleryOrUploadPhoto(item, 'brochure_b8'),
+          onkeydown: (ev) => {
+            if (ev.key === 'Enter' || ev.key === ' ') {
+              ev.preventDefault();
+              selectGalleryOrUploadPhoto(item, 'brochure_b8');
+            } else if (ev.key === 'ArrowRight' || ev.key === 'ArrowDown' || ev.key === 'ArrowLeft' || ev.key === 'ArrowUp') {
+              ev.preventDefault();
+              const cards = Array.from(grid.querySelectorAll('.hero-photo-card'));
+              const dir = (ev.key === 'ArrowRight' || ev.key === 'ArrowDown') ? 1 : -1;
+              const next = cards[(idx + dir + cards.length) % cards.length];
+              if (next) next.focus();
+            }
+          },
+        }, [
+          h('div', { class: 'hero-photo-thumb' }, [
+            imgEl,
+            h('span', { class: 'hero-photo-id', text: `${item.id} · ${item.filename}` }),
+            isSelected ? h('span', { class: 'hero-photo-check', text: '✓ 선택됨' }) : null,
+          ]),
+          h('div', { class: 'hero-photo-body' }, [
+            h('b', { class: 'hero-photo-title', text: item.sceneKo }),
+            h('div', { class: 'hero-photo-meta', text: `${item.width}×${item.height} · ${isApproved ? '이 행사 사용 승인' : '검토 대기(review_pending)'}` }),
+            h('div', { class: 'hero-photo-note', text: item.preserveNoteKo }),
+            h('div', { class: 'hero-photo-actions' }, [
+              h('button', {
+                type: 'button',
+                class: 'mini',
+                text: '확대 검수',
+                onclick: async (ev) => {
+                  ev.stopPropagation();
+                  const fullUrl = await GS.getGalleryFullBlobUrl(item.id);
+                  const pref = await GS.getPhotoPref(item.id);
+                  openZoomInspectionDialog(item, fullUrl, pref);
+                },
+              }),
+            ]),
+          ]),
+        ]);
+        grid.appendChild(card);
+      });
+      root.appendChild(grid);
+    }
+  }
+
+  // =========================================================================
+  // 탭 2: 내 사진 올리기 (파일 선택·끌어놓기·HEIC 변환 안내·EXIF 제거·원본 삭제 분리)
+  // =========================================================================
+  if (heroUiState.activeTab === 'upload') {
+    const userUploads = heroUiState.galleryItems.filter((x) => x.source === 'user_upload');
+    const uploadMsgBox = h('div', { class: 'hero-upload-feedback', hidden: true });
+
+    const handleUploadFiles = async (fileList) => {
+      const f = fileList && fileList[0];
+      if (!f) return;
+      uploadMsgBox.hidden = true;
+      try {
+        const { item, lowResWarn } = await GS.importUserPhotoFile(f);
+        await refreshGalleryRuntimeState();
+        await selectGalleryOrUploadPhoto(item, 'user_upload');
+        if (lowResWarn) {
+          toast(`사진을 적용했습니다 (EXIF 제거 완료). 참고: ${lowResWarn}`);
+        } else {
+          toast(`내 사진(${item.originalLabel})의 EXIF 위치 정보를 제거하고 홈페이지 표지에 합성했습니다.`);
+        }
+      } catch (err) {
+        uploadMsgBox.hidden = false;
+        uploadMsgBox.className = 'hero-upload-feedback is-error';
+        uploadMsgBox.textContent = err.message;
+        toast(err.code === 'UNSUPPORTED_HEIC' ? 'HEIC 변환 방법을 안내 상자에서 확인해 주세요.' : err.message, 'bad');
+      }
+    };
+
+    const fileInput = h('input', {
+      type: 'file',
+      id: 'input-user-photo-upload',
+      accept: 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp,.heic,.heif',
+      class: 'hidden-file',
+      onchange: (ev) => { handleUploadFiles(ev.target.files); ev.target.value = ''; },
+    });
+
+    const dropZone = h('div', {
+      class: 'hero-dropzone',
+      tabindex: '0',
+      role: 'button',
+      'aria-label': '내 사진 파일 선택 또는 끌어놓기 (JPEG, PNG, WebP)',
+      onclick: () => fileInput.click(),
+      onkeydown: (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); fileInput.click(); } },
+      ondragover: (ev) => { ev.preventDefault(); dropZone.classList.add('is-dragover'); },
+      ondragleave: () => dropZone.classList.remove('is-dragover'),
+      ondrop: (ev) => {
+        ev.preventDefault();
+        dropZone.classList.remove('is-dragover');
+        handleUploadFiles(ev.dataTransfer && ev.dataTransfer.files);
+      },
+    }, [
+      h('b', { text: '여기에 사진을 끌어놓거나 눌러서 선택하세요 (JPEG · PNG · WebP)' }),
+      h('span', { class: 'f-help', text: '업로드 즉시 GPS 위치·카메라 EXIF 메타데이터를 제거한 깨끗한 웹 파생본을 만듭니다. 아이폰 HEIC 사진은 JPEG/WebP 변환 방법을 자동 안내하며, 실패해도 현재 오른쪽 미리보기 화면은 유지됩니다.' }),
+      fileInput,
+    ]);
+    root.appendChild(dropZone);
+    root.appendChild(uploadMsgBox);
+
+    if (userUploads.length > 0) {
+      const listWrap = h('div', { class: 'hero-gallery-grid', style: 'margin-top:10px' });
+      userUploads.forEach((item) => {
+        const isSelected = isPhotoActive && curAssetId === item.id;
+        const imgEl = h('img', { alt: item.sceneKo, loading: 'lazy' });
+        GS.getGalleryThumbUrl(item.id).then((u) => { if (u) imgEl.src = u; });
+
+        listWrap.appendChild(h('div', { class: 'hero-photo-card' + (isSelected ? ' is-selected' : '') }, [
+          h('div', { class: 'hero-photo-thumb', onclick: () => selectGalleryOrUploadPhoto(item, 'user_upload') }, [
+            imgEl,
+            h('span', { class: 'hero-photo-id', text: '내 사진 · EXIF 제거됨' }),
+            isSelected ? h('span', { class: 'hero-photo-check', text: '✓ 적용 중' }) : null,
+          ]),
+          h('div', { class: 'hero-photo-body' }, [
+            h('b', { class: 'hero-photo-title', text: item.originalLabel || item.sceneKo }),
+            h('div', { class: 'hero-photo-meta', text: `${item.width}×${item.height}px` }),
+            h('div', { class: 'hero-photo-actions', style: 'gap:4px;flex-wrap:wrap' }, [
+              h('button', {
+                type: 'button',
+                class: 'mini',
+                text: isSelected ? '이 행사에서 제외' : '이 행사에 사용',
+                onclick: () => {
+                  if (isSelected) {
+                    pushDesignUndo('내 사진 행사 제외');
+                    clearPhotoFromEventAndRestoreTypographic(st.data);
+                    commitChange(true);
+                    toast('현재 행사 표지에서만 제외했습니다. 내 사진 보관함에는 그대로 남아 있습니다.');
+                  } else {
+                    selectGalleryOrUploadPhoto(item, 'user_upload');
+                  }
+                },
+              }),
+              h('button', {
+                type: 'button',
+                class: 'mini',
+                text: '확대 검수',
+                onclick: async () => {
+                  const fullUrl = await GS.getGalleryFullBlobUrl(item.id);
+                  const pref = await GS.getPhotoPref(item.id);
+                  openZoomInspectionDialog(item, fullUrl, pref);
+                },
+              }),
+              h('button', {
+                type: 'button',
+                class: 'mini',
+                style: 'color:#b91c1c',
+                text: '보관함 영구 삭제',
+                onclick: async () => {
+                  if (isSelected) {
+                    clearPhotoFromEventAndRestoreTypographic(st.data);
+                  }
+                  await GS.deleteGalleryItemPermanently(item.id);
+                  await refreshGalleryRuntimeState();
+                  commitChange(true);
+                  toast('보관함에서 해당 업로드 사진을 영구 삭제했습니다.');
+                },
+              }),
+            ]),
+          ]),
+        ]));
+      });
+      root.appendChild(listWrap);
+    }
+  }
+
+  // =========================================================================
+  // 탭 3: 사진 없이 (주제별 대표 도판 · Folio 3종 · 순수 활자 + 독립 세션 픽토그램)
+  // =========================================================================
+  if (heroUiState.activeTab === 'no-photo') {
+    const activeFolio = d.web_style === 'editorial' ? (ed.folio || '') : '';
+    const isTopicPlate = !isPhotoActive && !activeFolio && ed.visual_mode === 'illustration';
+    const isPureTypo = !isPhotoActive && !activeFolio && ed.visual_mode !== 'illustration';
+
+    const noPhotoGrid = h('div', { class: 'hero-nophoto-grid' }, [
+      // 1) 순수 활자 단행본 표지
+      h('button', {
+        type: 'button',
+        class: 'hero-nophoto-card' + (isPureTypo ? ' is-selected' : ''),
+        'aria-pressed': String(isPureTypo),
+        id: 'btn-nophoto-typographic',
+        onclick: () => {
+          pushDesignUndo('순수 활자 표지 선택');
+          clearPhotoFromEventAndRestoreTypographic(st.data);
+          st.data.web_style = 'editorial';
+          const eo = st.data.editorial_design;
+          delete eo.folio;
+          eo.visual_mode = 'typographic';
+          eo.artwork_mode = 'typographic';
+          eo.composition = 'monograph-ledger';
+          commitChange(true);
+        },
+      }, [
+        h('b', { text: '순수 활자 단행본 표지' + (isPureTypo ? ' ✓' : '') }),
+        h('span', { text: '그림 없이 제목 조판, 여백, 일시·장소 원장 비례만으로 학술 단행본처럼 완성합니다.' }),
+      ]),
+
+      // 2) 주제별 학술 대표 도판 ($0.00, 작은 아이콘 확대 금지)
+      h('button', {
+        type: 'button',
+        class: 'hero-nophoto-card' + (isTopicPlate ? ' is-selected' : ''),
+        'aria-pressed': String(isTopicPlate),
+        id: 'btn-nophoto-illustration',
+        onclick: () => {
+          pushDesignUndo('주제별 대표 도판 선택');
+          clearPhotoFromEventAndRestoreTypographic(st.data);
+          st.data.web_style = 'editorial';
+          const eo = st.data.editorial_design;
+          delete eo.folio;
+          eo.visual_mode = 'illustration';
+          eo.artwork_mode = 'approved_original';
+          eo.composition = 'illustrated-plate';
+          commitChange(true);
+        },
+      }, [
+        h('b', { text: '주제별 학술 대표 도판 ($0.00)' + (isTopicPlate ? ' ✓' : '') }),
+        h('span', { text: '행사 주제와 세션 맥락에 맞춘 표지 전용 큰 벡터 도판을 배치합니다 (작은 아이콘 단순 확대 금지).' }),
+      ]),
+    ]);
+    root.appendChild(noPhotoGrid);
+
+    // 3) Folio 3종 그래픽 표지 (파동·접지·궤도)
+    const folios = [
+      ['wave', '파동 (Wave)', '학회 · 심포지엄', '#233be5'],
+      ['fold', '접지 (Fold)', '워크숍 · 실습', '#ad3014'],
+      ['orbit', '궤도 (Orbit)', '세미나 · 강연', '#006351'],
+    ];
+    root.appendChild(h('div', { class: 'hero-folio-strip' }, [
+      h('div', { class: 'f-help', style: 'margin-bottom:6px;font-weight:600;color:#1f2937', text: '파동 · 접지 · 궤도 그래픽 표지 (모바일에서 제목 → 핵심 행동 → 그래픽 순으로 읽힘)' }),
+      h('div', { class: 'folio-options' }, folios.map(([key, name, use, color]) =>
+        h('button', {
+          type: 'button',
+          'aria-pressed': String(activeFolio === key),
+          style: '--print:' + color,
+          onclick: () => {
+            pushDesignUndo(`Folio 표지 (${key})`);
+            clearPhotoFromEventAndRestoreTypographic(st.data);
+            st.data.web_style = 'editorial';
+            const eo = st.data.editorial_design;
+            Object.assign(eo, {
+              folio: key,
+              composition: 'monograph-ledger',
+              visual_mode: 'typographic',
+              artwork_mode: 'typographic',
+              title_font: 'sans',
+              accent: color,
+            });
+            commitChange(true);
+          },
+        }, [
+          h('img', { src: `web/${key}.svg`, alt: '' }),
+          h('b', { text: name + (activeFolio === key ? ' ✓' : '') }),
+          h('span', { text: use }),
+        ])
+      )),
+    ]));
+
+    // 독립 제어: 시간표 세션 옆 작은 픽토그램 켜기/끄기
+    const sessionPicOn = ed.session_pictograms !== false;
+    root.appendChild(h('div', { class: 'hero-independent-row' }, [
+      h('label', { class: 'starter-mod-chip', style: 'cursor:pointer' }, [
+        h('input', {
+          type: 'checkbox',
+          checked: sessionPicOn ? 'checked' : null,
+          onchange: (ev) => {
+            pushDesignUndo('세션 작은 픽토그램 표시 전환');
+            st.data.web_style = 'editorial';
+            if (!st.data.editorial_design) st.data.editorial_design = {};
+            st.data.editorial_design.session_pictograms = Boolean(ev.target.checked);
+            commitChange(true);
+          },
+        }),
+        h('span', { text: '본문 시간표의 학술 세션 옆 작은 주제 아이콘(16~24px 픽토그램) 표시 — 표지 그림과 독립 제어' }),
+      ]),
+    ]));
+  }
+
+  // =========================================================================
+  // 탭 4: AI 그림 만들기 (gemini-nano-banana-3 · 무료 2방향 브리프 · 모의/실제 · 후보 보관함)
+  // =========================================================================
+  if (heroUiState.activeTab === 'ai-gen') {
+    const srv = heroUiState.serverInfo;
+    const unitUsd = NANO_PRICING_USD[heroUiState.aiResolution] || 0.0336;
+    const remUsd = Math.max(0, (srv.budgetLimitUsd || 0.5) - (srv.spentUsd || 0));
+
+    root.appendChild(h('div', { class: 'hero-ai-Connection' }, [
+      h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px' }, [
+        h('b', { text: `생성 모델: gemini-nano-banana-3 (해상도 ${heroUiState.aiResolution} · 1장 · 예상 출력 단가 $${unitUsd.toFixed(4)} · 잔여 예산 $${remUsd.toFixed(4)})` }),
+        h('span', {
+          class: 'badge ' + (srv.connected ? (srv.hasGeminiApiKey ? 'ok' : 'warn') : 'warn'),
+          text: srv.connected
+            ? (srv.hasGeminiApiKey ? '로컬 서버 연결됨 (API 키 준비됨 · 승인 전 $0)' : '로컬 서버 연결됨 (키 미설정 · 모의 시험 가능)')
+            : '정적 페이지 모드 (직접 생성 미연결)',
+        }),
+      ]),
+      !srv.connected ? h('p', {
+        class: 'f-help',
+        style: 'margin:4px 0 0',
+        text: '정적 웹(GitHub Pages 등)에서는 API 키를 브라우저에 받지 않습니다. 직접 생성하려면 Mac 터미널에서 `python3 scripts/studio_server.py --port 8765` 로 실행하거나, 아래에서 무료 설명을 복사해 외부 생성 후 이미지를 가져오세요.',
+      }) : null,
+      h('p', {
+        class: 'f-help',
+        style: 'margin:4px 0 0',
+        text: '개인정보 보호: 행사명·공개 주제·비율·제목 여백 4가지만 사용하며, 연락처·연사 명단·비공개 초록·브로슈어 8장·업로드 사진은 절대 전송하지 않습니다.',
+      }),
+    ]));
+
+    // 1단계: 공개 주제 + 비율 + 제목 여백 -> 무료 2개 구도 설명 생성 ($0.00)
+    const defaultTopic = heroUiState.aiPublicTopic
+      || String((d.subtitle && (d.subtitle.ko || d.subtitle.en)) || (d.title && (d.title.ko || d.title.en)) || '').trim();
+    const topicInput = h('input', {
+      type: 'text',
+      class: 'f-input',
+      id: 'ai-public-topic-input',
+      value: defaultTopic,
+      placeholder: '예: 대수적 정수론과 보형 형식, 또는 디지털 인문학과 기록 보관',
+      oninput: (ev) => { heroUiState.aiPublicTopic = ev.target.value; },
+    });
+
+    root.appendChild(h('div', { class: 'hero-ai-controls' }, [
+      h('label', { class: 'f-label' }, ['1. 공개 가능한 행사 주제 키워드 (연락처·비공개 메모 입력 금지)', topicInput]),
+      h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;margin-top:6px' }, [
+        h('label', { class: 'f-label', style: 'margin:0' }, [
+          '비율 ',
+          h('select', {
+            class: 'f-input',
+            style: 'width:auto;display:inline-block;margin-left:4px',
+            onchange: (ev) => { heroUiState.aiAspectRatio = ev.target.value; renderTab(); },
+          }, ['16:9', '4:3', '3:2'].map((ar) => h('option', { value: ar, selected: heroUiState.aiAspectRatio === ar ? 'selected' : null, text: ar }))),
+        ]),
+        h('label', { class: 'f-label', style: 'margin:0' }, [
+          '제목 보호 여백 ',
+          h('select', {
+            class: 'f-input',
+            style: 'width:auto;display:inline-block;margin-left:4px',
+            onchange: (ev) => { heroUiState.aiSafeZone = ev.target.value; renderTab(); },
+          }, [
+            ['top-left', '좌상단 여백'],
+            ['left-band', '왼쪽 세로 여백'],
+            ['upper-sky', '상단 가로 여백'],
+          ].map(([v, l]) => h('option', { value: v, selected: heroUiState.aiSafeZone === v ? 'selected' : null, text: l }))),
+        ]),
+        h('label', { class: 'f-label', style: 'margin:0' }, [
+          '해상도 ',
+          h('select', {
+            class: 'f-input',
+            style: 'width:auto;display:inline-block;margin-left:4px',
+            onchange: (ev) => { heroUiState.aiResolution = ev.target.value; renderTab(); },
+          }, ['1K', '2K', '4K', '8K'].map((rz) => h('option', {
+            value: rz,
+            selected: heroUiState.aiResolution === rz ? 'selected' : null,
+            text: `${rz} ($${NANO_PRICING_USD[rz].toFixed(4)})`,
+          }))),
+        ]),
+        h('button', {
+          type: 'button',
+          class: 'btn-sm',
+          id: 'btn-ai-propose-two',
+          text: '2. 무료 구도 방향 2종 제안받기 ($0.00)',
+          onclick: async () => {
+            if (!E.isReady()) return toast('엔진 준비 후 바로 실행됩니다.');
+            const res = await E.callJson(
+              'nano_banana_two_directions',
+              JSON.stringify(st.data),
+              heroUiState.aiAspectRatio,
+              heroUiState.aiSafeZone,
+              heroUiState.aiPublicTopic
+            );
+            heroUiState.aiDirections = res.directions || [];
+            const chosen = heroUiState.aiDirections[0];
+            if (chosen) {
+              heroUiState.selectedDirectionId = chosen.id;
+              heroUiState.aiPromptText = chosen.prompt;
+            }
+            renderTab();
+          },
+        }),
+      ]),
+    ]));
+
+    // 2단계: 서로 다른 2가지 무료 구도 방향 카드 선택
+    if (heroUiState.aiDirections && heroUiState.aiDirections.length) {
+      root.appendChild(h('div', { class: 'hero-nophoto-grid', style: 'margin-top:8px' },
+        heroUiState.aiDirections.map((dir) => {
+          const on = heroUiState.selectedDirectionId === dir.id;
+          return h('button', {
+            type: 'button',
+            class: 'hero-nophoto-card' + (on ? ' is-selected' : ''),
+            'aria-pressed': String(on),
+            onclick: () => {
+              heroUiState.selectedDirectionId = dir.id;
+              heroUiState.aiPromptText = dir.prompt;
+              renderTab();
+            },
+          }, [
+            h('b', { text: dir.title + (on ? ' ✓' : '') }),
+            h('span', { text: dir.summary }),
+          ]);
+        })
+      ));
+    }
+
+    // 3단계: 생성 설명 직접 수정
+    const promptBox = h('textarea', {
+      class: 'f-input f-mono',
+      id: 'ai-prompt-textarea',
+      rows: 3,
+      value: heroUiState.aiPromptText,
+      placeholder: '위 [무료 구도 방향 2종 제안받기]를 누르거나 공개 주제 기반 원화 설명을 직접 입력하세요.',
+      oninput: (ev) => { heroUiState.aiPromptText = ev.target.value; },
+    });
+    promptBox.value = heroUiState.aiPromptText;
+    root.appendChild(h('label', { class: 'f-label', style: 'margin-top:8px' }, ['3. 그림 설명 직접 다듬기 (연사명·이메일·사진 첨부 금지)', promptBox]));
+
+    // 외부 생성 결과 가져오기 입력
+    const extImportIn = h('input', {
+      type: 'file',
+      accept: 'image/png,image/jpeg,image/webp',
+      class: 'hidden-file',
+      onchange: async (ev) => {
+        const f = ev.target.files && ev.target.files[0];
+        if (!f) return;
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        const rec = await GS.saveAiCandidateRecord({
+          id: 'AI_EXT_' + Date.now(),
+          directionId: heroUiState.selectedDirectionId,
+          resolution: heroUiState.aiResolution,
+          aspectRatio: heroUiState.aiAspectRatio,
+          prompt: heroUiState.aiPromptText || '외부 생성 원화 가져오기',
+          isMock: false,
+          costUsd: 0,
+          publicApproved: false,
+          mime: f.type || 'image/png',
+          bytes,
+          provenanceKo: '외부 생성 후 직접 가져온 후보 시안 (공개 승인 전)',
+        });
+        await refreshGalleryRuntimeState();
+        renderTab();
+        toast(`가져온 원화를 후보 보관함(${rec.id})에 추가했습니다. [이 그림 사용]을 눌러 오른쪽 홈페이지에 합성해 보세요.`);
+        ev.target.value = '';
+      },
+    });
+
+    // 생성 요청 실행기 (중복 요청 방지 + 지연 도착 시 현재 다른 선택 덮어쓰기 방지!)
+    const runAiGeneration = async (execMode, autoAdopt = true) => {
+      const prompt = String(heroUiState.aiPromptText || '').trim();
+      if (!prompt) return toast('먼저 [무료 구도 방향 2종 제안받기]를 누르거나 생성 설명을 입력해 주세요.', 'bad');
+
+      const dedupSignature = `${execMode}:${heroUiState.selectedDirectionId}:${heroUiState.aiResolution}:${heroUiState.aiAspectRatio}:${prompt}`;
+      let reqId;
+      if (execMode === 'mock_duplicate' && heroUiState.aiLastRequestId) {
+        reqId = heroUiState.aiLastRequestId;
+      } else if (heroUiState.aiInFlightReqId && heroUiState.aiLastRequestKey === dedupSignature) {
+        toast('동일한 생성 요청이 이미 진행 중입니다 (중복 호출 차단됨).');
+        return;
+      } else {
+        reqId = `nb3-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        heroUiState.aiLastRequestKey = dedupSignature;
+        heroUiState.aiLastRequestId = reqId;
+      }
+
+      // 요청 시작 시점의 선택 토큰과 행사 슬러그를 기록: 응답 도착 전에 사용자가 다른 사진/행사를 고르면 덮어쓰지 않음!
+      const tokenAtLaunch = heroUiState.selectToken;
+      const slugAtLaunch = String((st.data && st.data.slug) || '');
+      heroUiState.aiInFlightReqId = reqId;
+      heroUiState.aiStatusMsg = '생성 요청 처리 중… (중복 클릭 방지 활성)';
+      renderTab();
+
+      try {
+        let respData;
+        if (srv.connected && srv.sessionToken) {
+          const r = await fetch('/api/nano-banana/generate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Studio-Session': srv.sessionToken },
+            body: JSON.stringify({
+              request_id: reqId,
+              mode: execMode,
+              prompt,
+              direction_id: heroUiState.selectedDirectionId,
+              resolution: heroUiState.aiResolution,
+              aspect_ratio: heroUiState.aiAspectRatio,
+              user_confirmed_cost: Boolean(heroUiState.aiUserConfirmedPaid),
+              delay_ms: execMode === 'mock_delay' ? 1100 : 0,
+            }),
+          });
+          respData = await r.json();
+          if (!r.ok || !respData.ok) {
+            throw new Error(respData.error || `생성 실패 (${r.status})`);
+          }
+        } else {
+          // 정적 페이지 오프라인 모의 시험 폴백 (실제 유료 호출은 정적 페이지에서 차단)
+          if (execMode === 'live') {
+            throw new Error('정적 페이지에서는 유료 API를 직접 호출할 수 없습니다. 로컬에서 studio_server.py 를 실행해 주세요.');
+          }
+          if (execMode === 'mock_delay') await new Promise((r) => setTimeout(r, 1100));
+          if (heroUiState.aiInFlightReqId !== reqId) return; // 취소됨
+          if (execMode === 'mock_error') throw new Error('[모의 실패 시험] 서버 일시 오류(502) — 직전 화면이 유지됩니다.');
+          if (execMode === 'mock_budget_exceeded') throw new Error('예산 한도 초과 차단 시험 통과 ($0.00).');
+          const dUrl = makeOfflineMockArtworkDataUrl(prompt, heroUiState.selectedDirectionId);
+          respData = {
+            ok: true,
+            request_id: reqId,
+            model: 'gemini-nano-banana-3',
+            is_mock: true,
+            deduplicated: execMode === 'mock_duplicate',
+            resolution: heroUiState.aiResolution,
+            aspect_ratio: heroUiState.aiAspectRatio,
+            direction_id: heroUiState.selectedDirectionId,
+            billed_usd: 0,
+            mime: 'image/png',
+            bytes: dataUrlToUint8(dUrl),
+            provenance_ko: '정적 모드 모의 시안 ($0.00 · 실제 유료 호출 아님)',
+          };
+        }
+
+        const imgBytes = respData.bytes || base64ToUint8(respData.image_b64);
+        const candId = 'AI_' + reqId.replace(/[^A-Za-z0-9]/g, '').slice(-10).toUpperCase();
+        const savedCand = await GS.saveAiCandidateRecord({
+          id: candId,
+          requestId: reqId,
+          directionId: respData.direction_id || heroUiState.selectedDirectionId,
+          resolution: respData.resolution || heroUiState.aiResolution,
+          aspectRatio: respData.aspect_ratio || heroUiState.aiAspectRatio,
+          prompt,
+          isMock: Boolean(respData.is_mock),
+          costUsd: Number(respData.billed_usd || 0),
+          publicApproved: false,
+          mime: respData.mime || 'image/png',
+          bytes: imgBytes,
+          provenanceKo: respData.provenance_ko || '',
+        });
+
+        heroUiState.aiInFlightReqId = '';
+        await refreshGalleryRuntimeState();
+
+        const userSwitchedMeanwhile = (heroUiState.selectToken !== tokenAtLaunch)
+          || (String((st.data && st.data.slug) || '') !== slugAtLaunch);
+
+        if (respData.deduplicated) {
+          heroUiState.aiStatusMsg = `중복 요청 방지 작동: 기존 후보(${savedCand.id})를 재사용했으며 추가 비용은 $0.00 입니다.`;
+        } else if (userSwitchedMeanwhile || !autoAdopt) {
+          heroUiState.aiStatusMsg = `지연 도착 후보(${savedCand.id})를 후보 보관함에만 안전하게 저장했습니다 (현재 선택한 사진·행사를 덮어쓰지 않음).`;
+          toast(heroUiState.aiStatusMsg);
+          renderTab();
+          return;
+        } else {
+          heroUiState.aiStatusMsg = `${respData.is_mock ? '[모의 생성 $0.00]' : '[실제 생성]'} 후보(${savedCand.id})를 오른쪽 홈페이지에 합성했습니다.`;
+        }
+
+        if (!userSwitchedMeanwhile && autoAdopt) {
+          await adoptAiCandidateToHero(savedCand);
+        } else {
+          renderTab();
+        }
+      } catch (err) {
+        heroUiState.aiInFlightReqId = '';
+        heroUiState.aiStatusMsg = '오류 복구됨 (직전 화면 유지): ' + err.message;
+        renderTab();
+        toast(err.message, 'bad');
+      }
+    };
+
+    const adoptAiCandidateToHero = async (cand) => {
+      const fullCand = cand.bytes ? cand : await GS.getAiCandidate(cand.id);
+      if (!fullCand || !fullCand.bytes) return;
+      ++heroUiState.selectToken;
+      const assetPath = `assets/ai-candidate-${fullCand.id.toLowerCase()}.png`;
+      pushDesignUndo(`AI 후보 적용 (${fullCand.id})`);
+      await E.putAsset(assetPath, fullCand.bytes, fullCand.mime || 'image/png', `${fullCand.id}.png`);
+      const pref = Object.assign(GS.defaultPhotoPrefFor(fullCand.id), {
+        isMock: fullCand.isMock,
+        event_web_approved: Boolean(fullCand.publicApproved),
+        alt_ko: fullCand.altKo || '행사 주제 일러스트레이션 시안',
+        alt_en: fullCand.altEn || 'Conference thematic illustration candidate',
+      });
+      applyPhotoToEventData(st.data, assetPath, {
+        id: fullCand.id,
+        width: 1280,
+        height: 720,
+        sceneKo: fullCand.altKo || '행사 주제 AI 원화 후보',
+        sceneEn: fullCand.altEn || 'AI thematic artwork candidate',
+        darkUpperSky: false,
+      }, pref, 'ai_candidate');
+      st.data.artwork_manifest = {
+        artwork_mode: 'create_new',
+        lifecycle_state: fullCand.publicApproved ? 'approved' : 'candidate',
+        public_approved: Boolean(fullCand.publicApproved),
+        design_approval_status: 'pending',
+        model: 'gemini-nano-banana-3',
+        is_mock: Boolean(fullCand.isMock),
+      };
+      commitChange(true);
+    };
+
+    // 4단계: 모의 시험 / 실제 생성 / 취소 / 복사·가져오기 조작 막대
+    root.appendChild(h('div', { class: 'hero-ai-exec-box' }, [
+      h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;align-items:center' }, [
+        h('select', {
+          class: 'f-input',
+          id: 'ai-mock-scenario-select',
+          style: 'width:auto',
+          onchange: (ev) => { heroUiState.aiMockScenario = ev.target.value; },
+        }, [
+          ['mock_success', '모의 시험: 정상 생성 ($0.00)'],
+          ['mock_delay', '모의 시험: 지연 응답 (1.1초 · 전환 격리 시험)'],
+          ['mock_duplicate', '모의 시험: 중복 요청 차단 ($0.00)'],
+          ['mock_error', '모의 시험: 서버 오류 복구'],
+          ['mock_budget_exceeded', '모의 시험: 예산 한도 초과 차단'],
+        ].map(([v, l]) => h('option', { value: v, selected: heroUiState.aiMockScenario === v ? 'selected' : null, text: l }))),
+        h('button', {
+          type: 'button',
+          class: 'btn-sm',
+          id: 'btn-ai-run-mock',
+          disabled: Boolean(heroUiState.aiInFlightReqId),
+          text: '모의 후보 생성 ($0.00)',
+          onclick: () => runAiGeneration(heroUiState.aiMockScenario, true),
+        }),
+        heroUiState.aiInFlightReqId ? h('button', {
+          type: 'button',
+          class: 'btn-sm ghost',
+          id: 'btn-ai-cancel',
+          text: '요청 취소',
+          onclick: async () => {
+            const rid = heroUiState.aiInFlightReqId;
+            heroUiState.aiInFlightReqId = '';
+            if (srv.connected && srv.sessionToken) {
+              const r = await fetch('/api/nano-banana/cancel', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Studio-Session': srv.sessionToken },
+                body: JSON.stringify({ request_id: rid }),
+              }).then((x) => x.json()).catch(() => ({}));
+              heroUiState.aiStatusMsg = r.cost_warning_ko || '요청을 취소했습니다. 이미 접수된 유료 요청은 비용이 발생할 수 있습니다.';
+            } else {
+              heroUiState.aiStatusMsg = '요청 대기를 취소했습니다. (실제 유료 API 요청의 경우 이미 접수된 건은 비용이 발생할 수 있습니다.)';
+            }
+            renderTab();
+            toast(heroUiState.aiStatusMsg);
+          },
+        }) : null,
+        h('button', {
+          type: 'button',
+          class: 'btn-sm ghost',
+          text: '설명 복사',
+          onclick: async () => {
+            if (!heroUiState.aiPromptText) return toast('복사할 생성 설명이 없습니다.', 'bad');
+            await navigator.clipboard.writeText(heroUiState.aiPromptText);
+            toast('개인정보가 제외된 원화 설명을 클립보드에 복사했습니다.');
+          },
+        }),
+        h('button', {
+          type: 'button',
+          class: 'btn-sm ghost',
+          text: '외부 결과 가져오기',
+          onclick: () => extImportIn.click(),
+        }),
+        extImportIn,
+      ]),
+      h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;padding-top:8px;border-top:1px dashed #cbd5e1' }, [
+        h('label', { class: 'starter-mod-chip', style: 'cursor:pointer' }, [
+          h('input', {
+            type: 'checkbox',
+            checked: heroUiState.aiUserConfirmedPaid ? 'checked' : null,
+            onchange: (ev) => { heroUiState.aiUserConfirmedPaid = Boolean(ev.target.checked); renderTab(); },
+          }),
+          h('span', { text: `유료 호출 승인 확인 (예상 $${unitUsd.toFixed(4)} · 공개 주제만 전송)` }),
+        ]),
+        h('button', {
+          type: 'button',
+          class: 'btn-sm ghost',
+          id: 'btn-ai-run-live',
+          disabled: !(srv.connected && srv.hasGeminiApiKey && heroUiState.aiUserConfirmedPaid && !heroUiState.aiInFlightReqId),
+          text: `gemini-nano-banana-3 실제 생성 ($${unitUsd.toFixed(4)})`,
+          onclick: () => runAiGeneration('live', true),
+        }),
+      ]),
+      heroUiState.aiStatusMsg ? h('div', { class: 'f-help', id: 'ai-status-msg', style: 'margin-top:6px;color:#0f172a;font-weight:600', text: heroUiState.aiStatusMsg }) : null,
+    ]));
+
+    // 5단계: 후보 보관함 (이전 후보 · 수정 후보 · 현재 선택 오가며 비교 + '이 그림 사용' vs '공개 승인' 분리)
+    if (heroUiState.aiCandidates.length > 0) {
+      const tray = h('div', { class: 'hero-gallery-grid', style: 'margin-top:10px' });
+      heroUiState.aiCandidates.forEach((cand) => {
+        const isCurrent = isPhotoActive && curAssetId === cand.id;
+        const imgEl = h('img', { alt: cand.altKo || '' });
+        if (cand.thumbBytes || cand.bytes) {
+          const blob = new Blob([cand.thumbBytes || cand.bytes], { type: cand.thumbMime || cand.mime || 'image/png' });
+          imgEl.src = URL.createObjectURL(blob);
+        }
+        tray.appendChild(h('div', { class: 'hero-photo-card' + (isCurrent ? ' is-selected' : ''), 'data-ai-cand-id': cand.id }, [
+          h('div', { class: 'hero-photo-thumb', onclick: () => adoptAiCandidateToHero(cand) }, [
+            imgEl,
+            h('span', { class: 'hero-photo-id', text: cand.isMock ? `${cand.id} · 모의($0)` : `${cand.id} · 실제` }),
+            isCurrent ? h('span', { class: 'hero-photo-check', text: '✓ 시안 적용 중' }) : null,
+          ]),
+          h('div', { class: 'hero-photo-body' }, [
+            h('b', { class: 'hero-photo-title', text: `${cand.directionId === 'architectural-material' ? '방향 B 조형' : '방향 A 도판'} (${cand.resolution})` }),
+            h('div', { class: 'hero-photo-meta', text: cand.publicApproved ? '공개 배포 승인됨' : '후보 상태 (공개본에서는 제외)' }),
+            h('div', { class: 'hero-photo-actions', style: 'gap:4px;flex-wrap:wrap' }, [
+              h('button', {
+                type: 'button',
+                class: 'mini',
+                text: isCurrent ? '적용 중' : '이 그림 사용',
+                onclick: () => adoptAiCandidateToHero(cand),
+              }),
+              h('button', {
+                type: 'button',
+                class: 'mini',
+                text: cand.publicApproved ? '공개 승인 취소' : '공개 승인',
+                onclick: async () => {
+                  const full = await GS.getAiCandidate(cand.id);
+                  if (!full) return;
+                  full.publicApproved = !full.publicApproved;
+                  await GS.saveAiCandidateRecord(full);
+                  await refreshGalleryRuntimeState();
+                  if (isCurrent) await adoptAiCandidateToHero(full);
+                  else renderTab();
+                },
+              }),
+              h('button', {
+                type: 'button',
+                class: 'mini',
+                text: '확대 검수',
+                onclick: async () => {
+                  const full = await GS.getAiCandidate(cand.id);
+                  if (!full || !full.bytes) return;
+                  const u = URL.createObjectURL(new Blob([full.bytes], { type: full.mime || 'image/png' }));
+                  openZoomInspectionDialog({ id: full.id, sceneKo: full.provenanceKo || 'AI 생성 후보', width: 1280, height: 720, preserveNoteKo: '좌상단 제목 안전 여백 및 가짜 문자 유무 확인' }, u, { event_web_approved: full.publicApproved, focal_point: [0.5, 0.5], mobile_focal_point: [0.5, 0.5] });
+                },
+              }),
+            ]),
+          ]),
+        ]));
+      });
+      root.appendChild(tray);
+    }
+  }
+
+  // =========================================================================
+  // 선택된 사진 전용 실시간 조정기 (구도·제목 정렬·채우기/원본 비율·밝기·대비·초점 드래그+키보드·PC/모바일 크롭·권리 분리)
+  // =========================================================================
+  if (isPhotoActive) {
+    const activeMeta = heroUiState.galleryItems.find((x) => x.id === curAssetId)
+      || heroUiState.aiCandidates.find((x) => x.id === curAssetId)
+      || { id: curAssetId || 'custom', sceneKo: '선택된 대표 이미지', width: 1600, height: 1000 };
+
+    const curPref = Object.assign(
+      GS.defaultPhotoPrefFor(activeMeta),
+      (ed._photo_prefs_by_id && ed._photo_prefs_by_id[activeMeta.id]) || {},
+      {
+        title_align: ed.title_align || 'left',
+        photo_fit: ed.photo_fit || 'cover',
+        photo_brightness: typeof ed.photo_brightness === 'number' ? ed.photo_brightness : 1.0,
+        photo_contrast: typeof ed.photo_contrast === 'number' ? ed.photo_contrast : 1.0,
+        contrast_scrim: typeof ed.contrast_scrim === 'number' ? ed.contrast_scrim : 0.0,
+        focal_point: Array.isArray(ed.focal_point) ? ed.focal_point : [0.5, 0.5],
+        mobile_focal_point: Array.isArray(ed.mobile_focal_point) ? ed.mobile_focal_point : [0.5, 0.5],
+        desktop_crop: Array.isArray(ed.desktop_crop) ? ed.desktop_crop : [0, 0.14, 1, 0.90],
+        mobile_crop: Array.isArray(ed.mobile_crop) ? ed.mobile_crop : [0.08, 0.16, 0.88, 0.92],
+        event_web_approved: Boolean(d.photo_rights && d.photo_rights[curHeroImg] && d.photo_rights[curHeroImg].status === 'approved'),
+      }
+    );
+
+    const persistAndSyncPhotoPref = async (patch, fastCssOnly = false) => {
+      const next = Object.assign({}, curPref, patch);
+      if (activeMeta.id) await GS.savePhotoPref(activeMeta.id, next);
+      applyPrefToEditorialObj(st.data.editorial_design, activeMeta, next);
+      if (d.photo_rights && d.photo_rights[curHeroImg]) {
+        d.photo_rights[curHeroImg].status = next.event_web_approved ? 'approved' : 'review_pending';
+        d.photo_rights[curHeroImg].allowed_media = next.event_web_approved ? ['local_preview', 'web_public'] : ['local_preview'];
+      }
+      if (fastCssOnly) {
+        fastPatchPreviewStyle({
+          titleAlign: next.title_align,
+          photoFit: next.photo_fit,
+          brightness: next.photo_brightness,
+          contrast: next.photo_contrast,
+          scrim: next.contrast_scrim,
+          deskFocal: `${(next.focal_point[0] * 100).toFixed(1)}% ${(next.focal_point[1] * 100).toFixed(1)}%`,
+          mobFocal: `${(next.mobile_focal_point[0] * 100).toFixed(1)}% ${(next.mobile_focal_point[1] * 100).toFixed(1)}%`,
+        });
+        ++st.changeSeq;
+        saveNow();
+        syncCheckpointToolbar();
+        refreshPreview({ immediate: false });
+      } else {
+        commitChange(true);
+      }
+    };
+
+    const isMobTarget = heroUiState.cropTarget === 'mobile';
+    const activeFocal = isMobTarget ? curPref.mobile_focal_point : curPref.focal_point;
+    const deskWarn = GS.checkPreserveWarningForPref(activeMeta, curPref, 'desktop');
+    const mobWarn = GS.checkPreserveWarningForPref(activeMeta, curPref, 'mobile');
+
+    // 드래그 및 키보드 화살표 초점 패드
+    const padImg = h('img', { alt: '', draggable: 'false' });
+    if (activeMeta.source === 'brochure_b8' || activeMeta.source === 'user_upload') {
+      GS.getGalleryThumbUrl(activeMeta.id).then((u) => { if (u) padImg.src = u; });
+    } else if (E.assetUrl(curHeroImg)) {
+      padImg.src = E.assetUrl(curHeroImg);
+    }
+
+    const pinEl = h('span', {
+      class: 'hero-focal-pin',
+      style: `left:${(activeFocal[0] * 100).toFixed(1)}%;top:${(activeFocal[1] * 100).toFixed(1)}%`,
+    });
+
+    const moveFocalTo = (nx, ny, finalCommit = false) => {
+      const clampedX = Number(Math.max(0, Math.min(1, nx)).toFixed(3));
+      const clampedY = Number(Math.max(0, Math.min(1, ny)).toFixed(3));
+      pinEl.style.left = `${(clampedX * 100).toFixed(1)}%`;
+      pinEl.style.top = `${(clampedY * 100).toFixed(1)}%`;
+      const halfW = isMobTarget ? 0.36 : 0.48;
+      const halfH = isMobTarget ? 0.38 : 0.36;
+      const box = [
+        Number(Math.max(0, clampedX - halfW).toFixed(3)),
+        Number(Math.max(0, clampedY - halfH).toFixed(3)),
+        Number(Math.min(1, clampedX + halfW).toFixed(3)),
+        Number(Math.min(1, clampedY + halfH).toFixed(3)),
+      ];
+      const patch = isMobTarget
+        ? { mobile_focal_point: [clampedX, clampedY], mobile_crop: box }
+        : { focal_point: [clampedX, clampedY], desktop_crop: box };
+      persistAndSyncPhotoPref(patch, !finalCommit);
+    };
+
+    const focalPad = h('div', {
+      class: 'hero-focal-pad',
+      id: 'hero-focal-pad',
+      tabindex: '0',
+      role: 'slider',
+      'aria-label': `${isMobTarget ? '휴대폰' : 'PC'} 사진 초점 위치 조정 (마우스 드래그 또는 화살표 키)`,
+      'aria-valuetext': `가로 ${Math.round(activeFocal[0] * 100)}%, 세로 ${Math.round(activeFocal[1] * 100)}%`,
+      onpointerdown: (ev) => {
+        ev.preventDefault();
+        focalPad.setPointerCapture(ev.pointerId);
+        const updateFromEvent = (e, isEnd) => {
+          const rect = focalPad.getBoundingClientRect();
+          const rx = (e.clientX - rect.left) / Math.max(1, rect.width);
+          const ry = (e.clientY - rect.top) / Math.max(1, rect.height);
+          moveFocalTo(rx, ry, isEnd);
+        };
+        updateFromEvent(ev, false);
+        const onMove = (e) => updateFromEvent(e, false);
+        const onUp = (e) => {
+          focalPad.removeEventListener('pointermove', onMove);
+          focalPad.removeEventListener('pointerup', onUp);
+          updateFromEvent(e, true);
+        };
+        focalPad.addEventListener('pointermove', onMove);
+        focalPad.addEventListener('pointerup', onUp);
+      },
+      onkeydown: (ev) => {
+        const step = ev.shiftKey ? 0.05 : 0.02;
+        if (ev.key === 'ArrowLeft') { ev.preventDefault(); moveFocalTo(activeFocal[0] - step, activeFocal[1], true); }
+        else if (ev.key === 'ArrowRight') { ev.preventDefault(); moveFocalTo(activeFocal[0] + step, activeFocal[1], true); }
+        else if (ev.key === 'ArrowUp') { ev.preventDefault(); moveFocalTo(activeFocal[0], activeFocal[1] - step, true); }
+        else if (ev.key === 'ArrowDown') { ev.preventDefault(); moveFocalTo(activeFocal[0], activeFocal[1] + step, true); }
+      },
+    }, [
+      padImg,
+      Array.isArray(activeMeta.preserveBox) ? h('span', {
+        class: 'hero-preserve-guide',
+        title: '권장 피사체 보존 영역',
+        style: `left:${activeMeta.preserveBox[0] * 100}%;top:${activeMeta.preserveBox[1] * 100}%;width:${(activeMeta.preserveBox[2] - activeMeta.preserveBox[0]) * 100}%;height:${(activeMeta.preserveBox[3] - activeMeta.preserveBox[1]) * 100}%`,
+      }) : null,
+      pinEl,
+    ]);
+
+    root.appendChild(h('div', { class: 'hero-photo-inspector' }, [
+      h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px' }, [
+        h('b', { style: 'font-size:0.86rem', text: `선택 사진 세부 조정 (${activeMeta.id}) — 사진별로 자동 기억됨 · 글자는 이미지에 구워 넣지 않음` }),
+        ed._photo_comp_reason ? h('span', { class: 'f-help', style: 'margin:0', text: ed._photo_comp_reason }) : null,
+      ]),
+
+      // 사진 표지 구도 3종 (이미지 출처와 분리된 구도 전환)
+      h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin-bottom:8px' },
+        PHOTO_COMPOSITIONS.map(([cid, clabel, cdesc]) =>
+          h('button', {
+            type: 'button',
+            class: 'mini' + (ed.composition === cid ? ' is-on' : ''),
+            'aria-pressed': String(ed.composition === cid),
+            title: cdesc,
+            text: `구도: ${clabel}` + (ed.composition === cid ? ' ✓' : ''),
+            onclick: () => {
+              pushDesignUndo(`사진 표지 구도 (${clabel})`);
+              st.data.editorial_design.composition = cid;
+              st.data.editorial_design._user_locked_photo_comp = true;
+              commitChange(true);
+            },
+          })
+        )
+      ),
+
+      h('div', { class: 'hero-inspector-cols' }, [
+        // 왼쪽: 초점 드래그 패드 (PC / 휴대폰 별도 크롭)
+        h('div', { class: 'hero-inspector-left' }, [
+          h('div', { class: 'row', style: 'gap:4px;margin-bottom:6px' }, [
+            h('button', {
+              type: 'button',
+              class: 'mini' + (!isMobTarget ? ' is-on' : ''),
+              id: 'btn-crop-target-pc',
+              text: 'PC 초점·크롭',
+              onclick: () => { heroUiState.cropTarget = 'desktop'; renderTab(); },
+            }),
+            h('button', {
+              type: 'button',
+              class: 'mini' + (isMobTarget ? ' is-on' : ''),
+              id: 'btn-crop-target-mobile',
+              text: '휴대폰 별도 크롭',
+              onclick: () => { heroUiState.cropTarget = 'mobile'; renderTab(); },
+            }),
+            h('button', {
+              type: 'button',
+              class: 'mini',
+              text: '원본 초점 복구',
+              onclick: () => {
+                const def = GS.defaultPhotoPrefFor(activeMeta);
+                persistAndSyncPhotoPref({
+                  focal_point: def.focal_point,
+                  mobile_focal_point: def.mobile_focal_point,
+                  desktop_crop: def.desktop_crop,
+                  mobile_crop: def.mobile_crop,
+                  photo_fit: 'cover',
+                  photo_brightness: 1.0,
+                  contrast_scrim: 0.0,
+                }, false);
+              },
+            }),
+          ]),
+          focalPad,
+          h('div', { class: 'f-help', style: 'margin-top:4px', text: `드래그 또는 포커스 후 화살표 키로 조정 (${isMobTarget ? '휴대폰' : 'PC'}: 가로 ${Math.round(activeFocal[0] * 100)}%, 세로 ${Math.round(activeFocal[1] * 100)}%)` }),
+          deskWarn ? h('div', { class: 'hero-crop-warn', text: deskWarn }) : null,
+          mobWarn ? h('div', { class: 'hero-crop-warn', text: mobWarn }) : null,
+        ]),
+
+        // 오른쪽: 제목 정렬 · 채우기/전체보기/원본비율 · 밝기 · 글자 대비 · 권리 분리
+        h('div', { class: 'hero-inspector-right' }, [
+          h('div', { class: 'row', style: 'gap:4px;flex-wrap:wrap;margin-bottom:6px' }, [
+            h('span', { class: 'f-help', style: 'min-width:64px', text: '제목 정렬:' }),
+            ...[['left', '왼쪽'], ['center', '가운데'], ['right', '오른쪽']].map(([al, lbl]) =>
+              h('button', {
+                type: 'button',
+                class: 'mini' + (curPref.title_align === al ? ' is-on' : ''),
+                'aria-pressed': String(curPref.title_align === al),
+                text: lbl,
+                onclick: () => persistAndSyncPhotoPref({ title_align: al }, false),
+              })
+            ),
+          ]),
+          h('div', { class: 'row', style: 'gap:4px;flex-wrap:wrap;margin-bottom:8px' }, [
+            h('span', { class: 'f-help', style: 'min-width:64px', text: '사진 비율:' }),
+            ...[['cover', '채우기'], ['contain', '전체 보기'], ['original', '원본 비율 복구']].map(([fm, lbl]) =>
+              h('button', {
+                type: 'button',
+                class: 'mini' + (curPref.photo_fit === fm ? ' is-on' : ''),
+                'aria-pressed': String(curPref.photo_fit === fm),
+                text: lbl,
+                onclick: () => persistAndSyncPhotoPref({ photo_fit: fm }, false),
+              })
+            ),
+          ]),
+          h('label', { class: 'f-label', style: 'margin-bottom:6px;font-size:0.8rem' }, [
+            `사진 밝기 (${Math.round(curPref.photo_brightness * 100)}%)`,
+            h('input', {
+              type: 'range', min: '60', max: '130', step: '2',
+              value: String(Math.round(curPref.photo_brightness * 100)),
+              oninput: (ev) => persistAndSyncPhotoPref({ photo_brightness: Number(ev.target.value) / 100 }, true),
+              onchange: (ev) => persistAndSyncPhotoPref({ photo_brightness: Number(ev.target.value) / 100 }, false),
+            }),
+          ]),
+          h('label', { class: 'f-label', style: 'margin-bottom:8px;font-size:0.8rem' }, [
+            `글자 대비 보호 음영 (${Math.round(curPref.contrast_scrim * 100)}%)`,
+            h('input', {
+              type: 'range', min: '0', max: '70', step: '5',
+              value: String(Math.round(curPref.contrast_scrim * 100)),
+              oninput: (ev) => persistAndSyncPhotoPref({ contrast_scrim: Number(ev.target.value) / 100 }, true),
+              onchange: (ev) => persistAndSyncPhotoPref({ contrast_scrim: Number(ev.target.value) / 100 }, false),
+            }),
+          ]),
+          h('div', { class: 'hero-rights-box' }, [
+            h('label', { class: 'starter-mod-chip', style: 'cursor:pointer;width:100%' }, [
+              h('input', {
+                type: 'checkbox',
+                id: 'chk-event-photo-approved',
+                checked: curPref.event_web_approved ? 'checked' : null,
+                onchange: (ev) => persistAndSyncPhotoPref({ event_web_approved: Boolean(ev.target.checked) }, false),
+              }),
+              h('span', { text: '1. 이 행사 홈페이지 공개 사용 승인 확인 (체크 전에는 review_pending 으로 공개본·배포 ZIP에서 자동 제외되고 활자 표지로 전환됨)' }),
+            ]),
+            h('div', {
+              class: 'f-help',
+              style: 'margin-top:4px',
+              text: '2. 공개 갤러리 기본 내장·원본 재배포 승인: 미승인 고정 (브로슈어 8장 원본과 미승인 썸네일은 공개 저장소·Pages에 절대 내장하지 않음)',
+            }),
+          ]),
+        ]),
+      ]),
+    ]));
+  }
+
+  return root;
+}

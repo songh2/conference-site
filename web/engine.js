@@ -1,15 +1,18 @@
-// 브라우저 안 파이썬(Pyodide) 준비와 저장소 스크립트 호출, 사용자가 올린 파일(assets) 보관.
-// 파이썬 쪽은 web/bridge.py 가 scripts/*.py 를 그대로 불러 쓴다.
+// 브라우저 안 파이썬(Pyodide) 또는 로컬 루프백 서버(scripts/studio_server.py) 준비와 저장소 스크립트 호출,
+// 현재 행사에 참조된 파일(assets) 보관.
+// 공용 로컬 사진 갤러리(conf-studio-shared-gallery-v2)와는 별도 DB(conf-builder)로 분리되어 있다.
 
 export const PYODIDE_VERSION = '0.29.5';
 const PYODIDE_URL = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
 
 let py = null;
 let bridge = null;
+let nativeSessionToken = '';
+let useNativeServer = false;
 let manifest = null;
 let booting = null;
 
-// ---------- 올린 파일(assets): 메모리 + IndexedDB(이 브라우저에만) ----------
+// ---------- 현재 행사 자산(assets): 메모리 + IndexedDB(conf-builder) ----------
 export const assets = new Map(); // 'assets/hero.jpg' -> { bytes: Uint8Array, type, name }
 
 const DB_NAME = 'conf-builder';
@@ -33,8 +36,40 @@ async function idbDo(mode, fn) {
       tx.oncomplete = () => resolve(r && r.result);
       tx.onerror = () => reject(tx.error);
     });
-  } catch (e) { return undefined; } // 사생활 보호 모드 등에서는 저장하지 않고 넘어간다
+  } catch (e) { return undefined; }
 }
+
+function uint8ToBase64(u8) {
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < u8.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, u8.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function base64ToUint8(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function syncNativeAsset(action, path, bytes = null) {
+  if (!useNativeServer || !nativeSessionToken) return;
+  const payload = { action, path };
+  if (action === 'put' && bytes) payload.bytes_b64 = uint8ToBase64(bytes);
+  const r = await fetch('/api/bridge/asset', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Studio-Session': nativeSessionToken },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) {
+    const err = await r.json().catch(() => ({}));
+    throw new Error(err.error || `자산 동기화 실패 (${r.status})`);
+  }
+}
+
 export async function loadSavedAssets() {
   try {
     const db = await idb();
@@ -50,33 +85,45 @@ export async function loadSavedAssets() {
   } catch (e) { /* 저장소를 쓸 수 없으면 비어 있는 채로 시작 */ }
   return assets;
 }
+
 export async function putAsset(path, bytes, type, name) {
-  const rec = { bytes, type: type || '', name: name || path.split('/').pop() };
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const rec = { bytes: u8, type: type || '', name: name || path.split('/').pop() };
   assets.set(path, rec);
-  if (py) writeAssetToFs(path, bytes);
+  if (py) writeAssetToFs(path, u8);
+  if (useNativeServer) await syncNativeAsset('put', path, u8);
   await idbDo('readwrite', (s) => s.put(rec, path));
 }
+
 export async function deleteAsset(path) {
+  const prev = assets.get(path);
+  if (prev && prev._url) {
+    try { URL.revokeObjectURL(prev._url); } catch (e) { /* ignore */ }
+  }
   assets.delete(path);
   if (py) { try { py.FS.unlink('/work/' + path); } catch (e) { /* 없으면 무시 */ } }
+  if (useNativeServer) { try { await syncNativeAsset('delete', path); } catch (e) { /* ignore */ } }
   await idbDo('readwrite', (s) => s.delete(path));
 }
+
 export async function clearAssets() {
   for (const p of Array.from(assets.keys())) await deleteAsset(p);
 }
+
 export function assetUrl(path) {
   const a = assets.get(path);
   if (!a) return '';
   if (!a._url) a._url = URL.createObjectURL(new Blob([a.bytes], { type: a.type || 'application/octet-stream' }));
   return a._url;
 }
+
 function writeAssetToFs(path, bytes) {
-  const full = '/work/' + path; // path 는 'assets/...'
+  const full = '/work/' + path;
   py.FS.mkdirTree(full.slice(0, full.lastIndexOf('/')));
   py.FS.writeFile(full, bytes);
 }
 
-// ---------- 파이썬 준비 ----------
+// ---------- 엔진 준비 (로컬 루프백 서버 우선 → 정적 호스팅 시 Pyodide 폴백) ----------
 function loadScript(src) {
   return new Promise((resolve, reject) => {
     const s = document.createElement('script');
@@ -86,16 +133,42 @@ function loadScript(src) {
 }
 
 export function getManifest() { return manifest; }
-export function isReady() { return !!bridge; }
+export function isReady() { return Boolean(useNativeServer || bridge); }
+export function isNativeServerMode() { return useNativeServer; }
+export function getNativeSessionToken() { return nativeSessionToken; }
 
 export function start(onStatus) {
   if (!booting) booting = boot(onStatus || (() => {})).catch((e) => { booting = null; throw e; });
   return booting;
 }
 
+async function tryBootNativeServer() {
+  try {
+    const ctl = new AbortController();
+    const tid = setTimeout(() => ctl.abort(), 650);
+    const r = await fetch('/api/session', { cache: 'no-store', signal: ctl.signal });
+    clearTimeout(tid);
+    if (!r.ok) return false;
+    const info = await r.json();
+    if (!info || !info.native_bridge || !info.session_token) return false;
+    nativeSessionToken = info.session_token;
+    useNativeServer = true;
+    for (const [p, a] of assets) {
+      await syncNativeAsset('put', p, a.bytes);
+    }
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 async function boot(onStatus) {
   onStatus('도구 목록 확인 중…');
   manifest = await (await fetch('web/manifest.json?t=' + Date.now(), { cache: 'no-store' })).json();
+  if (await tryBootNativeServer()) {
+    onStatus('ready');
+    return true;
+  }
   onStatus('파이썬 엔진 내려받는 중… (처음 한 번 수십 초 걸릴 수 있습니다)');
   if (!window.loadPyodide) await loadScript(PYODIDE_URL + 'pyodide.js');
   py = await window.loadPyodide({ indexURL: PYODIDE_URL });
@@ -108,7 +181,6 @@ async function boot(onStatus) {
     py.FS.mkdirTree(full.slice(0, full.lastIndexOf('/')));
     py.FS.writeFile(full, new Uint8Array(await r.arrayBuffer()));
   }));
-  // QR 코드용 segno (없어도 포스터는 만들어지고 QR 대신 주소가 글자로 들어간다)
   try {
     const r = await fetch(manifest.vendor.segno + '?v=' + v);
     if (r.ok) {
@@ -132,29 +204,44 @@ function pyMessage(e) {
   return last.replace(/^(\w+Error|SystemExit|Exception):\s*/, '');
 }
 
-// bridge 함수 호출. 문자열은 그대로, bytes 는 Uint8Array 로 돌려준다.
 export async function call(name, ...args) {
   await start();
+  if (useNativeServer) {
+    const r = await fetch('/api/bridge/call', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Studio-Session': nativeSessionToken },
+      body: JSON.stringify({ name, args }),
+    });
+    const payload = await r.json().catch(() => ({ ok: false, error: `서버 응답 해석 실패 (${r.status})` }));
+    if (!r.ok || !payload.ok) throw new Error(pyMessage(payload.error || `호출 실패 (${r.status})`));
+    if (payload.kind === 'bytes') return base64ToUint8(payload.bytes_b64 || '');
+    return payload.result;
+  }
   let r;
   try { r = bridge[name](...args); } catch (e) { throw new Error(pyMessage(e)); }
   if (r && typeof r.toJs === 'function') { const v = r.toJs(); if (r.destroy) r.destroy(); return v; }
   return r;
 }
+
 export async function callJson(name, ...args) {
   return JSON.parse(await call(name, ...args));
 }
-// 파일 하나를 가상 디스크에 써 두고 경로를 돌려준다 (zip 불러오기·글자 뽑기용)
+
 export async function writeTemp(name, bytes) {
   await start();
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (useNativeServer) {
+    return await call('_write_temp', name, uint8ToBase64(u8));
+  }
   const safe = name.replace(/[^A-Za-z0-9._-]/g, '_');
   const p = '/work/upload/' + Date.now() + '-' + safe;
   py.FS.mkdirTree('/work/upload');
-  py.FS.writeFile(p, bytes);
+  py.FS.writeFile(p, u8);
   return p;
 }
+
 export async function syncAssetFromFs(path) {
-  // import_zip 이 가상 디스크에 풀어 놓은 파일을 메모리·IndexedDB 에도 넣는다
-  const bytes = py.FS.readFile('/work/' + path);
+  const bytes = useNativeServer ? await call('_read_asset', path) : py.FS.readFile('/work/' + path);
   const ext = path.split('.').pop().toLowerCase();
   const type = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml', pdf: 'application/pdf' }[ext] || '';
   await putAsset(path, new Uint8Array(bytes), type);

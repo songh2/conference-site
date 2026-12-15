@@ -183,7 +183,14 @@ def preview(data_json, style_override="", compare_only=False, public_deploy_view
 
 
 def preview_bundle(data_json, style_override="", compare_only=False, public_deploy_view=False):
-    """미리보기 HTML 과 공개본 전환 사유(권리 보류 제외 목록 등)를 함께 돌려준다."""
+    """미리보기 HTML 과 공개본 전환 사유(권리 보류 제외 목록·크롭 보존 경고 등)를 함께 돌려준다."""
+    raw = _loads(data_json)
+    plan_warns = []
+    if (style_override or raw.get("web_style") or "default") == "editorial":
+        try:
+            plan_warns = list(EE.resolve_editorial_plan(raw).get("crop_warnings") or [])
+        except Exception:
+            plan_warns = []
     rendered, notes, excl = _render_preview_internal(
         data_json,
         style_override=style_override,
@@ -194,6 +201,7 @@ def preview_bundle(data_json, style_override="", compare_only=False, public_depl
         "html": rendered,
         "clearance_notes": notes,
         "excluded_public_refs": excl,
+        "crop_warnings": plan_warns,
         "public_deploy_view": bool(public_deploy_view),
     }, ensure_ascii=False)
 
@@ -681,3 +689,67 @@ def artwork_set_lifecycle_state(data_json, lifecycle_state, note=""):
     raw = _loads(data_json)
     AL.record_operator_artwork_decision(raw, str(lifecycle_state or "candidate"), operator_note=str(note or ""), approve_design=False)
     return json.dumps({"updated_data": raw, "artwork_manifest": raw.get("artwork_manifest")}, ensure_ascii=False)
+
+
+def nano_banana_two_directions(data_json, aspect_ratio="16:9", title_safe_zone="top-left", public_topic_override=""):
+    """2.4절: 행사명·공개 가능한 주제·화면 비율·제목 여백 4가지 공개 요소만으로 서로 다른 무료 구도 설명 2개를 제안한다 ($0.00).
+    연락처·연사 명단·비공개 초록·기존 브로슈어 사진·업로드 원본은 절대 포함하지 않는다."""
+    raw = _loads(data_json)
+    t_obj = raw.get("title") if isinstance(raw.get("title"), dict) else {}
+    title_ko = str(t_obj.get("ko") or t_obj.get("en") or "학술행사").strip()
+    title_en = str(t_obj.get("en") or "").strip()
+    sub_obj = raw.get("subtitle") if isinstance(raw.get("subtitle"), dict) else {}
+    public_topic = str(public_topic_override or sub_obj.get("ko") or sub_obj.get("en") or title_ko).strip()
+    # 이메일·전화번호·URL 패턴 강제 제거 (개인정보 유출 0건 보장)
+    public_topic = re.sub(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", "", public_topic)
+    public_topic = re.sub(r"\b0\d{1,2}[-.\s]?\d{3,4}[-.\s]?\d{4}\b", "", public_topic)
+    public_topic = re.sub(r"https?://\S+", "", public_topic).strip() or title_ko
+
+    ar = str(aspect_ratio or "16:9").strip()
+    if ar not in ("16:9", "4:3", "3:2", "21:9", "1:1"):
+        ar = "16:9"
+    safe_map = {
+        "top-left": "좌상단 38% 영역은 행사 제목과 일시를 얹을 수 있도록 균일하고 조용한 여백 지면으로 비워 둔다",
+        "left-band": "왼쪽 35% 세로 지면은 활자 제목을 배치할 단색 종이/안개 여백으로 비우고 오른쪽 65%에 주제를 배치한다",
+        "upper-sky": "상단 34% 영역은 명조체 제목이 선명히 읽히도록 복잡한 세부를 배제한 고요한 여백 면으로 유지한다",
+    }
+    safe_ko = safe_map.get(str(title_safe_zone or "top-left").strip(), safe_map["top-left"])
+
+    dir_a = (
+        f"[구도 A · 학술 단행본 동판·판화 도판] 행사 '{title_ko}'({title_en or 'Academic Conference'})의 핵심 주제인 "
+        f"'{public_topic}'를 상징하는 정밀한 편집 일러스트레이션. 화면 비율 {ar}. "
+        f"{safe_ko}. 가짜 글자·숫자·로고·인물 얼굴·흔한 AI 네트워크 광선을 일절 그리지 않고, "
+        "판화 잉크의 깊이감과 절제된 학술 도판 비례로 완성한다."
+    )
+    dir_b = (
+        f"[구도 B · 건축적 조형·소재 질감 비대칭 지면] 행사 '{title_ko}'의 주제 '{public_topic}'를 "
+        f"빛과 종이·돌·유리 등 실재하는 물성 조형과 기하학적 공간 비례로 해석한 현대 미술관 도록 표지풍 원화. 화면 비율 {ar}. "
+        f"{safe_ko}. 이미지 내부에 어떠한 문자·간판·워터마크·실존 인물도 넣지 않으며 모바일 세로 크롭에서도 중심 조형이 보존되게 구성한다."
+    )
+    return json.dumps({
+        "model": NB.MODEL_ID,
+        "cost_usd": 0.0,
+        "sanitized_inputs_only": {
+            "event_title": title_ko,
+            "event_title_en": title_en,
+            "public_topic": public_topic,
+            "aspect_ratio": ar,
+            "title_safe_zone": title_safe_zone,
+        },
+        "excluded_categories": ["연락처·이메일", "연사 명단·소속", "비공개 초록·메모", "브로슈어 사진 8장", "사용자 업로드 원본"],
+        "directions": [
+            {
+                "id": "engraved-plate",
+                "title": "방향 A · 학술 단행본 판화·도판 구도",
+                "summary": "주제의 핵심 구조를 동판화·목판화 같은 정밀한 선과 면으로 조형화합니다.",
+                "prompt": dir_a,
+            },
+            {
+                "id": "architectural-material",
+                "title": "방향 B · 건축적 물성·여백 조형 구도",
+                "summary": "빛과 종이·기하 조형의 비대칭 여백으로 미술관 도록 같은 첫인상을 만듭니다.",
+                "prompt": dir_b,
+            },
+        ],
+        "pricing_usd": NB.STANDARD_IMAGE_OUTPUT_USD,
+    }, ensure_ascii=False)
