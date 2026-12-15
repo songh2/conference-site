@@ -31,6 +31,7 @@ function setup() {
   sh.getRange(2, 1, Math.max(sh.getMaxRows() - 1, 1), headers.length).setNumberFormat('@');
   sh.setColumnWidth(1, 150); sh.setColumnWidth(2, 110); sh.setColumnWidth(3, 220); sh.setColumnWidth(4, 220);
   sh.setColumnWidth(L.optionLabel, 260); sh.setColumnWidth(L.note, 240);
+  if (L.banquet) sh.setColumnWidth(L.banquet, 100);
   var rule = SpreadsheetApp.newDataValidation().requireValueInList(['취소', '확인완료'], true).setAllowInvalid(true).build();
   sh.getRange(2, L.status, Math.max(sh.getMaxRows() - 1, 1), 1).setDataValidation(rule);
 
@@ -68,6 +69,12 @@ function buildSummary_(sum, sh, L) {
   CONFIG.options.forEach(function (o) {
     items.push(['참석 구분: ' + o.label, '=COUNTIFS(' + active + ',' + rng(L.optionId) + ',"' + o.id + '")']);
   });
+  if (hasBanquet_()) {
+    CONFIG.banquetOptions.forEach(function (b) {
+      var v = b.shortLabel || b.label;
+      items.push(['뱅큇 ' + v, '=COUNTIFS(' + active + ',' + rng(L.banquet) + ',"' + v + '")']);
+    });
+  }
   items.forEach(function (it) {
     sum.getRange(row, 1).setValue(it[0]);
     sum.getRange(row, 2).setFormula(it[1]);
@@ -126,6 +133,12 @@ function register_(p) {
     opt = findOption_(String(p.option || ''));
     if (!opt) return invalid_('option');
   }
+  var bq = null;
+  if (hasBanquet_()) {
+    bq = findBanquet_(String(p.banquet || ''));
+    if (!bq) return invalid_('banquet');
+  }
+  var bqVal = bq ? (bq.shortLabel || bq.label) : '';
   if (String(p.consent_privacy) !== 'Y') return invalid_('privacy');
   var listed = String(p.consent_public) === 'Y' ? 'Y' : 'N';
   var lang = String(p.lang) === 'en' ? 'en' : 'ko';
@@ -145,7 +158,9 @@ function register_(p) {
         var r = rows[i];
         if (String(r[L.status - 1]) === '취소') continue;
         if (String(r[L.email - 1]).toLowerCase() !== email) continue;
-        if (String(r[L.optionId - 1]) === (opt ? opt.id : '')) return { ok: true, status: 'duplicate' };
+        var sameOpt = String(r[L.optionId - 1]) === (opt ? opt.id : '');
+        var sameBq = !hasBanquet_() || String(r[L.banquet - 1]) === bqVal;
+        if (sameOpt && sameBq) return { ok: true, status: 'duplicate' };
         note = '같은 이메일로 이전 접수 있음(' + (i + 2) + '행)';
         break;
       }
@@ -166,6 +181,7 @@ function register_(p) {
     row[L.consentPrivacy - 1] = 'Y';
     row[L.lang - 1] = lang;
     row[L.note - 1] = note;
+    if (hasBanquet_()) row[L.banquet - 1] = bqVal;
 
     if (last + 1 > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 200);   // 시트 끝에 닿으면 줄 추가
     var target = sh.getRange(last + 1, 1, 1, L.total);
@@ -241,6 +257,16 @@ function findOption_(id) {
   return null;
 }
 
+function hasBanquet_() {
+  return !!(CONFIG.banquetOptions && CONFIG.banquetOptions.length);
+}
+
+function findBanquet_(id) {
+  if (!hasBanquet_()) return null;
+  for (var i = 0; i < CONFIG.banquetOptions.length; i++) if (CONFIG.banquetOptions[i].id === id) return CONFIG.banquetOptions[i];
+  return null;
+}
+
 /** 제어문자 제거, 공백 정리, 길이 제한, 수식으로 오해될 수 있는 앞머리(= + - @) 제거 */
 function clean_(s, max) {
   return String(s == null ? '' : s)
@@ -254,7 +280,9 @@ function clean_(s, max) {
 function headers_() {
   var h = ['접수시각', '성명', '소속', '이메일', '참석구분코드', '참석구분'];
   CONFIG.days.forEach(function (d) { h.push(d); });
-  return h.concat(['명단게시동의', '개인정보동의', '언어', '상태(관리용)', '비고(관리용)']);
+  h = h.concat(['명단게시동의', '개인정보동의', '언어', '상태(관리용)', '비고(관리용)']);
+  if (hasBanquet_()) h.push('뱅큇참석');
+  return h;
 }
 
 /** 열 번호(1부터). 앞쪽 6칸은 고정, 그 뒤에 날짜별 열이 옵니다. */
@@ -266,7 +294,13 @@ function layout_() {
   L.lang = 9 + n;
   L.status = 10 + n;
   L.note = 11 + n;
-  L.total = 11 + n;
+  if (hasBanquet_()) {
+    L.banquet = 12 + n;
+    L.total = 12 + n;
+  } else {
+    L.banquet = 0;
+    L.total = 11 + n;
+  }
   return L;
 }
 
