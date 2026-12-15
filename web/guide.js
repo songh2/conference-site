@@ -728,10 +728,7 @@ export function renderDeployGuide({
           const val = siteInput.value.trim();
           setPath(cur, ['site_url'], val);
           openBtn.disabled = !/^https?:\/\//i.test(val);
-          if (val && !stepChecks.d5) {
-            stepChecks.d5 = true;
-            saveCheckMap('deploy-steps', slug, stepChecks);
-          }
+          /* §7.1: 주소 입력만으로 게시 완료(d5) 자동 처리 금지 */
           if (onChanged) onChanged(['site_url']);
         });
         mainCol.appendChild(h('div', { class: 'guide-inline-field', 'data-path': 'site_url' }, [

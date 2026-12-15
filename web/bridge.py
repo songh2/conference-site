@@ -1,3 +1,4 @@
+import hashlib
 """웹 도구(index.html)와 저장소 스크립트를 잇는 연결 모듈 — 브라우저 안 파이썬(Pyodide)에서 실행된다.
 
 새 계산 로직을 넣지 않는다. 홈페이지·검사·포스터·등록 스크립트는 모두 scripts/*.py 를 그대로 불러 쓰므로
@@ -141,27 +142,69 @@ def _inline_assets(obj, allowed_set):
     return obj
 
 
-def preview(data_json, style_override="", compare_only=False):
-    """미리보기용 index.html. style_override 가 있으면 원본을 바꾸지 않고 해당 구도 사본으로 그린다.
-    compare_only=True 이면 작은 비교 카드에서 실제 등록 신청이 전송되지 않도록 data-compare-preview 표시를 넣는다."""
-    raw = _loads(data_json)
+def _render_preview_internal(data_json, style_override="", compare_only=False, public_deploy_view=False):
+    raw = copy.deepcopy(_loads(data_json))
+    raw.pop("_virtual_sample", None)
     if style_override:
-        raw = copy.deepcopy(raw)
         raw["web_style"] = str(style_override).strip()
+    clearance_notes = []
+    excluded_refs = []
+    if public_deploy_view:
+        gov = PP.inspect_photo_governance(raw, for_public_deploy=True)
+        excluded_refs = list(gov.get("excluded_public_refs") or [])
+        raw, clearance_notes = PP.filter_data_for_public_deploy(raw, allow_pending_preview=False)
     pub, _ = B.protect_emails(raw)
     allowed_set = set(PF.collect_public_asset_refs(pub, want_ics=False))
     data = _inline_assets(pub, allowed_set)
-    site = _site(data, "preview", public_only=True)
+    site = _site(data, "preview-pub" if public_deploy_view else "preview", public_only=True)
     saved = B.validate
     B.validate = lambda d: ([], [])
     try:
         with _quiet():
-            path = B.build(site, None, quiet=True, allow_pending_preview=True)
+            path = B.build(site, None, quiet=True, allow_pending_preview=not bool(public_deploy_view))
         html = path.read_text(encoding="utf-8")
         extra_attr = "data-embedded-only data-compare-preview" if compare_only else "data-embedded-only"
-        return html.replace('<script id="site-data" type="application/json">', f'<script id="site-data" type="application/json" {extra_attr}>', 1)
+        if public_deploy_view:
+            extra_attr += " data-public-deploy-view"
+        rendered = html.replace('<script id="site-data" type="application/json">', f'<script id="site-data" type="application/json" {extra_attr}>', 1)
+        return rendered, clearance_notes, excluded_refs
     finally:
         B.validate = saved
+
+
+def preview(data_json, style_override="", compare_only=False, public_deploy_view=False):
+    """미리보기용 index.html. public_deploy_view=True 이면 미승인(review_pending) 사진을 실제 배포본과 동일하게 제외하고 활자 대체본을 그린다."""
+    rendered, _notes, _excl = _render_preview_internal(
+        data_json,
+        style_override=style_override,
+        compare_only=compare_only,
+        public_deploy_view=public_deploy_view,
+    )
+    return rendered
+
+
+def preview_bundle(data_json, style_override="", compare_only=False, public_deploy_view=False):
+    """미리보기 HTML 과 공개본 전환 사유(권리 보류 제외 목록·크롭 보존 경고 등)를 함께 돌려준다."""
+    raw = _loads(data_json)
+    plan_warns = []
+    if (style_override or raw.get("web_style") or "default") == "editorial":
+        try:
+            plan_warns = list(EE.resolve_editorial_plan(raw).get("crop_warnings") or [])
+        except Exception:
+            plan_warns = []
+    rendered, notes, excl = _render_preview_internal(
+        data_json,
+        style_override=style_override,
+        compare_only=compare_only,
+        public_deploy_view=public_deploy_view,
+    )
+    return json.dumps({
+        "html": rendered,
+        "clearance_notes": notes,
+        "excluded_public_refs": excl,
+        "crop_warnings": plan_warns,
+        "public_deploy_view": bool(public_deploy_view),
+    }, ensure_ascii=False)
 
 
 def recommend_style(data_json):
@@ -172,6 +215,8 @@ def recommend_style(data_json):
 def make_zip(data_json):
     """배포용 ZIP(bytes). 원본 → 공개용 객체 → 공개 허용 자산 참조 → 새 임시 폴더 → ZIP 순서로 CLI build --deploy 와 동일하게 생성."""
     data = _loads(data_json)
+    if data.get("_virtual_sample"):
+        raise ValueError("미리보기용 가상 예시 데이터는 공개 배포용 ZIP 으로 내보낼 수 없습니다. 실제 행사 원고를 입력해 주세요.")
     errors, _w = V.validate(data)
     if errors:
         raise ValueError("검사 오류 " + str(len(errors)) + "건을 먼저 고쳐 주세요")
@@ -396,27 +441,265 @@ def _unescape(s):
     return html.unescape(s)
 
 
-def import_zip(path):
-    """예전에 받은 ZIP(이 도구의 배포 ZIP, 또는 GitHub 의 'Download ZIP')에서 conference.json 과 assets/ 를 꺼낸다."""
-    with zipfile.ZipFile(path) as z:
-        names = [n for n in z.namelist() if not n.endswith("/")]
-        cands = sorted((n for n in names if n.endswith("conference.json")), key=lambda n: n.count("/"))
-        if not cands:
-            raise ValueError("ZIP 안에 conference.json 이 없습니다")
-        cj = cands[0]
-        base = cj[: -len("conference.json")]
-        text = z.read(cj).decode("utf-8")
-        got = []
-        for n in names:
-            if n.startswith(base + "assets/"):
-                rel = n[len(base + "assets/"):]
-                if not rel or ".." in rel.split("/"):
+MAX_IMPORT_SINGLE_BYTES = 25 * 1024 * 1024
+MAX_IMPORT_TOTAL_BYTES = 120 * 1024 * 1024
+
+
+def _summarize_restored_manuscript(conf_obj, zip_kind, asset_paths):
+    """불러온 원고(특히 공개본 ZIP/URL)에서 복원된 항목과 다시 확인할 항목을 사람 말로 정리한다 (§4.3, §4.4)."""
+    raw_str = json.dumps(conf_obj, ensure_ascii=False)
+    has_obfuscated_email = '"email_enc"' in raw_str
+    has_plain_email = '"email"' in raw_str and "@" in raw_str
+    has_internal_todo = bool(conf_obj.get("_todo"))
+    restored = []
+    recheck = []
+    title_ko = ((conf_obj.get("title") or {}).get("ko") if isinstance(conf_obj.get("title"), dict) else str(conf_obj.get("title") or "")).strip()
+    if title_ko:
+        restored.append(f"행사명({title_ko.splitlines()[0]})")
+    if (conf_obj.get("dates") or {}).get("start"):
+        restored.append("행사 일시")
+    if ((conf_obj.get("venue") or {}).get("name")):
+        restored.append("장소·호실 안내")
+    spk_n = len(conf_obj.get("speakers") or [])
+    prg_n = len(conf_obj.get("program") or [])
+    if spk_n or prg_n:
+        restored.append(f"연사 {spk_n}명 · 일정 {prg_n}일")
+    if conf_obj.get("registration"):
+        restored.append("참가 신청 설정")
+    if asset_paths:
+        restored.append(f"연결된 사진·첨부 파일 {len(asset_paths)}개")
+
+    if zip_kind in ("public_zip", "github_download_zip", "public_url"):
+        if has_obfuscated_email and not has_plain_email:
+            recheck.append("담당자·연사 이메일(공개본에서는 스팸 방지 암호화 상태 — 수정하지 않으면 기존 보호 이메일이 그대로 유지됨)")
+        if not has_internal_todo:
+            recheck.append("비공개 내부 메모(_todo) 및 미승인 시안 사진(공개본에는 포함되지 않음)")
+    if not ((conf_obj.get("hero") or {}).get("image")) and ((conf_obj.get("editorial_design") or {}).get("visual_mode") == "photo"):
+        recheck.append("대표 사진 파일(원고에 사진 파일이 연결되지 않아 활자 표지로 보일 수 있음)")
+    return restored, recheck
+
+
+def inspect_zip_for_import(path, chosen_entry="", strict_schema=True):
+    """현재 작업 중인 ASSETS 를 전혀 건드리지 않고 임시 공간(_import_stage)에서 ZIP 구조·종류·원고·자산을 검증한다 (§2, §4.3, §4.5).
+    - 수정용 백업/인수인계 ZIP(internal/conference.json + internal/assets/)
+    - 홈페이지 게시용 ZIP(최상위 conference.json + index.html + assets/)
+    - GitHub Download ZIP(<repo>-<branch>/conference.json + <repo>-<branch>/assets/)
+    - 내 사진 백업 ZIP(GALLERY_BACKUP_MANIFEST.json) 오투입 감지
+    - 복수 행사 원고(sites/*/conference.json 등) 포함 시 임의 선택 금지 및 후보 목록 반환
+    """
+    stage_dir = WORK / "_import_stage"
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir, ignore_errors=True)
+    stage_assets = stage_dir / "assets"
+    stage_assets.mkdir(parents=True, exist_ok=True)
+
+    try:
+        zf_ctx = zipfile.ZipFile(path, "r")
+    except Exception as exc:
+        raise ValueError(f"손상되었거나 올바르지 않은 ZIP 압축 파일입니다: {exc}") from exc
+
+    with zf_ctx as z:
+        infos = [inf for inf in z.infolist() if not inf.is_dir() and not inf.filename.endswith("/")]
+        if not infos:
+            raise ValueError("비어 있는 ZIP 파일입니다.")
+
+        clean_infos = []
+        total_bytes = 0
+        for inf in infos:
+            nm = inf.filename.replace("\\", "/")
+            parts = [p for p in nm.split("/") if p]
+            if not parts or ".." in parts or nm.startswith("/"):
+                continue
+            base_nm = parts[-1]
+            if base_nm.startswith("._") or "__MACOSX" in parts or base_nm == ".DS_Store":
+                continue
+            if inf.file_size > MAX_IMPORT_SINGLE_BYTES:
+                raise ValueError(f"ZIP 안의 '{nm}' 파일이 허용 한도(25 MiB)를 초과합니다.")
+            total_bytes += inf.file_size
+            if total_bytes > MAX_IMPORT_TOTAL_BYTES:
+                raise ValueError("ZIP 전체 압축 해제 용량이 허용 한도(120 MiB)를 초과합니다.")
+            clean_infos.append((nm, inf))
+
+        name_map = {nm: inf for nm, inf in clean_infos}
+        names = list(name_map.keys())
+
+        if any(n.endswith("GALLERY_BACKUP_MANIFEST.json") for n in names) and not any(n.endswith("conference.json") for n in names):
+            return json.dumps({
+                "ok": False,
+                "code": "GALLERY_BACKUP_ZIP",
+                "error": "이 파일은 행사 원고가 아니라 '내 사진 갤러리 백업 ZIP'입니다. [대표 사진 → 내 사진 → 백업·복원]에서 불러와 주세요.",
+            }, ensure_ascii=False)
+
+        raw_cands = [
+            n for n in names
+            if (n == "conference.json" or n.endswith("/conference.json"))
+            and not n.endswith("template/conference.skeleton.json")
+        ]
+        if not raw_cands:
+            raise ValueError("ZIP 안에 행사 원고(conference.json)가 없습니다.")
+
+        # 인수인계/수정용 백업 ZIP 판별: internal/conference.json 이 있으면 최우선 원본이다
+        # (단, 서로 다른 여러 행사 폴더 sites/a/conference.json, sites/b/conference.json 가 함께 들어 있으면 임의 선택 금지!)
+        valid_cands = []
+        for cn in sorted(raw_cands, key=lambda x: (0 if x.endswith("internal/conference.json") else 1, x.count("/"), x)):
+            try:
+                txt = z.read(name_map[cn]).decode("utf-8")
+                obj = json.loads(txt)
+            except Exception as exc:
+                raise ValueError(f"'{cn}' JSON 형식이 손상되었습니다: {exc}") from exc
+            if not isinstance(obj, dict) or (strict_schema and not ("title" in obj or "slug" in obj)):
+                continue
+            t_obj = obj.get("title")
+            t_ko = (t_obj.get("ko") or t_obj.get("en") or "") if isinstance(t_obj, dict) else str(t_obj or "")
+            valid_cands.append({
+                "entry": cn,
+                "text": txt,
+                "obj": obj,
+                "slug": str(obj.get("slug") or "").strip(),
+                "title_ko": t_ko.splitlines()[0].strip() if t_ko else str(obj.get("slug") or cn),
+            })
+
+        if not valid_cands:
+            raise ValueError("ZIP 안의 conference.json 이 유효한 학회 원고 형식이 아닙니다.")
+
+        chosen = None
+        if chosen_entry:
+            for vc in valid_cands:
+                if vc["entry"] == chosen_entry:
+                    chosen = vc
+                    break
+            if not chosen:
+                raise ValueError(f"선택한 원고 경로('{chosen_entry}')를 ZIP 안에서 찾지 못했습니다.")
+        elif len(valid_cands) == 1:
+            chosen = valid_cands[0]
+        else:
+            # 같은 행사의 internal/conference.json 과 최상위 공개 conference.json 이 함께 든 백업 ZIP 은 internal 원본을 선택
+            internal_cands = [vc for vc in valid_cands if vc["entry"] == "internal/conference.json" or vc["entry"].endswith("/internal/conference.json")]
+            unique_slugs = {vc["slug"] for vc in valid_cands if vc["slug"]}
+            if len(internal_cands) == 1 and len(unique_slugs) <= 1:
+                chosen = internal_cands[0]
+            else:
+                return json.dumps({
+                    "ok": False,
+                    "code": "MULTIPLE_MANUSCRIPTS",
+                    "error": f"ZIP 안에 행사 원고(conference.json)가 {len(valid_cands)}개 들어 있습니다. 불러올 행사를 직접 골라 주세요.",
+                    "candidates": [
+                        {"entry": vc["entry"], "slug": vc["slug"], "title_ko": vc["title_ko"]}
+                        for vc in valid_cands
+                    ],
+                }, ensure_ascii=False)
+
+        cj = chosen["entry"]
+        base_prefix = cj[: -len("conference.json")]  # 예: "", "internal/", "my-repo-main/", "my-repo-main/internal/"
+        is_handover = (
+            cj == "internal/conference.json"
+            or cj.endswith("/internal/conference.json")
+            or any(n.endswith("DO_NOT_PUBLISH_TO_GITHUB.txt") or n.endswith("HANDOVER.md") for n in names)
+        )
+        top_Wrapper = cj.split("/", 1)[0] if "/" in cj and not cj.startswith("internal/") else ""
+        if is_handover:
+            zip_kind = "handover_backup"
+            zip_kind_ko = "수정용 백업 · 내부 인수인계 ZIP (원본 연락처·메모 보존)"
+        elif top_Wrapper:
+            zip_kind = "github_download_zip"
+            zip_kind_ko = f"GitHub 저장소 다운로드 ZIP ({top_Wrapper})"
+        else:
+            zip_kind = "public_zip"
+            zip_kind_ko = "홈페이지 게시용 공개 ZIP"
+
+        # 자산 경로 탐색: base_prefix + "assets/" 우선, 없으면 상위 폴더의 "assets/" 도 확인(단일 행사 ZIP 한정)
+        asset_prefixes = [base_prefix + "assets/"]
+        if base_prefix.endswith("internal/"):
+            outer_prefix = base_prefix[: -len("internal/")]
+            asset_prefixes.append(outer_prefix + "assets/")
+
+        staged_assets = []
+        seen_rels = set()
+        for apfx in asset_prefixes:
+            for nm in names:
+                if not nm.startswith(apfx):
+                    continue
+                rel = nm[len(apfx):].strip("/")
+                if not rel or ".." in rel.split("/") or rel in seen_rels:
+                    continue
+                raw_b = z.read(name_map[nm])
+                dst = stage_assets / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(raw_b)
+                seen_rels.add(rel)
+                staged_assets.append({
+                    "path": "assets/" + rel,
+                    "bytes": len(raw_b),
+                    "sha256": hashlib.sha256(raw_b).hexdigest(),
+                })
+
+        restored_items, recheck_items = _summarize_restored_manuscript(
+            chosen["obj"], zip_kind, [a["path"] for a in staged_assets]
+        )
+
+        # 저장소 추론 힌트(GitHub Download ZIP 의 <repo>-<branch> 폴더명 또는 site_url 기반)
+        repo_hint = ""
+        if top_Wrapper and "-" in top_Wrapper:
+            repo_hint = top_Wrapper
+
+        return json.dumps({
+            "ok": True,
+            "zip_kind": zip_kind,
+            "zip_kind_ko": zip_kind_ko,
+            "chosen_entry": cj,
+            "repo_folder_hint": repo_hint,
+            "json": chosen["text"],
+            "assets": [a["path"] for a in staged_assets],
+            "staged_assets": staged_assets,
+            "restored_items": restored_items,
+            "recheck_items": recheck_items,
+        }, ensure_ascii=False)
+
+
+def commit_staged_zip():
+    """임시 검증(_import_stage)과 브라우저 프로젝트 저장이 모두 성공한 뒤에만 ASSETS 를 원자적으로 교체한다."""
+    stage_dir = WORK / "_import_stage"
+    stage_assets = stage_dir / "assets"
+    if ASSETS.exists():
+        shutil.rmtree(ASSETS, ignore_errors=True)
+    ASSETS.mkdir(parents=True, exist_ok=True)
+    got = []
+    if stage_assets.is_dir():
+        for f in sorted(stage_assets.rglob("*")):
+            if f.is_file():
+                rel = f.relative_to(stage_assets).as_posix()
+                if ".." in rel.split("/"):
                     continue
                 dst = ASSETS / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                dst.write_bytes(z.read(n))
+                shutil.copy2(f, dst)
                 got.append("assets/" + rel)
-    return json.dumps({"json": text, "assets": got}, ensure_ascii=False)
+    shutil.rmtree(stage_dir, ignore_errors=True)
+    return json.dumps({"ok": True, "assets": got}, ensure_ascii=False)
+
+
+def discard_staged_zip():
+    stage_dir = WORK / "_import_stage"
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir, ignore_errors=True)
+    return json.dumps({"ok": True}, ensure_ascii=False)
+
+
+def import_zip(path, chosen_entry=""):
+    """기존 호출자 호환용 원자적 ZIP 가져오기: 검증이 완전히 통과하기 전에는 기존 ASSETS 를 지우지 않는다."""
+    res = json.loads(inspect_zip_for_import(path, chosen_entry=chosen_entry, strict_schema=False))
+    if not res.get("ok"):
+        discard_staged_zip()
+        raise ValueError(res.get("error") or "ZIP 검증 실패")
+    commit_staged_zip()
+    return json.dumps({
+        "json": res["json"],
+        "assets": res["assets"],
+        "zip_kind": res["zip_kind"],
+        "zip_kind_ko": res["zip_kind_ko"],
+        "restored_items": res["restored_items"],
+        "recheck_items": res["recheck_items"],
+    }, ensure_ascii=False)
 
 
 def archetypes_list():
@@ -449,6 +732,8 @@ def audit_zip(data_json):
 def make_handover(data_json):
     """[내부 인수인계용 패키지] ZIP(bytes): internal/conference.json + ASSET_RIGHTS.json + HANDOVER.md."""
     data = _loads(data_json)
+    if data.get("_virtual_sample"):
+        raise ValueError("미리보기용 가상 예시 데이터는 인수인계 패키지에 포함할 수 없습니다.")
     site = _site(data, "handover-src")
     return PF.make_handover_zip(data, assets_dir=site / "assets")
 
@@ -643,3 +928,87 @@ def artwork_set_lifecycle_state(data_json, lifecycle_state, note=""):
     raw = _loads(data_json)
     AL.record_operator_artwork_decision(raw, str(lifecycle_state or "candidate"), operator_note=str(note or ""), approve_design=False)
     return json.dumps({"updated_data": raw, "artwork_manifest": raw.get("artwork_manifest")}, ensure_ascii=False)
+
+
+def nano_banana_two_directions(data_json, aspect_ratio="16:9", title_safe_zone="top-left", public_topic_override=""):
+    """2.4절: 행사명·공개 가능한 주제·화면 비율·제목 여백 4가지 공개 요소만으로 서로 다른 무료 구도 설명 2개를 제안한다 ($0.00).
+    연락처·연사 명단·비공개 초록·기존 브로슈어 사진·업로드 원본은 절대 포함하지 않는다."""
+    raw = _loads(data_json)
+    t_obj = raw.get("title") if isinstance(raw.get("title"), dict) else {}
+    title_ko = str(t_obj.get("ko") or t_obj.get("en") or "학술행사").strip()
+    title_en = str(t_obj.get("en") or "").strip()
+    sub_obj = raw.get("subtitle") if isinstance(raw.get("subtitle"), dict) else {}
+    public_topic = str(public_topic_override or sub_obj.get("ko") or sub_obj.get("en") or title_ko).strip()
+    # 이메일·전화번호·URL 패턴 강제 제거 (개인정보 유출 0건 보장)
+    public_topic = re.sub(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", "", public_topic)
+    public_topic = re.sub(r"\b0\d{1,2}[-.\s]?\d{3,4}[-.\s]?\d{4}\b", "", public_topic)
+    public_topic = re.sub(r"https?://\S+", "", public_topic).strip() or title_ko
+
+    ar = str(aspect_ratio or "16:9").strip()
+    if ar not in ("16:9", "4:3", "3:2", "21:9", "1:1"):
+        ar = "16:9"
+    safe_map = {
+        "top-left": "좌상단 38% 영역은 행사 제목과 일시를 얹을 수 있도록 균일하고 조용한 여백 지면으로 비워 둔다",
+        "left-band": "왼쪽 35% 세로 지면은 활자 제목을 배치할 단색 종이/안개 여백으로 비우고 오른쪽 65%에 주제를 배치한다",
+        "upper-sky": "상단 34% 영역은 명조체 제목이 선명히 읽히도록 복잡한 세부를 배제한 고요한 여백 면으로 유지한다",
+    }
+    safe_ko = safe_map.get(str(title_safe_zone or "top-left").strip(), safe_map["top-left"])
+
+    dir_a = (
+        f"[구도 A · 학술 단행본 동판·판화 도판] 행사 '{title_ko}'({title_en or 'Academic Conference'})의 핵심 주제인 "
+        f"'{public_topic}'를 상징하는 정밀한 편집 일러스트레이션. 화면 비율 {ar}. "
+        f"{safe_ko}. 가짜 글자·숫자·로고·인물 얼굴·흔한 AI 네트워크 광선을 일절 그리지 않고, "
+        "판화 잉크의 깊이감과 절제된 학술 도판 비례로 완성한다."
+    )
+    dir_b = (
+        f"[구도 B · 건축적 조형·소재 질감 비대칭 지면] 행사 '{title_ko}'의 주제 '{public_topic}'를 "
+        f"빛과 종이·돌·유리 등 실재하는 물성 조형과 기하학적 공간 비례로 해석한 현대 미술관 도록 표지풍 원화. 화면 비율 {ar}. "
+        f"{safe_ko}. 이미지 내부에 어떠한 문자·간판·워터마크·실존 인물도 넣지 않으며 모바일 세로 크롭에서도 중심 조형이 보존되게 구성한다."
+    )
+    return json.dumps({
+        "model": NB.MODEL_ID,
+        "cost_usd": 0.0,
+        "sanitized_inputs_only": {
+            "event_title": title_ko,
+            "event_title_en": title_en,
+            "public_topic": public_topic,
+            "aspect_ratio": ar,
+            "title_safe_zone": title_safe_zone,
+        },
+        "excluded_categories": ["연락처·이메일", "연사 명단·소속", "비공개 초록·메모", "브로슈어 사진 8장", "사용자 업로드 원본"],
+        "directions": [
+            {
+                "id": "engraved-plate",
+                "title": "방향 A · 학술 단행본 판화·도판 구도",
+                "summary": "주제의 핵심 구조를 동판화·목판화 같은 정밀한 선과 면으로 조형화합니다.",
+                "prompt": dir_a,
+            },
+            {
+                "id": "architectural-material",
+                "title": "방향 B · 건축적 물성·여백 조형 구도",
+                "summary": "빛과 종이·기하 조형의 비대칭 여백으로 미술관 도록 같은 첫인상을 만듭니다.",
+                "prompt": dir_b,
+            },
+        ],
+        "pricing_usd": NB.STANDARD_IMAGE_OUTPUT_USD,
+    }, ensure_ascii=False)
+
+
+def public_build_version(data_json):
+    """현재 원고와 등록된 공개 허용 자산으로부터 결정론적 공개 버전 식별값을 즉시 계산한다."""
+    raw = copy.deepcopy(_loads(data_json))
+    raw.pop("_virtual_sample", None)
+    filtered, _notes = PP.filter_data_for_public_deploy(raw, allow_pending_preview=False)
+    pub, _ = B.protect_emails(filtered)
+    asset_hashes = {}
+    for rel in PF.collect_public_asset_refs(pub, want_ics=False):
+        p = ASSETS / rel[len("assets/"):]
+        if p.exists() and p.is_file() and not p.is_symlink():
+            asset_hashes[rel] = hashlib.sha256(p.read_bytes()).hexdigest()[:16]
+    return json.dumps({"build_version": PF.compute_public_build_version(pub, asset_hashes)}, ensure_ascii=False)
+
+
+def removed_github_files(prev_paths_json, cur_paths_json):
+    prev_list = json.loads(prev_paths_json)
+    cur_list = json.loads(cur_paths_json)
+    return json.dumps({"removed_assets": PF.compute_removed_github_files(prev_list, cur_list)}, ensure_ascii=False)

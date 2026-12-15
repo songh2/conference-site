@@ -28,7 +28,7 @@
 ## 빨리 시작하기
 
 ### 웹 도구 (설치 없음, 가장 쉬움)
-**https://songh2.github.io/conference-site/** 를 Chrome·Edge 로 엽니다 → 예시 채워 보기 또는 빈 양식으로 초기화 → 1 기본 정보 · 2 일정·연사 → 3 디자인 선택(실제 제목으로 추천 시안 3종 비교) → 4 결과물·배포에서 실제 포함 파일 목록 확인 후 **홈페이지 게시용 ZIP 받기** 및 **내부 인수인계용 패키지(ZIP) 받기**(`docs/manual-github-pages.md`). 공문·포스터를 올리면 AI 가 칸을 채우는 기능도 있습니다(본인 API 키 — 서울대 구성원은 팩트챗에서 발급, 개인적으로 LLM 서비스를 쓰는 분은 그 서비스의 키). 입력 내용은 그 브라우저에만 저장됩니다. → `docs/manual-web.md`
+**https://songh2.github.io/conference-site/** 를 Chrome·Edge 로 엽니다 → 예시 채워 보기 또는 빈 양식으로 초기화 → 첫 화면 준비 안내 2종(업무용 Google·GitHub 조직, 서울대 스누챗·FactChat 키 안전 연결 — 건너뛰기 가능) → ① 기본 정보·행사 유형 · ② 일정·연사 → ③ 디자인·대표 이미지(실시간 미리보기·갤러리·FactChat 이미지 합성) → ④ 검사·내보내기(편집 시안 vs 공개본 비교, **홈페이지 게시용 ZIP 받기** / **내부 인수인계용 패키지 받기**) → ⑤ 홈페이지 공개·운영(GitHub 초보자 10단계·버전 확인·복구·인계, `docs/manual-github-pages.md`). 공문·포스터를 올리면 AI 가 칸을 채우는 기능도 있습니다(본인 API 키 — 서울대 구성원은 팩트챗에서 발급, 개인적으로 LLM 서비스를 쓰는 분은 그 서비스의 키). 입력 내용은 그 브라우저에만 저장됩니다. → `docs/manual-web.md`
 
 ### AI 도우미에게 시키기
 | 도구 | 설정 방법 |
@@ -139,3 +139,13 @@ MIT — `LICENSE`. 자유롭게 수정·재배포할 수 있습니다. 이 소�
   학회 제목·개최 취지·세션/부 제목·발표 초록의 핵심 사물과 관계를 분석해(연사 이름·소속 제외) 문자·숫자·가짜 좌표가 없는 순수 편집 가능 SVG 대표 도판(`assets/illustrations/hero-topic.svg`), 흑백 2구도 구조 비교 스케치(`sketch-bw-compositions.svg`), 세션 ID 귀속 `24×24`(+ `16px` 뭉침 방지 전용판) 픽토그램을 비용 없이(`$0.00`) 생성합니다.
 - 4가지 시각 제작 방식(`auto`, `photo`, `illustration`, `typographic`), 단일 그림 교체(`--mode replace`), 단일 그림 재생성(`--mode regenerate-one`), 직전 승인본 복원(`--mode restore`), 선택형 API 비과금 사전 점검(`--mode api-preview`)을 지원합니다.
 
+## 업무용 계정 준비 · 서울대 FactChat 이미지 연동 · ⑤ GitHub 공개 운영 (2026-12 통합)
+
+- **로컬 스튜디오 실행**:
+  ```bash
+  python3 scripts/studio_server.py --port 8765
+  ```
+  브라우저에서 `http://127.0.0.1:8765/` 접속(종료는 터미널에서 `Control+C`, 포트 사용 중이면 `--port 8766`).
+- **첫 화면 준비 안내 2종 (`web/readiness_panel.js`)**: ① 업무용 Google 계정·GitHub 기관 조직 공간 안내, ② 서울대 스누챗(SNUChat·FactChat) API 키 안전 연결(6단계 상태 분리, 로컬 루프백 세션 메모리에만 보관, 브라우저 저장소·ZIP·로그 잔존 `0건`). 키 없이도 전 제작·공개 절차를 완료할 수 있습니다.
+- **서울대 FactChat 이미지 서버 어댑터 (`scripts/factchat_adapter.py`, `web/hero_studio.js`)**: 공식 Mindlogic API Gateway 규격(`/v1/gateway/models/?type=image`, `0 cr` `/estimate/`, 비동기 `/images/generate/`, 서명 URL 무인증 다운로드, PNG 비밀 메타데이터 정제, `결과 반영 중지`, 행사별 늦은 응답 격리, 채택·공개 승인 분리)을 지원하며 Google Gemini 직접 연결 선택지도 보존합니다.
+- **⑤ 홈페이지 공개·운영 (`web/github_ops.js`, `scripts/preflight.py`)**: 관리 주소(`github.com`)와 참가자용 공개 주소(`github.io`) 분리, `25 MiB`/`100개` 제한 검사, `.nojekyll` 누락 복구, 결정론적 공개 버전 식별자(`<meta name="conf-site-version" content="v1-...">`), 8단계 배포 확인 상태, `301호 → 302호` 재배포·복원 및 잔여 `assets/` 정리(`CNAME` 보호), `Unpublish site` 게시 중단, 비밀값 없는 인수인계 카드를 제공합니다.

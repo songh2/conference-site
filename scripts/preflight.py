@@ -26,6 +26,7 @@ SITE_README_TEMPLATE = (
     "평문 이메일이나 비공개 파일이 든 내부 원본은 여기에 올리지 마세요.\n"
 )
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+SECRET_KEY_LEAK_RE = re.compile(r"(?:\bsk-(?:factchat|fc|proj|live|test|ant)-[A-Za-z0-9._\-]{8,}\b|\bsk-[A-Za-z0-9._\-]{16,}\b|\b(?:ghp|gho|ghu|ghs)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b|\bAIzaSy[A-Za-z0-9_\-]{20,}\b|Authorization\s*:\s*Bearer\s+[A-Za-z0-9._\-]{10,}|(?:FACTCHAT_API_KEY|GEMINI_API_KEY|OPENAI_API_KEY)\s*=\s*['\"]?[A-Za-z0-9._\-]{8,})")
 ADMIN_EDIT_RE = re.compile(r"/(?:edit|aring|admin)(?:[/?#]|$)", re.IGNORECASE)
 EXTERNAL_FONT_RE = re.compile(r"fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net/gh/orioncactus/pretendard", re.IGNORECASE)
 
@@ -794,6 +795,9 @@ def audit_public_zip(zip_bytes):
             if sz > max_one:
                 errors.append(f"{nm} 크기가 {sz / (1024 * 1024):.1f} MiB 로 GitHub 웹 업로드 한도(25 MiB)를 초과합니다.")
             raw = zf.read(nm)
+            raw_latin = raw.decode("latin-1", errors="ignore")
+            if SECRET_KEY_LEAK_RE.search(raw_latin):
+                errors.append(f"{nm}: API 비밀키 또는 인증 토큰 의심 문자열이 포함되어 공개 배포가 차단되었습니다.")
             if nm.lower().endswith((".jpg", ".jpeg")) and b"Exif\x00\x00" in raw[:4096]:
                 warnings.append(f"{nm}: JPEG EXIF 메타데이터가 남아 있습니다.")
             if nm.endswith((".html", ".json", ".ics")):
@@ -922,11 +926,27 @@ def render_handover_markdown(data):
 
 
 def scrub_secrets_for_handover(data):
-    """내부 인수인계 원본에서도 실수로 들어간 API 키/토큰 형태 필드는 제거한다."""
-    clean = json.loads(json.dumps(data, ensure_ascii=False))
-    for bad_key in ("api_key", "apiKey", "factchat_key", "openai_key", "gemini_api_key", "GEMINI_API_KEY", "secret", "token"):
-        clean.pop(bad_key, None)
-    return clean
+    """내부 인수인계 원본에서도 실수로 들어간 API 키·세션·토큰 형태 필드 및 문자열을 재귀적으로 제거한다."""
+    bad_keys = {
+        "api_key", "apikey", "factchat_key", "factchat_api_key", "openai_key", "openai_api_key",
+        "gemini_api_key", "secret", "token", "session_token", "auth_token", "bearer_token",
+    }
+
+    def _walk(obj):
+        if isinstance(obj, dict):
+            out = {}
+            for k, v in obj.items():
+                if str(k).lower() in bad_keys:
+                    continue
+                out[k] = _walk(v)
+            return out
+        if isinstance(obj, list):
+            return [_walk(x) for x in obj]
+        if isinstance(obj, str) and SECRET_KEY_LEAK_RE.search(obj):
+            return SECRET_KEY_LEAK_RE.sub("[REDACTED_SECRET]", obj)
+        return obj
+
+    return _walk(json.loads(json.dumps(data, ensure_ascii=False)))
 
 
 def make_handover_zip(data, assets_dir=None):
@@ -971,3 +991,89 @@ def compute_removed_github_files(previous_paths, current_paths_or_zip):
         }
     removed = sorted(p for p in (prev_set - cur_set) if p.startswith("assets/"))
     return removed
+
+
+# --- BUNDLE_D_PREFLIGHT_EXTENSIONS ---
+def compute_public_build_version(public_data, asset_hashes=None):
+    """공개 산출물 내용과 공개 자산 해시만으로 결정론적·비자기참조 버전 식별값(v1-10hex)을 계산한다 (§7.3).
+    개인정보 및 내부 편집 식별자(_project_id 등)를 포함하지 않으며 같은 원고와 자산이면 항상 같은 값이 나온다."""
+    clean = scrub_private_fields(public_data or {}) if isinstance(public_data, dict) else copy.deepcopy(public_data or {})
+    if isinstance(clean, dict):
+        for volatile_key in ("_build_version", "build_version", "_todo", "photo_rights", "_asset_rights"):
+            clean.pop(volatile_key, None)
+        if clean.get("web_style") in (None, "", "default"):
+            clean.pop("web_style", None)
+    canonical_json = json.dumps(clean, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    h = hashlib.sha256()
+    h.update(b"conf-site-public-v1\n")
+    h.update(canonical_json.encode("utf-8"))
+    for rel_path, sha_val in sorted((asset_hashes or {}).items()):
+        h.update(f"\nasset:{rel_path}:{sha_val}".encode("utf-8"))
+    return "v1-" + h.hexdigest()[:10]
+
+
+if "compute_removed_github_files" not in globals():
+    def compute_removed_github_files(previous_paths, current_paths):
+        """직전 게시 파일 목록과 새 게시 파일 목록을 비교해 CNAME·비소유 파일을 보호하고 assets 삭제 후보만 분리한다."""
+        protected = {"CNAME", ".nojekyll", "README.md", "LICENSE", ".gitignore"}
+        cur_set = {str(x if isinstance(x, str) else x.get("path", "")) for x in (current_paths or [])}
+        removed = []
+        for item in (previous_paths or []):
+            p = str(item if isinstance(item, str) else item.get("path", "")).strip()
+            if not p or p in cur_set:
+                continue
+            base = p.rsplit("/", 1)[-1]
+            if p in protected or base in protected or not p.startswith("assets/"):
+                continue
+            removed.append(p)
+        return sorted(set(removed))
+else:
+    _orig_compute_removed = compute_removed_github_files
+    def compute_removed_github_files(previous_paths, current_paths):
+        protected = {"CNAME", ".nojekyll", "README.md", "LICENSE", ".gitignore"}
+        if isinstance(previous_paths, (bytes, bytearray)):
+            with zipfile.ZipFile(io.BytesIO(previous_paths)) as zf:
+                prev_strs = [inf.filename for inf in zf.infolist() if not inf.is_dir()]
+        else:
+            prev_strs = [str(x if isinstance(x, str) else x.get("path", "")) for x in (previous_paths or [])]
+        if isinstance(current_paths, (bytes, bytearray)):
+            cur_arg = current_paths
+        else:
+            cur_arg = [str(x if isinstance(x, str) else x.get("path", "")) for x in (current_paths or [])]
+        cand = _orig_compute_removed(prev_strs, cur_arg)
+        return [p for p in cand if p not in protected and p.rsplit("/", 1)[-1] not in protected and p.startswith("assets/")]
+
+
+_orig_audit_public_zip_d = audit_public_zip
+def audit_public_zip(zip_bytes):
+    res = _orig_audit_public_zip_d(zip_bytes)
+    files = list(res.get("files") or [])
+    build_ver = ""
+    try:
+        with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+            if "index.html" in zf.namelist():
+                idx_txt = zf.read("index.html").decode("utf-8", errors="replace")
+                m_ver = re.search(r'<meta\s+name=["\']conf-site-version["\']\s+content=["\']([^"\']+)["\']', idx_txt)
+                if m_ver:
+                    build_ver = m_ver.group(1).strip()
+            for entry in files:
+                if "sha256" not in entry and entry.get("path") in zf.namelist():
+                    entry["sha256"] = hashlib.sha256(zf.read(entry["path"])).hexdigest()[:16]
+    except Exception:
+        pass
+    oversize_25mib = [f for f in files if int(f.get("bytes") or 0) > 25 * 1024 * 1024]
+    warns = list(res.get("warnings") or [])
+    if oversize_25mib:
+        warns.append(
+            f"GitHub 웹 업로드 파일당 한도(25 MiB) 초과 파일 {len(oversize_25mib)}개: "
+            + ", ".join(x["path"] for x in oversize_25mib)
+        )
+    if len(files) > 100:
+        warns.append(
+            f"전체 파일 수({len(files)}개)가 GitHub 웹 한 번에 올리기 한도(100개)를 넘어 묶음 분할 업로드가 필요합니다."
+        )
+    res["build_version"] = build_ver
+    res["oversize_files"] = oversize_25mib
+    res["exceeds_100_files"] = len(files) > 100
+    res["warnings"] = warns
+    return res

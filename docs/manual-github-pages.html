@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>학회 홈페이지 GitHub Pages 운영 매뉴얼 (conference-site 3.0)</title>
+<title>학회 홈페이지 GitHub Pages 운영 매뉴얼 (conference-site 통합 스튜디오)</title>
 <style>
   :root { --bg:#F7F5F0; --surface:#FFFFFF; --ink:#15171A; --muted:#4E535C; --rule:#D8D4CA; --accent:#9E5610; }
   * { box-sizing:border-box; }
@@ -18,6 +18,7 @@
   code { font-family:ui-monospace,"SFMono-Regular",Menlo,monospace; font-size:0.88em; background:#ECE8DF; padding:1px 5px; }
   pre { background:#16191F; color:#F3F1EC; padding:14px 16px; overflow-x:auto; font-size:0.88rem; line-height:1.5; }
   pre code { background:none; padding:0; color:inherit; }
+  blockquote { margin:14px 0; padding:10px 16px; background:var(--surface); border-left:3px solid var(--accent); }
   table { width:100%; border-collapse:collapse; margin:14px 0; background:var(--surface); font-size:0.92rem; }
   th, td { border:1px solid var(--rule); padding:9px 12px; text-align:left; vertical-align:top; }
   th { background:#EFECE4; }
@@ -25,305 +26,64 @@
   li + li { margin-top:5px; }
 </style>
 </head>
-<body><main class="wrap"><nav class='toc'><strong>목차 (1~12장)</strong><ol><li><a href="#sec-1">1. 저장소와 사이트 주소 구분</a></li><li><a href="#sec-2">2. 현재 배포 방식과 대상 브랜치 확인</a></li><li><a href="#sec-3">3. 최초 행사 생성</a></li><li><a href="#sec-4">4. 등록 링크 변경</a></li><li><a href="#sec-5">5. 긴급 장소 변경</a></li><li><a href="#sec-6">6. 연사·초록 교체</a></li><li><a href="#sec-7">7. 사진 출처와 공개 허용 확인</a></li><li><a href="#sec-8">8. 미리보기 및 변경 검토</a></li><li><a href="#sec-9">9. 게시 후 실제 주소 확인</a></li><li><a href="#sec-10">10. 배포 오류와 직전 정상본 복구</a></li><li><a href="#sec-11">11. 종료·보관·다음 연도 복제</a></li><li><a href="#sec-12">12. 운영 점검표 및 인수인계 대장</a></li></ol></nav><h1>학회 홈페이지 GitHub Pages 운영 매뉴얼 (conference-site 3.0)</h1>
-<p>이 매뉴얼은 코딩 경험이 없는 학과·연구소 행정 담당자나 대학원생 조교가 <strong>학회 홈페이지와 인쇄용 포스터를 생성·게시·수정·복구·인수인계</strong>할 수 있도록 실제 클릭 위치와 파일명 기준으로 정리한 한국어 운영 문서입니다. 각 장에는 <strong>클릭 위치 · 실제 파일명 · 변경 예시 · 성공 화면 · 실패 시 복구법</strong>을 모두 수록했습니다.</p>
-<section id="sec-1"><h2>1. 저장소와 사이트 주소 구분</h2>
-<p>GitHub에서 파일을 관리하는 <strong>저장소 주소(관리용)</strong>와 참가자에게 안내하는 <strong>실제 홈페이지 주소(공개용)</strong>는 서로 다릅니다. 포스터 QR 코드와 공문에는 반드시 공개용 사이트 주소를 넣어야 합니다.</p>
-<ul>
-<li><strong>클릭 위치</strong>: GitHub 로그인 → 대상 저장소 상단 <strong><code>Settings</code></strong> 탭 → 왼쪽 메뉴 <strong><code>Pages</code></strong> → 상단 <strong><code>Visit site</code></strong> 옆 주소 확인</li>
-<li><strong>실제 파일명</strong>: <code>sites/&lt;행사슬러그&gt;/conference.json</code> 안의 <code>&quot;site_url&quot;</code> 및 <code>&quot;poster&quot;</code> 객체</li>
-<li><strong>변경 예시</strong>:</li>
-<li>저장소 관리 주소(참가자 배포 금지): <code>https://github.com/snu-math/ntc2027</code></li>
-<li>공개 홈페이지 주소(<code>site_url</code> 입력값): <code>https://snu-math.github.io/ntc2027/</code></li>
-</ul>
-<p>```json</p>
-<p>{</p>
-<p>&quot;slug&quot;: &quot;ntc2027&quot;,</p>
-<p>&quot;site_url&quot;: &quot;https://snu-math.github.io/ntc2027/&quot;</p>
-<p>}</p>
-<p>```</p>
-<p>*(주의: GitHub Pages 하위 경로 <code>/ntc2027/</code>과 <code>/NTC2027/</code>은 대소문자를 구분합니다. 저장소 이름의 대소문자와 끝의 <code>/</code>를 정확히 맞추세요.)*</p>
-<ul>
-<li><strong>성공 화면</strong>: 브라우저 시크릿 창에서 <code>https://&lt;계정&gt;.github.io/&lt;저장소이름&gt;/</code>을 열었을 때 GitHub 코드 목록이 아니라 학회 표지와 프로그램 시간표가 바로 열립니다.</li>
-<li><strong>실패 시 복구법</strong>:</li>
-<li>QR 코드를 찍었는데 GitHub 파일 목록 화면이 뜨면 <code>site_url</code>에 <code>github.com</code> 주소를 잘못 넣은 것입니다. <code>conference.json</code>의 <code>site_url</code>을 <code>github.io</code> 공개 주소로 고친 뒤 <code>build.py</code>와 <code>make_poster.py</code>를 다시 실행해 포스터 PDF를 재발급하세요.</li>
-</ul>
-<section id="sec-2"><h2>2. 현재 배포 방식과 대상 브랜치 확인</h2>
-<p>파일을 올리기 전에 해당 저장소가 어떤 브랜치와 폴더에서 홈페이지를 내보내고 있는지 먼저 확인합니다.</p>
-<ul>
-<li><strong>클릭 위치</strong>: GitHub 저장소 → 상단 <strong><code>Settings</code></strong> → 왼쪽 <strong><code>Pages</code></strong> → <strong><code>Build and deployment</code></strong> 구역의 <strong><code>Source</code></strong> 및 <strong><code>Branch</code></strong> 확인</li>
-<li><strong>실제 파일명</strong>: 공개 저장소 최상위 <code>index.html</code>, <code>conference.json</code>, <code>.nojekyll</code>, <code>README.md</code>, <code>assets/</code></li>
-<li><strong>변경 예시</strong>:</li>
-<li>표준 권장 설정: <strong><code>Source</code></strong> = <code>Deploy from a branch</code>, <strong><code>Branch</code></strong> = <code>main</code>, 폴더 = <code>/ (root)</code> → <strong><code>Save</code></strong> 클릭</li>
-<li>주의: 공개 행사 저장소에 생성기 전체 폴더(<code>scripts/</code>, <code>web/</code>, <code>sites/</code>)를 올리는 것이 아니라, <strong><code>dist/&lt;행사슬러그&gt;/</code> 배포 폴더 안의 내용물만</strong> 최상위(<code>/</code>)에 올립니다.</li>
-<li><strong>성공 화면</strong>: <code>Settings → Pages</code> 상단에 <code>&quot;Your site is live at https://&lt;계정&gt;.github.io/&lt;저장소이름&gt;/&quot;</code> 문구가 표시되고(반영까지 최대 10분 소요 가능), 저장소 최상위에 <code>.nojekyll</code> 빈 파일이 존재합니다.</li>
-<li><strong>실패 시 복구법</strong>:</li>
-<li><code>Source</code>가 <code>None</code>으로 되어 있으면 <code>Deploy from a branch</code> → <code>main</code> → <code>/ (root)</code> 선택 후 <strong><code>Save</code></strong>를 누릅니다.</li>
-<li><code>dist/&lt;슬러그&gt;</code> 폴더 자체를 통째로 올려 <code>저장소/dist/ntc2027/index.html</code>처럼 한 겹 더 감싸졌다면 해당 하위 폴더를 지우고 <code>index.html</code>이 저장소 맨 위(root)에 오도록 다시 올립니다.</li>
-</ul>
-<section id="sec-3"><h2>3. 최초 행사 생성</h2>
-<p>웹 편집 스튜디오(설치 불필요) 또는 로컬 Python CLI로 첫 행사 홈페이지와 A2 교정본 포스터를 생성합니다.</p>
-<ul>
-<li><strong>클릭 위치</strong>:</li>
-<li><strong>웹 편집 스튜디오 경로</strong>: <code>https://songh2.github.io/conference-site/</code> 접속 → <strong><code>1. 기본 정보</code></strong>(행사명·일시·장소) → <strong><code>2. 일정·연사</code></strong> → <strong><code>3. 디자인 선택</code></strong>(<code>편집 디자인 3.0</code> 구성 확인 및 <strong><code>이 디자인 유지</code></strong> 클릭) → <strong><code>4. 결과물·배포</code></strong> → <strong><code>배포용 ZIP 받기</code></strong> 및 <strong><code>수정용 원본 저장</code></strong> 클릭</li>
-<li><strong>터미널(CLI) 경로</strong>: 저장소 루트 폴더에서 아래 명령을 한 줄씩 실행</li>
-<li><strong>실제 파일명</strong>:</li>
-<li>내부 작업 원본(비공개 보관): <code>sites/my-conf-2027/conference.json</code></li>
-<li>공개 배포 산출물(GitHub 업로드 대상): <code>dist/my-conf-2027/index.html</code>, <code>dist/my-conf-2027/conference.json</code>, <code>dist/my-conf-2027/.nojekyll</code>, <code>dist/my-conf-2027/assets/conference.ics</code></li>
-<li><strong>변경 예시</strong>:</li>
-</ul>
-<p>```bash</p>
-<p>python3 scripts/new_site.py my-conf-2027 --from sites/example-2027</p>
-<p>python3 scripts/validate.py sites/my-conf-2027/conference.json</p>
-<p>python3 scripts/build.py sites/my-conf-2027 --deploy dist/my-conf-2027</p>
-<p>python3 scripts/make_poster.py sites/my-conf-2027 --layout editorial --size A2 --lang both</p>
-<p>```</p>
-<ul>
-<li><strong>성공 화면</strong>: <code>validate.py</code>에서 <code>검사 완료: 오류 0건</code>이 출력되고, <code>dist/my-conf-2027/</code> 안에 평문 이메일과 <code>_todo</code> 내부 메모가 제거된 공개용 <code>index.html</code>·<code>conference.json</code>이 생성됩니다.</li>
-<li><strong>실패 시 복구법</strong>:</li>
-<li><code>validate.py</code>에서 JSON 문법 오류 행·열 번호가 출력되면 해당 줄의 쉼표(<code>,</code>) 또는 따옴표(<code>&quot;</code>) 누락을 수정한 뒤 다시 실행합니다.</li>
-<li>평문 이메일이 포함된 내부 원본 <code>sites/my-conf-2027/conference.json</code>을 공개 저장소에 직접 올리지 않도록 반드시 <code>dist/my-conf-2027/</code> 폴더의 파일만 업로드합니다.</li>
-</ul>
-<section id="sec-4"><h2>4. 등록 링크 변경</h2>
-<p>구글폼 외부 신청 주소를 열거나 내장 구글 시트(Apps Script) 등록 주소를 연결·마감할 때 사용합니다.</p>
-<ul>
-<li><strong>클릭 위치</strong>:</li>
-<li>웹 스튜디오: <strong><code>전체 편집</code></strong> → <strong><code>등록</code></strong> 탭 → <strong><code>등록 상태</code></strong>(<code>auto</code> / <code>open</code> / <code>closed</code> / <code>soon</code> / <code>not_required</code>) 및 <strong><code>외부 신청 양식 주소(form_url)</code></strong> 또는 <strong><code>Apps Script 웹 앱 주소(endpoint)</code></strong> 수정 → <strong><code>배포용 ZIP 받기</code></strong></li>
-<li>구글폼에서 링크 복사 위치: 구글폼 우측 상단 <strong><code>보내기(Send)</code></strong> → 링크 아이콘 → 참가자용 <code>.../viewform</code> 주소 복사(<code>/edit</code> 관리자 주소 절대 사용 금지)</li>
-<li><strong>실제 파일명</strong>: <code>sites/&lt;슬러그&gt;/conference.json</code>의 <code>&quot;registration&quot;</code> 블록</li>
-<li><strong>변경 예시</strong>:</li>
-</ul>
-<p>```json</p>
-<p>&quot;registration&quot;: {</p>
-<p>&quot;status&quot;: &quot;open&quot;,</p>
-<p>&quot;deadline&quot;: &quot;2027-02-03&quot;,</p>
-<p>&quot;fee&quot;: { &quot;ko&quot;: &quot;무료 (사전등록자 점심 쿠폰 제공)&quot;, &quot;en&quot;: &quot;Free (Lunch coupon for registrants)&quot; },</p>
-<p>&quot;form_url&quot;: &quot;https://docs.google.com/forms/d/e/1FAIpQLSdExamplePublicForm/viewform&quot;</p>
-<p>}</p>
-<p>```</p>
-<ul>
-<li><strong>성공 화면</strong>: 표지 주요 행동 버튼이 <strong><code>사전등록</code></strong>으로 활성화되고, 본문 <code>참가 등록</code> 구역에 <code>접수 진행 중</code> 상태·기한·등록비·신청 이동 버튼이 나타납니다. 마감 시 <code>&quot;status&quot;: &quot;closed&quot;</code>로 바꾸면 신청 버튼이 즉시 비활성화됩니다.</li>
-<li><strong>실패 시 복구법</strong>:</li>
-<li><code>validate.py</code>에서 <code>registration.form_url 에 편집용(/edit) 관리자 주소가 들어 있습니다</code> 오류가 나면 구글폼의 <code>보내기</code> 버튼에서 응답자용 <code>viewform</code> 주소를 다시 복사해 교체합니다.</li>
-</ul>
-<section id="sec-5"><h2>5. 긴급 장소 변경</h2>
-<p>행사 직전 강의실이나 건물이 바뀌었을 때, 기존에 승인된 표지 디자인과 사진 구도를 흔들지 않고 장소와 상단 한 줄 긴급 공지만 즉시 갱신합니다.</p>
-<ul>
-<li><strong>클릭 위치</strong>: 웹 스튜디오 <strong><code>기본 정보</code></strong> 탭의 <strong><code>강의실·호수</code></strong> 및 <strong><code>더보기(공지)</code></strong> 탭의 <strong><code>공지 추가</code></strong> (또는 <code>conference.json</code>의 <code>venue.room</code>, <code>notices</code> 맨 앞 항목 추가) → 재빌드 후 GitHub 저장소 <strong><code>Add file → Upload files</code></strong>로 덮어쓰기</li>
-<li><strong>실제 파일명</strong>: <code>sites/&lt;슬러그&gt;/conference.json</code> → 재빌드된 <code>dist/&lt;슬러그&gt;/index.html</code>, <code>dist/&lt;슬러그&gt;/conference.json</code>, <code>dist/&lt;슬러그&gt;/assets/conference.ics</code></li>
-<li><strong>변경 예시</strong>:</li>
-</ul>
-<p>```json</p>
-<p>&quot;venue&quot;: {</p>
-<p>&quot;name&quot;: { &quot;ko&quot;: &quot;서울대학교&quot;, &quot;en&quot;: &quot;Seoul National University&quot; },</p>
-<p>&quot;room&quot;: { &quot;ko&quot;: &quot;129동(상산수리과학관) 203호&quot;, &quot;en&quot;: &quot;Room 203, Building 129&quot; },</p>
-<p>&quot;address&quot;: { &quot;ko&quot;: &quot;서울특별시 관악구 관악로 1 서울대학교 129동 (우 08826)&quot;, &quot;en&quot;: &quot;Building 129, Seoul National University, 1 Gwanak-ro, Gwanak-gu, Seoul 08826, Korea&quot; }</p>
-<p>},</p>
-<p>&quot;notices&quot;: [</p>
-<p>{</p>
-<p>&quot;date&quot;: &quot;2027-02-09&quot;,</p>
-<p>&quot;text&quot;: {</p>
-<p>&quot;ko&quot;: &quot;[장소 변경] 본 행사 강의실이 129동 101호에서 129동 203호로 변경되었습니다.&quot;,</p>
-<p>&quot;en&quot;: &quot;[Room Change] The lecture room has changed from Room 101 to Room 203 in Building 129.&quot;</p>
-<p>}</p>
-<p>}</p>
-<p>]</p>
-<p>```</p>
-<ul>
-<li><strong>성공 화면</strong>: 홈페이지 표지 메타 줄, 시간표 바로 위 한 줄 긴급 공지, <code>행사장 주소 복사</code> 클립보드 문구, <code>.ics</code> 일정 파일, A2 포스터의 호실 표기가 한 번의 빌드로 모두 <code>203호</code>로 일치 갱신됩니다.</li>
-<li><strong>실패 시 복구법</strong>:</li>
-<li>생성된 <code>index.html</code>만 메모장으로 직접 고치면 언어 전환(<code>EN</code>)이나 <code>.ics</code> 파일·<code>conference.json</code>에서 옛 호실(<code>101호</code>)이 다시 나타납니다. 반드시 원본 <code>conference.json</code>만 고쳐 다시 빌드하세요.</li>
-</ul>
-<section id="sec-6"><h2>6. 연사·초록 교체</h2>
-<p>연사 변경, 강연 제목 확정, 초록 추가, 발표자료(<code>slides</code>)나 초록집(<code>abstract_book</code>), 확정 포스터(<code>published_poster</code>) 연결 시 사용합니다.</p>
-<ul>
-<li><strong>클릭 위치</strong>: 웹 스튜디오 <strong><code>일정·연사</code></strong>(또는 <strong><code>연사</code></strong> · <strong><code>프로그램</code></strong> 탭) → 대상 연사의 <code>강연 제목</code>, <code>초록</code>, <code>발표자료</code> 수정. 연사 얼굴 사진을 올릴 경우 <strong><code>초상권 공개 동의 확인(portrait_consent)</code></strong> 체크박스 필수 확인</li>
-<li><strong>실제 파일명</strong>: <code>sites/&lt;슬러그&gt;/conference.json</code> (<code>speakers[]</code>, <code>program[].items[]</code>, 선택 항목 <code>abstract_book</code>, <code>published_poster</code>) 및 <code>sites/&lt;슬러그&gt;/assets/</code> 내 첨부 PDF</li>
-<li><strong>변경 예시</strong>:</li>
-</ul>
-<p>```json</p>
-<p>{</p>
-<p>&quot;id&quot;: &quot;yoonbok-lee&quot;,</p>
-<p>&quot;name&quot;: { &quot;ko&quot;: &quot;이윤복&quot;, &quot;en&quot;: &quot;Yoonbok Lee&quot; },</p>
-<p>&quot;affiliation&quot;: { &quot;ko&quot;: &quot;인천대학교&quot;, &quot;en&quot;: &quot;Incheon National University&quot; },</p>
-<p>&quot;title&quot;: { &quot;ko&quot;: &quot;QRH 해설강연&quot;, &quot;en&quot;: &quot;Expository Lecture on QRH&quot; },</p>
-<p>&quot;abstract&quot;: { &quot;ko&quot;: &quot;리만 가설 주변의 정량적 결과를 해설한다.&quot;, &quot;en&quot;: &quot;We survey quantitative results around the Riemann Hypothesis.&quot; }</p>
-<p>}</p>
-<p>```</p>
-<p>*(참고: 영문 제목이 아직 도착하지 않아 <code>&quot;en&quot;: &quot;&quot;</code>로 비워 두면 영어 화면에서 기계 자동번역을 하지 않고 한국어 원문 옆에 <code>KO 원문</code> 표지를 붙여 오역을 방지합니다. 초록집 HTML은 <code>python3 scripts/make_abstract_book.py sites/&lt;슬러그&gt;</code>로 함께 갱신할 수 있습니다.)*</p>
-<ul>
-<li><strong>성공 화면</strong>: 시간표 해당 발표의 <strong><code>초록 · 링크</code></strong>를 펼쳤을 때 새 초록과 <strong><code>공유 주소 복사</code></strong>(<code>#abs-talk-...</code>)가 작동하고, 연사 색인과 세션 사이 양방향 링크가 정확히 왕복합니다.</li>
-<li><strong>실패 시 복구법</strong>:</li>
-<li><code>program[].items[].speaker_id</code>에 적은 식별자가 <code>speakers[].id</code>에 없으면 <code>validate.py</code>가 즉시 오류로 알려 줍니다. 오탈자를 맞춰 수정하세요.</li>
-<li>연사 사진을 넣었는데 공개 배포본에 나오지 않는다면 <code>portrait_consent: true</code>가 누락된 것입니다(본인 동의 확인 전에는 안전을 위해 자동 제외됩니다).</li>
-</ul>
-<section id="sec-7"><h2>7. 사진 출처와 공개 허용 확인</h2>
-<p>대표 사진과 캠퍼스 사진은 <strong>로컬 시안 미리보기</strong>와 <strong>공개 GitHub 저장소 배포</strong>의 허용 범위가 다릅니다.</p>
-<ul>
-<li><strong>클릭 위치</strong>: <code>conference.json</code>의 <code>&quot;photo_rights&quot;</code> 및 <code>&quot;hero.credit&quot;</code> 확인 → 터미널에서 <code>python3 scripts/validate.py</code> 및 <code>python3 scripts/build.py sites/&lt;슬러그&gt; --deploy dist/&lt;슬러그&gt;</code> 출력 경고 점검</li>
-<li><strong>실제 파일명</strong>: <code>sites/&lt;슬러그&gt;/conference.json</code>, <code>scripts/photo_pipeline.py</code></li>
-<li><strong>변경 예시</strong>:</li>
-<li>기본값(<code>&quot;status&quot;: &quot;review_pending&quot;</code>): 재게시 허가가 문서로 확인되기 전에는 <code>--deploy</code> 공개 산출물에서 사진 파일이 자동 제외되고 <strong>순수 활자 대체 표지(<code>monograph-ledger</code>)</strong>로 안전하게 빌드됩니다.</li>
-<li>주최 기관·권리자로부터 웹 공개 허가와 필수 출처 표기를 확인한 뒤에만 <code>&quot;status&quot;: &quot;approved&quot;</code> 및 <code>&quot;allowed_media&quot;: [&quot;local_preview&quot;, &quot;web_public&quot;, &quot;print_proof&quot;, &quot;share_og&quot;]</code>로 전환합니다:</li>
-</ul>
-<p>```json</p>
-<p>&quot;photo_rights&quot;: {</p>
-<p>&quot;assets/hero-campus-1280w.jpg&quot;: {</p>
-<p>&quot;source_bundle&quot;: &quot;snu_photo_gallery&quot;,</p>
-<p>&quot;asset_id&quot;: &quot;S05&quot;,</p>
-<p>&quot;purpose&quot;: &quot;hero&quot;,</p>
-<p>&quot;allowed_media&quot;: [&quot;local_preview&quot;, &quot;web_public&quot;, &quot;print_proof&quot;],</p>
-<p>&quot;modifiable&quot;: true,</p>
-<p>&quot;credit&quot;: { &quot;ko&quot;: &quot;사진 제공: 서울대학교 사진갤러리&quot;, &quot;en&quot;: &quot;Photo courtesy of SNU Photo Gallery&quot; },</p>
-<p>&quot;evidence&quot;: &quot;비영리 학술행사 안내 목적 확인 및 출처 표기 완료(원본 2차 재배포 제외)&quot;,</p>
-<p>&quot;status&quot;: &quot;approved&quot;</p>
-<p>}</p>
-<p>}</p>
-<p>```</p>
-<p>*(주의: 서울대 사진갤러리 이용안내 기준 영리 목적 사용 및 원본 2차 제공은 금지되며, 개최지가 서울대학교가 아닌 학회에 서울대 사진을 넣으면 <code>validate.py</code>가 오류로 차단합니다.)*</p>
-<ul>
-<li><strong>성공 화면</strong>: 공개 허용된 사진만 EXIF 위치정보가 제거된 크기별 파생본(<code>640w</code>, <code>1280w</code>, <code>1920w</code> 및 모바일 구도)으로 <code>dist/&lt;슬러그&gt;/assets/</code>에 포함되고, 웹 화면과 포스터 하단에 출처 문구가 선명하게 표시됩니다.</li>
-<li><strong>실패 시 복구법</strong>:</li>
-<li>재게시 허가가 불분명한 사진을 실수로 올렸다면 <code>&quot;status&quot;: &quot;review_pending&quot;</code>으로 되돌려 다시 <code>--deploy</code>를 실행한 뒤, 출력되는 <code>INFO 교체·제거되어 기존 GitHub 저장소에서 삭제해야 할 파일</code> 목록대로 GitHub 웹에서 해당 이미지 파일을 삭제합니다.</li>
-</ul>
-<section id="sec-8"><h2>8. 미리보기 및 변경 검토</h2>
-<p>GitHub에 올리기 전에 로컬 컴퓨터에서 실제 GitHub Pages와 동일한 <strong>저장소 하위 경로(<code>/&lt;저장소명&gt;/</code>)</strong>로 열어 깨진 파일이 없는지 검토합니다.</p>
-<ul>
-<li><strong>클릭 위치</strong>: 터미널에서 임시 폴더 안에 저장소 이름과 같은 하위 폴더를 두고 <code>python3 -m http.server</code> 실행 → 브라우저에서 데스크톱 폭(<code>1440px</code>)과 휴대폰 폭(<code>390px</code>, 개발자 도구 기기 툴바) 순서로 확인</li>
-<li><strong>실제 파일명</strong>: <code>dist/&lt;슬러그&gt;/index.html</code>, <code>dist/&lt;슬러그&gt;/conference.json</code>, <code>dist/&lt;슬러그&gt;/assets/*</code></li>
-<li><strong>변경 예시</strong>:</li>
-</ul>
-<p>```bash</p>
-<p>mkdir -p /tmp/pages-check</p>
-<p>cp -R dist/my-conf-2027 /tmp/pages-check/my-conf-2027</p>
-<p>python3 -m http.server 8123 --directory /tmp/pages-check</p>
-<p>```</p>
-<p>브라우저에서 <code>http://localhost:8123/my-conf-2027/</code> 접속 (확인 후 터미널에서 <code>Ctrl + C</code>로 서버 종료)</p>
-<ul>
-<li><strong>성공 화면</strong>:</li>
-<li>하위 경로(<code>/my-conf-2027/</code>)에서도 사진·후원 로고·<code>.ics</code> 내려받기가 404 없이 모두 열립니다.</li>
-<li>날짜 탭 이동 후 브라우저 <strong>뒤로 가기</strong>가 동작하고, <strong>한국어 ↔ EN</strong> 전환 시 현재 보던 날짜와 열린 초록이 초기화되지 않습니다.</li>
-<li>페이지 소스 보기에서 평문 이메일(<code>@</code>)과 로컬 개인 컴퓨터 경로(<code>/Users/...</code>)가 0건입니다.</li>
-<li><strong>실패 시 복구법</strong>:</li>
-<li>로고나 이미지가 깨지면 파일명 대소문자(<code>.JPG</code> vs <code>.jpg</code>) 불일치이거나 <code>assets/</code> 밖의 경로를 적은 것입니다. 소문자 파일명으로 통일해 <code>sites/&lt;슬러그&gt;/assets/</code> 안에 넣고 다시 빌드하세요.</li>
-</ul>
-<section id="sec-9"><h2>9. 게시 후 실제 주소 확인</h2>
-<p>GitHub 저장소에 파일을 업로드하고 배포가 끝난 뒤 실제 참가자 환경에서 최종 점검합니다.</p>
-<ul>
-<li><strong>클릭 위치</strong>:</li>
-<li>GitHub 저장소 메인 → <strong><code>Add file</code></strong> → <strong><code>Upload files</code></strong> → <code>dist/&lt;슬러그&gt;/</code> 안의 파일(<code>index.html</code>, <code>conference.json</code>, <code>.nojekyll</code>, <code>README.md</code>, <code>assets/</code> 폴더)을 끌어다 놓기 → 하단 <strong><code>Commit changes</code></strong> 클릭</li>
-<li>상단 <strong><code>Actions</code></strong> 탭(또는 커밋 옆 상태 점)이 초록색 체크(<code>✓</code>)로 바뀔 때까지 대기(최대 10분)</li>
-<li>휴대폰과 PC 시크릿 창에서 공개 주소 접속 및 포스터 인쇄본 QR 코드 카메라 스캔</li>
-<li><strong>실제 파일명</strong>: 공개 저장소의 <code>index.html</code>, <code>conference.json</code>, <code>.nojekyll</code>, <code>assets/</code></li>
-<li><strong>변경 예시</strong>:</li>
-<li>이전 사진(<code>assets/old-hero.webp</code>)을 새 사진이나 활자 대체본으로 바꾼 경우: GitHub 저장소의 <code>assets/</code> 폴더로 들어가 더 이상 쓰지 않는 옛 파일 오른쪽 위 <strong><code>...</code> → <code>Delete file</code> → <code>Commit changes...</code></strong>로 잔여 파일을 삭제합니다.</li>
-<li><strong>성공 화면</strong>: 휴대폰 카메라로 A2 포스터의 QR 코드를 비췄을 때 공개 주소로 즉시 연결되고, 카카오톡·슬랙에 주소를 붙여넣었을 때 행사명·기간·장소가 적힌 미리보기 정보가 정확히 표시됩니다.</li>
-<li><strong>실패 시 복구법</strong>:</li>
-<li>커밋 후 10분이 지났는데도 옛날 내용이 보이면 브라우저 캐시 때문입니다. <code>Ctrl + Shift + R</code>(Mac은 <code>Cmd + Shift + R</code>) 강제 새로고침 또는 시크릿 창으로 확인하세요.</li>
-</ul>
-<section id="sec-10"><h2>10. 배포 오류와 직전 정상본 복구</h2>
-<p>업로드 실수로 화면이 깨지거나 404가 떴을 때 당황하지 않고 직전 정상 상태로 되돌리는 절차입니다.</p>
-<ul>
-<li><strong>클릭 위치</strong>: GitHub 저장소 메인 화면 파일 목록 오른쪽 위 시계 아이콘 <strong><code>Commits</code></strong>(커밋 이력) 클릭 → 문제가 생기기 직전 커밋 제목 클릭 → 우측 상단 <strong><code>Browse files</code></strong>로 정상 파일 확인 (또는 보관해 둔 직전 배포 ZIP 재업로드)</li>
-<li><strong>실제 파일명</strong>: 공개 저장소 <code>index.html</code>, <code>conference.json</code>, <code>.nojekyll</code></li>
-<li><strong>변경 예시 (원인별 즉시 복구)</strong>:</li>
-<li><strong>사이트 전체가 404 Not Found</strong>: 저장소 최상위에 <code>index.html</code>이 있는지 확인(폴더째 올려 <code>dist/index.html</code>이 되었으면 최상위로 다시 업로드) 및 <code>Settings → Pages</code> 브랜치가 <code>main</code> / <code>/ (root)</code>인지 확인.</li>
-<li><strong>내용이 빈 화면이거나 깨짐</strong>: 보관 중인 직전 정상 <code>배포용 ZIP</code> 압축을 풀어 <code>Add file → Upload files</code>로 전체 덮어쓰기 후 <strong><code>Commit changes</code></strong> 클릭.</li>
-<li><strong>Git CLI 사용 시 직전 커밋으로 안전 되돌리기</strong>:</li>
-</ul>
-<p>```bash</p>
-<p>git revert HEAD --no-edit</p>
-<p>```</p>
-<ul>
-<li><strong>성공 화면</strong>: <code>Actions</code> 배포 완료(최대 10분) 후 공개 주소가 직전 정상 화면으로 복원됩니다.</li>
-<li><strong>실패 시 복구법</strong>:</li>
-<li>만약 평문 개인 연락처나 비공개 문서를 실수로 공개 저장소에 올렸다면 단순 덮어쓰기만으로는 과거 <code>Commits</code> 이력에 남습니다. 즉시 <code>Settings → Danger Zone → Change repository visibility</code>에서 저장소를 비공개로 내리거나 해당 저장소를 삭제하고 깨끗한 <code>dist/&lt;슬러그&gt;/</code> 파일만으로 새 저장소를 만드세요(<code>docs/security.md</code> 참고).</li>
-</ul>
-<section id="sec-11"><h2>11. 종료·보관·다음 연도 복제</h2>
-<p>행사가 끝난 뒤 증빙용 아카이브로 안전하게 보관하고, 다음 해 행사를 실수 없이 새로 시작하는 방법입니다.</p>
-<ul>
-<li><strong>클릭 위치</strong>:</li>
-<li><strong>종료·보관</strong>: <code>conference.json</code>에서 <code>&quot;registration&quot;: { &quot;status&quot;: &quot;closed&quot; }</code> 확인 및 발표자 동의가 완료된 발표자료(<code>slides</code>), 초록집(<code>abstract_book</code>), 확정 포스터(<code>published_poster</code>)만 추가 빌드해 게시 유지(연구재단 등 결과보고 증빙 주소 보존)</li>
-<li><strong>다음 연도 복제</strong>: 보관해 둔 <strong>내부 원본 폴더(<code>sites/ntc2027/</code>)</strong>를 새 연도 이름으로 복제한 뒤 옛 연도 고유값을 초기화</li>
-<li><strong>실제 파일명</strong>: <code>sites/ntc2028/conference.json</code></li>
-<li><strong>변경 예시</strong>:</li>
-</ul>
-<p>```bash</p>
-<p>python3 scripts/new_site.py ntc2028 --from sites/ntc2027</p>
-<p>```</p>
-<p>복제 직후 <code>sites/ntc2028/conference.json</code>에서 반드시 초기화·교체할 5가지 항목:</p>
-<ul>
-<li><code>&quot;slug&quot;: &quot;ntc2028&quot;</code> 및 <code>&quot;site_url&quot;: &quot;https://&lt;계정&gt;.github.io/ntc2028/&quot;</code></li>
-<li><code>&quot;title&quot;</code>, <code>&quot;dates&quot;</code>, <code>&quot;venue&quot;</code>, <code>&quot;updated&quot;</code></li>
-<li><code>&quot;registration.form_url&quot;</code> 또는 <code>&quot;registration.endpoint&quot;</code> (작년 신청 시트로 접수가 섞이지 않도록 일단 <code>&quot;&quot;</code>로 비움!)</li>
-<li><code>&quot;participants&quot;: []</code> 및 <code>&quot;poster.qr_verified_hash&quot;: &quot;&quot;</code></li>
-<li><code>&quot;notices&quot;: []</code>, <code>&quot;speakers&quot;: []</code>, <code>&quot;program&quot;: []</code></li>
-<li><strong>성공 화면</strong>: 작년 홈페이지(<code>.../ntc2027/</code>)는 종료 안내와 함께 기록 아카이브로 그대로 유지되고, 새 연도 홈페이지(<code>.../ntc2028/</code>)는 별도 저장소에서 작년 참가자·작년 신청 링크 혼입 없이 깨끗하게 시작됩니다.</li>
-<li><strong>실패 시 복구법</strong>:</li>
-<li>작년 저장소에 새 연도 파일을 덮어쓰면 작년 증빙 주소가 사라집니다. 매년 새 저장소(<code>ntc2028</code>)를 새로 만들고 작년 저장소는 읽기 전용으로 남겨 두세요.</li>
-</ul>
-<section id="sec-12"><h2>12. 운영 점검표 및 인수인계 대장</h2>
-<h3>복사해서 쓰는 내부 운영대장</h3>
-<p>아래 표는 공개 저장소가 아닌 학과·연구실 내부 업무 폴더에 원본 <code>conference.json</code>과 함께 보관하세요.</p>
-<table><thead><tr><th>항목</th><th>기록 내용 예시</th></tr></thead><tbody>
-<tr><td>행사명 / 슬러그</td><td>정기 정수론 학회 2027 (<code>ntc2027</code>)</td></tr>
-<tr><td>공개 홈페이지 주소</td><td><code>https://&lt;계정&gt;.github.io/NTC2027/</code></td></tr>
-<tr><td>GitHub 저장소 / 관리 계정</td><td><code>https://github.com/&lt;계정&gt;/NTC2027</code> (담당자 인수인계 확인)</td></tr>
-<tr><td>내부 원본 보관 위치</td><td>학과 공유 드라이브 <code>2027_정수론학회/internal/conference.json</code></td></tr>
-<tr><td>등록 응답 시트 / Apps Script</td><td>구글 시트 문서 이름 및 소유 공용 계정</td></tr>
-<tr><td>대표 사진 권리 상태</td><td><code>review_pending</code>(로컬 검토용, 공개본은 활자 대체본 게시) 또는 <code>approved</code>(허가 근거 기록)</td></tr>
-</tbody></table>
-<h3>게시 직전 최종 확인표</h3>
-<ul>
-<li><code>python3 scripts/validate.py</code> 검사 결과 <strong>오류 0건</strong>인가?</li>
-<li>공개 배포 폴더(<code>dist/&lt;슬러그&gt;/</code>) 안에 <code>.nojekyll</code>, <code>index.html</code>, 공개용 <code>conference.json</code>이 모두 들어 있는가?</li>
-<li>권리 미확인(<code>review_pending</code>) 사진이나 동의받지 않은 연사 사진이 공개 폴더에서 제외되었는가?</li>
-<li>등록 주소에 편집용(<code>/edit</code>) 관리자 링크가 아닌 응답자용 공개 주소가 들어갔는가?</li>
-<li>데스크톱(<code>1440px</code>)과 휴대폰(<code>390px</code>)에서 행사명·사전행사/본행사 시각·강의실·주소 복사·한영 전환이 정상 동작하는가?</li>
-<li>A2 포스터 PDF의 QR 코드를 실제 카메라로 읽었을 때 <code>site_url</code>과 일치하며 사람이 읽을 주소가 함께 적혀 있는가?</li>
-</ul>
-<section id="ch12" style="margin-top:2.5rem;padding-top:1.5rem;border-top:2px solid #141619;">
-  <h2>12. 화면 움직임 제어 · 6초 홍보 포스터 · 현장 인쇄물(현수막·배너) 운영 (v4.1)</h2>
-  <p>홈페이지·A2 포스터와 동일한 디자인 정체성(서체·강조색·창/사선 벡터 모티프)을 이어받아 첫 화면 연결 움직임, 이메일용 6초 GIF·MP4, 강연장 무대 현수막·건물 입구 환영 현수막·복도 세로 배너를 일관되게 제작하고 관리합니다.</p>
-  <h3>12-1. 화면 효과 끄기, 공개본 정지본 복구, 사진 교체 후 재검수 및 GIF 용량 줄이기</h3>
-  <ul>
-    <li><strong>효과 끄기 / 정지본 복구</strong>: 웹 편집기 <strong>3. 샘플 디자인 선택 → 첫 화면 연결 움직임 → 움직임 없음 (정지본 비교)</strong> 선택 후 배포용 ZIP을 다시 받거나 <code>conference.json</code>의 <code>motion.mode</code>를 <code>"off"</code>로 저장합니다. 방문자 브라우저의 <strong>움직임 끄기</strong> 버튼 및 OS <code>동작 줄이기</code> 설정은 항상 최우선 적용됩니다.</li>
-    <li><strong>사진·장소 교체 후 재검수 및 GIF 용량</strong>: 일정이나 호실이 바뀌면 웹·포스터·6초 GIF/MP4·현장 현수막을 모두 다시 출력해 0초 첫 프레임부터 6초 마지막 프레임까지 이전 정보가 남지 않았는지 확인합니다. 이메일용 GIF(600×750, 1회 재생 후 마지막 프레임 정지)가 3MB를 넘을 경우 <code>--photo-mode typographic</code> 또는 정지 PNG + 영상 링크로 대체합니다.</li>
-  </ul>
-  <h3>12-2. 현장 인쇄물 교정본 확인 · 승인 자동 무효화 · 구버전 회수</h3>
-  <ul>
-    <li><strong>메뉴 위치</strong>: 웹 편집기 <strong>4. 결과물·배포 → 현장 인쇄물 바로 만들기</strong> (또는 전체 편집 <strong>⑩ 현장 인쇄물</strong> 탭), CLI <code>python3 scripts/make_signage.py sites/example-2027 --out dist/example-2027-onsite-signage</code></li>
-    <li><strong>단위 및 교정 규칙</strong>: <code>600cm</code>, <code>6m</code> 입력은 내부 <code>6000mm</code>로 자동 환산되어 원 단위와 함께 표시됩니다. 실측·업체 규격·방향·4종 승인이 모두 충족되기 전에는 <code>교정본 · 검토용 · 발주 금지 (PROOF)</code>만 출력되며 발주 폴더는 생성되지 않습니다.</li>
-    <li><strong>변경 시 구버전 회수 및 차년도 복제</strong>: 강의실(<code>101호</code>→<code>201호</code>)·치수·로고·방향 변경 시 기존 승인이 즉시 무효화되고 구버전은 발주 목록에서 제외됩니다. 이미 인쇄된 품목은 재출력 여부를 별도 확인해야 하며, 다음 해 행사 복제 시 실측·방향·게시 허가·업체 승인 상태는 자동 승계되지 않습니다.</li>
-  </ul>
-  <h3>12-3. 제작 업체 사양 확인용 문의 문안</h3>
-  <blockquote style="background:#f6f4ef;border-left:4px solid #9e5610;padding:12px 16px;margin:12px 0;">학회 현수막 제작을 준비하고 있습니다. 첨부 예정인 설치 위치별 완성 크기와 수량을 기준으로 권장 소재, 후가공 방식, 실제 인쇄 가능 영역, 사방 여백과 도련, 원고 축척, 최소 해상도와 선 굵기, 색상 프로파일, 글꼴 처리, 파일 형식, 교정 방법을 알려 주십시오. 가능하면 해당 규격의 원고 틀도 부탁드립니다. 현재는 제작 사양 확인 단계이며 발주 확정은 별도로 안내드리겠습니다.</blockquote>
-</section>
-
-
-<section id="ch13" style="margin-top:2.5rem;padding-top:1.5rem;border-top:2px solid #141619;">
-  <h2>13. 사진 없이 주제 일러스트로 시작·교체·복원·무과금 재출력 (v4.2)</h2>
-  <p>실사진이 없는 학회에서도 제목·개최 취지·세션 연구 내용·초록을 분석해 순수 편집 가능 벡터(SVG) 대표 도판과 세션 ID 귀속 픽토그램(24×24 표준 + 16px 전용판)을 비용 없이(<code>$0.00</code>) 제작하고 전 매체에 일관되게 적용합니다.</p>
-  <h3>13-1. 사진 없이 시작하기</h3>
-  <ul>
-    <li><strong>메뉴 위치</strong>: 웹 편집기 <strong>3. 디자인 선택 → v4.2 시각 제작 방식 → 사진 없이 주제 그림 제작</strong> 클릭 또는 CLI <code>python3 scripts/topic_illustration.py sites/example-2027 --mode build</code> 실행.</li>
-    <li><strong>동작 원칙</strong>: 사진 폴더가 있어도 불러오지 않으며, 개회·등록·휴식·식사·폐회 행에는 픽토그램을 붙이지 않고 주제 세션 표제에만 번호 → 픽토그램 → 전체 세션명 → 시간 순으로 배치합니다.</li>
-  </ul>
-  <h3>13-2. 그림 한 개만 교체하기</h3>
-  <ul>
-    <li><strong>메뉴 위치</strong>: <strong>내 SVG 파일로 교체</strong> 또는 CLI <code>python3 scripts/topic_illustration.py sites/example-2027 --mode replace --target hero --file custom-hero.svg</code>.</li>
-    <li><strong>안전 검증</strong>: 외부 SVG의 스크립트·이벤트 속성·원격 참조를 자동 제거하고 비트맵(<code>&lt;image&gt;</code>) 위장 파일을 차단하며, 나머지 고정된 픽토그램 해시는 그대로 유지합니다.</li>
-  </ul>
-  <h3>13-3. 승인본 복원하기</h3>
-  <ul>
-    <li><strong>메뉴 위치</strong>: <strong>이전 버전 복원</strong> 또는 CLI <code>python3 scripts/topic_illustration.py sites/example-2027 --mode restore --target hero</code>.</li>
-    <li><strong>장애 보호</strong>: 교체 전 승인 원본과 해시를 이력에 보관하므로 즉시 직전 승인본으로 되돌릴 수 있으며, 디스크 파일이 누락되어도 승인 백업에서 자동 복원합니다.</li>
-  </ul>
-  <h3>13-4. 비용 없이 재출력하기 ($0.00)</h3>
-  <ul>
-    <li><strong>무과금 재조판</strong>: 연사명·소속·발표 시각·호실을 수정한 뒤 홈페이지·A2 포스터·무대 현수막·6초 GIF/MP4를 다시 출력해도 고정된 SVG 원화는 재생성하지 않고 글자만 갱신합니다(외부 API 호출 0회, 비용 <code>$0.00</code>).</li>
-  </ul>
-</section>
-
-</main></body>
+<body><main class="wrap"><nav class='toc'><strong>목차</strong><ol><li><a href="#sec-1">1. 저장소와 사이트 주소 구분</a></li><li><a href="#sec-2">2. 현재 배포 방식과 대상 브랜치 확인</a></li><li><a href="#sec-3">3. 최초 행사 생성</a></li><li><a href="#sec-4">4. 등록 링크 변경</a></li><li><a href="#sec-5">5. 긴급 장소 변경</a></li><li><a href="#sec-6">6. 연사·초록 교체</a></li><li><a href="#sec-7">7. 사진 출처와 공개 허용 확인</a></li><li><a href="#sec-8">8. 미리보기 및 변경 검토</a></li><li><a href="#sec-9">9. 게시 후 실제 주소 확인</a></li><li><a href="#sec-10">10. 배포 오류와 직전 정상본 복구</a></li><li><a href="#sec-11">11. 종료·보관·다음 연도 복제</a></li><li><a href="#sec-12">12. 운영 점검표 및 인수인계 대장</a></li><li><a href="#sec-13">12. 화면 움직임 제어 · 6초 홍보 포스터 · 현장 인쇄물(현수막·배너) 운영 (v4.1)</a></li><li><a href="#sec-14">13. 사진 없이 주제 일러스트로 시작·교체·복원·무과금 재출력 (v4.2)</a></li><li><a href="#sec-15">14. v4.3 대표 원화 생애주기 및 실제 브라우저 검수·승인 분리</a></li><li><a href="#sec-16">15. 스튜디오 ⑤ 홈페이지 공개·운영 초보자 10단계 · 버전 식별자 · 복구·인계 (2026-12 통합판)</a></li></ol></nav><h1>학회 홈페이지 GitHub Pages 운영 매뉴얼 (conference-site 통합 스튜디오)</h1><p>이 매뉴얼은 코딩 경험이 없는 학과·연구소 행정 담당자나 대학원생 조교가 <strong>학회 홈페이지와 인쇄용 포스터를 생성·게시·수정·복구·인수인계</strong>할 수 있도록 실제 클릭 위치와 파일명 기준으로 정리한 한국어 운영 문서입니다. 각 장에는 <strong>클릭 위치 · 실제 파일명 · 변경 예시 · 성공 화면 · 실패 시 복구법</strong>을 모두 수록했습니다.</p><section id="sec-1"><h2>1. 저장소와 사이트 주소 구분</h2><p>GitHub에서 파일을 관리하는 <strong>저장소 주소(관리용)</strong>와 참가자에게 안내하는 <strong>실제 홈페이지 주소(공개용)</strong>는 서로 다릅니다. 포스터 QR 코드와 공문에는 반드시 공개용 사이트 주소를 넣어야 합니다.</p><ul><li><strong>클릭 위치</strong>: GitHub 로그인 → 대상 저장소 상단 <strong><code>Settings</code></strong> 탭 → 왼쪽 메뉴 <strong><code>Pages</code></strong> → 상단 <strong><code>Visit site</code></strong> 옆 주소 확인</li><li><strong>실제 파일명</strong>: <code>sites/&lt;행사슬러그&gt;/conference.json</code> 안의 <code>&quot;site_url&quot;</code> 및 <code>&quot;poster&quot;</code> 객체</li><li><strong>변경 예시</strong>:</li><li>저장소 관리 주소(참가자 배포 금지): <code>https://github.com/snu-math/ntc2027</code></li><li>공개 홈페이지 주소(<code>site_url</code> 입력값): <code>https://snu-math.github.io/ntc2027/</code></li></ul><pre><code>  {
+    &quot;slug&quot;: &quot;ntc2027&quot;,
+    &quot;site_url&quot;: &quot;https://snu-math.github.io/ntc2027/&quot;
+  }</code></pre><p>*(주의: GitHub Pages 하위 경로 <code>/ntc2027/</code>과 <code>/NTC2027/</code>은 대소문자를 구분합니다. 저장소 이름의 대소문자와 끝의 <code>/</code>를 정확히 맞추세요.)*</p><ul><li><strong>성공 화면</strong>: 브라우저 시크릿 창에서 <code>https://&lt;계정&gt;.github.io/&lt;저장소이름&gt;/</code>을 열었을 때 GitHub 코드 목록이 아니라 학회 표지와 프로그램 시간표가 바로 열립니다.</li><li><strong>실패 시 복구법</strong>:</li><li>QR 코드를 찍었는데 GitHub 파일 목록 화면이 뜨면 <code>site_url</code>에 <code>github.com</code> 주소를 잘못 넣은 것입니다. <code>conference.json</code>의 <code>site_url</code>을 <code>github.io</code> 공개 주소로 고친 뒤 <code>build.py</code>와 <code>make_poster.py</code>를 다시 실행해 포스터 PDF를 재발급하세요.</li></ul></section><section id="sec-2"><h2>2. 현재 배포 방식과 대상 브랜치 확인</h2><p>파일을 올리기 전에 해당 저장소가 어떤 브랜치와 폴더에서 홈페이지를 내보내고 있는지 먼저 확인합니다.</p><ul><li><strong>클릭 위치</strong>: GitHub 저장소 → 상단 <strong><code>Settings</code></strong> → 왼쪽 <strong><code>Pages</code></strong> → <strong><code>Build and deployment</code></strong> 구역의 <strong><code>Source</code></strong> 및 <strong><code>Branch</code></strong> 확인</li><li><strong>실제 파일명</strong>: 공개 저장소 최상위 <code>index.html</code>, <code>conference.json</code>, <code>.nojekyll</code>, <code>README.md</code>, <code>assets/</code></li><li><strong>변경 예시</strong>:</li><li>표준 권장 설정: <strong><code>Source</code></strong> = <code>Deploy from a branch</code>, <strong><code>Branch</code></strong> = <code>main</code>, 폴더 = <code>/ (root)</code> → <strong><code>Save</code></strong> 클릭</li><li>주의: 공개 행사 저장소에 생성기 전체 폴더(<code>scripts/</code>, <code>web/</code>, <code>sites/</code>)를 올리는 것이 아니라, <strong><code>dist/&lt;행사슬러그&gt;/</code> 배포 폴더 안의 내용물만</strong> 최상위(<code>/</code>)에 올립니다.</li><li><strong>성공 화면</strong>: <code>Settings → Pages</code> 상단에 <code>&quot;Your site is live at https://&lt;계정&gt;.github.io/&lt;저장소이름&gt;/&quot;</code> 문구가 표시되고(반영까지 최대 10분 소요 가능), 저장소 최상위에 <code>.nojekyll</code> 빈 파일이 존재합니다.</li><li><strong>실패 시 복구법</strong>:</li><li><code>Source</code>가 <code>None</code>으로 되어 있으면 <code>Deploy from a branch</code> → <code>main</code> → <code>/ (root)</code> 선택 후 <strong><code>Save</code></strong>를 누릅니다.</li><li><code>dist/&lt;슬러그&gt;</code> 폴더 자체를 통째로 올려 <code>저장소/dist/ntc2027/index.html</code>처럼 한 겹 더 감싸졌다면 해당 하위 폴더를 지우고 <code>index.html</code>이 저장소 맨 위(root)에 오도록 다시 올립니다.</li></ul></section><section id="sec-3"><h2>3. 최초 행사 생성</h2><p>웹 편집 스튜디오(설치 불필요) 또는 로컬 Python CLI로 첫 행사 홈페이지와 A2 교정본 포스터를 생성합니다.</p><ul><li><strong>클릭 위치</strong>:</li><li><strong>웹 편집 스튜디오 경로</strong>: <code>https://songh2.github.io/conference-site/</code> 접속 → 시작 안내 확인(또는 <code>나중에 준비하고 둘러보기</code>) → <strong><code>① 기본 정보·행사 유형</code></strong>(행사명·일시·장소) → <strong><code>② 일정·연사</code></strong> → <strong><code>③ 디자인·대표 이미지</code></strong>(<code>이 디자인 유지</code> 및 대표 이미지 공개 승인 확인) → <strong><code>④ 검사·내보내기</code></strong>(<code>홈페이지 게시용 ZIP 받기</code> · <code>내부 인수인계용 패키지 받기</code>) → <strong><code>GitHub에 홈페이지 올리기 (⑤ 공개·운영) →</code></strong> 클릭</li><li><strong>터미널(CLI) 경로</strong>: 저장소 루트 폴더에서 아래 명령을 한 줄씩 실행</li><li><strong>실제 파일명</strong>:</li><li>내부 작업 원본(비공개 보관): <code>sites/my-conf-2027/conference.json</code></li><li>공개 배포 산출물(GitHub 업로드 대상): <code>dist/my-conf-2027/index.html</code>, <code>dist/my-conf-2027/conference.json</code>, <code>dist/my-conf-2027/.nojekyll</code>, <code>dist/my-conf-2027/assets/conference.ics</code></li><li><strong>변경 예시</strong>:</li></ul><pre><code>  python3 scripts/new_site.py my-conf-2027 --from sites/example-2027
+  python3 scripts/validate.py sites/my-conf-2027/conference.json
+  python3 scripts/build.py sites/my-conf-2027 --deploy dist/my-conf-2027
+  python3 scripts/make_poster.py sites/my-conf-2027 --layout editorial --size A2 --lang both</code></pre><ul><li><strong>성공 화면</strong>: <code>validate.py</code>에서 <code>검사 완료: 오류 0건</code>이 출력되고, <code>dist/my-conf-2027/</code> 안에 평문 이메일과 <code>_todo</code> 내부 메모가 제거된 공개용 <code>index.html</code>·<code>conference.json</code>이 생성됩니다.</li><li><strong>실패 시 복구법</strong>:</li><li><code>validate.py</code>에서 JSON 문법 오류 행·열 번호가 출력되면 해당 줄의 쉼표(<code>,</code>) 또는 따옴표(<code>&quot;</code>) 누락을 수정한 뒤 다시 실행합니다.</li><li>평문 이메일이 포함된 내부 원본 <code>sites/my-conf-2027/conference.json</code>을 공개 저장소에 직접 올리지 않도록 반드시 <code>dist/my-conf-2027/</code> 폴더의 파일만 업로드합니다.</li></ul></section><section id="sec-4"><h2>4. 등록 링크 변경</h2><p>구글폼 외부 신청 주소를 열거나 내장 구글 시트(Apps Script) 등록 주소를 연결·마감할 때 사용합니다.</p><ul><li><strong>클릭 위치</strong>:</li><li>웹 스튜디오: <strong><code>전체 편집</code></strong> → <strong><code>등록</code></strong> 탭 → <strong><code>등록 상태</code></strong>(<code>auto</code> / <code>open</code> / <code>closed</code> / <code>soon</code> / <code>not_required</code>) 및 <strong><code>외부 신청 양식 주소(form_url)</code></strong> 또는 <strong><code>Apps Script 웹 앱 주소(endpoint)</code></strong> 수정 → <strong><code>배포용 ZIP 받기</code></strong></li><li>구글폼에서 링크 복사 위치: 구글폼 우측 상단 <strong><code>보내기(Send)</code></strong> → 링크 아이콘 → 참가자용 <code>.../viewform</code> 주소 복사(<code>/edit</code> 관리자 주소 절대 사용 금지)</li><li><strong>실제 파일명</strong>: <code>sites/&lt;슬러그&gt;/conference.json</code>의 <code>&quot;registration&quot;</code> 블록</li><li><strong>변경 예시</strong>:</li></ul><pre><code>  &quot;registration&quot;: {
+    &quot;status&quot;: &quot;open&quot;,
+    &quot;deadline&quot;: &quot;2027-02-03&quot;,
+    &quot;fee&quot;: { &quot;ko&quot;: &quot;무료 (사전등록자 점심 쿠폰 제공)&quot;, &quot;en&quot;: &quot;Free (Lunch coupon for registrants)&quot; },
+    &quot;form_url&quot;: &quot;https://docs.google.com/forms/d/e/1FAIpQLSdExamplePublicForm/viewform&quot;
+  }</code></pre><ul><li><strong>성공 화면</strong>: 표지 주요 행동 버튼이 <strong><code>사전등록</code></strong>으로 활성화되고, 본문 <code>참가 등록</code> 구역에 <code>접수 진행 중</code> 상태·기한·등록비·신청 이동 버튼이 나타납니다. 마감 시 <code>&quot;status&quot;: &quot;closed&quot;</code>로 바꾸면 신청 버튼이 즉시 비활성화됩니다.</li><li><strong>실패 시 복구법</strong>:</li><li><code>validate.py</code>에서 <code>registration.form_url 에 편집용(/edit) 관리자 주소가 들어 있습니다</code> 오류가 나면 구글폼의 <code>보내기</code> 버튼에서 응답자용 <code>viewform</code> 주소를 다시 복사해 교체합니다.</li></ul></section><section id="sec-5"><h2>5. 긴급 장소 변경</h2><p>행사 직전 강의실이나 건물이 바뀌었을 때, 기존에 승인된 표지 디자인과 사진 구도를 흔들지 않고 장소와 상단 한 줄 긴급 공지만 즉시 갱신합니다.</p><ul><li><strong>클릭 위치</strong>: 웹 스튜디오 <strong><code>기본 정보</code></strong> 탭의 <strong><code>강의실·호수</code></strong> 및 <strong><code>더보기(공지)</code></strong> 탭의 <strong><code>공지 추가</code></strong> (또는 <code>conference.json</code>의 <code>venue.room</code>, <code>notices</code> 맨 앞 항목 추가) → 재빌드 후 GitHub 저장소 <strong><code>Add file → Upload files</code></strong>로 덮어쓰기</li><li><strong>실제 파일명</strong>: <code>sites/&lt;슬러그&gt;/conference.json</code> → 재빌드된 <code>dist/&lt;슬러그&gt;/index.html</code>, <code>dist/&lt;슬러그&gt;/conference.json</code>, <code>dist/&lt;슬러그&gt;/assets/conference.ics</code></li><li><strong>변경 예시</strong>:</li></ul><pre><code>  &quot;venue&quot;: {
+    &quot;name&quot;: { &quot;ko&quot;: &quot;서울대학교&quot;, &quot;en&quot;: &quot;Seoul National University&quot; },
+    &quot;room&quot;: { &quot;ko&quot;: &quot;129동(상산수리과학관) 203호&quot;, &quot;en&quot;: &quot;Room 203, Building 129&quot; },
+    &quot;address&quot;: { &quot;ko&quot;: &quot;서울특별시 관악구 관악로 1 서울대학교 129동 (우 08826)&quot;, &quot;en&quot;: &quot;Building 129, Seoul National University, 1 Gwanak-ro, Gwanak-gu, Seoul 08826, Korea&quot; }
+  },
+  &quot;notices&quot;: [
+    {
+      &quot;date&quot;: &quot;2027-02-09&quot;,
+      &quot;text&quot;: {
+        &quot;ko&quot;: &quot;[장소 변경] 본 행사 강의실이 129동 101호에서 129동 203호로 변경되었습니다.&quot;,
+        &quot;en&quot;: &quot;[Room Change] The lecture room has changed from Room 101 to Room 203 in Building 129.&quot;
+      }
+    }
+  ]</code></pre><ul><li><strong>성공 화면</strong>: 홈페이지 표지 메타 줄, 시간표 바로 위 한 줄 긴급 공지, <code>행사장 주소 복사</code> 클립보드 문구, <code>.ics</code> 일정 파일, A2 포스터의 호실 표기가 한 번의 빌드로 모두 <code>203호</code>로 일치 갱신됩니다.</li><li><strong>실패 시 복구법</strong>:</li><li>생성된 <code>index.html</code>만 메모장으로 직접 고치면 언어 전환(<code>EN</code>)이나 <code>.ics</code> 파일·<code>conference.json</code>에서 옛 호실(<code>101호</code>)이 다시 나타납니다. 반드시 원본 <code>conference.json</code>만 고쳐 다시 빌드하세요.</li></ul></section><section id="sec-6"><h2>6. 연사·초록 교체</h2><p>연사 변경, 강연 제목 확정, 초록 추가, 발표자료(<code>slides</code>)나 초록집(<code>abstract_book</code>), 확정 포스터(<code>published_poster</code>) 연결 시 사용합니다.</p><ul><li><strong>클릭 위치</strong>: 웹 스튜디오 <strong><code>일정·연사</code></strong>(또는 <strong><code>연사</code></strong> · <strong><code>프로그램</code></strong> 탭) → 대상 연사의 <code>강연 제목</code>, <code>초록</code>, <code>발표자료</code> 수정. 연사 얼굴 사진을 올릴 경우 <strong><code>초상권 공개 동의 확인(portrait_consent)</code></strong> 체크박스 필수 확인</li><li><strong>실제 파일명</strong>: <code>sites/&lt;슬러그&gt;/conference.json</code> (<code>speakers[]</code>, <code>program[].items[]</code>, 선택 항목 <code>abstract_book</code>, <code>published_poster</code>) 및 <code>sites/&lt;슬러그&gt;/assets/</code> 내 첨부 PDF</li><li><strong>변경 예시</strong>:</li></ul><pre><code>  {
+    &quot;id&quot;: &quot;yoonbok-lee&quot;,
+    &quot;name&quot;: { &quot;ko&quot;: &quot;이윤복&quot;, &quot;en&quot;: &quot;Yoonbok Lee&quot; },
+    &quot;affiliation&quot;: { &quot;ko&quot;: &quot;인천대학교&quot;, &quot;en&quot;: &quot;Incheon National University&quot; },
+    &quot;title&quot;: { &quot;ko&quot;: &quot;QRH 해설강연&quot;, &quot;en&quot;: &quot;Expository Lecture on QRH&quot; },
+    &quot;abstract&quot;: { &quot;ko&quot;: &quot;리만 가설 주변의 정량적 결과를 해설한다.&quot;, &quot;en&quot;: &quot;We survey quantitative results around the Riemann Hypothesis.&quot; }
+  }</code></pre><p>*(참고: 영문 제목이 아직 도착하지 않아 <code>&quot;en&quot;: &quot;&quot;</code>로 비워 두면 영어 화면에서 기계 자동번역을 하지 않고 한국어 원문 옆에 <code>KO 원문</code> 표지를 붙여 오역을 방지합니다. 초록집 HTML은 <code>python3 scripts/make_abstract_book.py sites/&lt;슬러그&gt;</code>로 함께 갱신할 수 있습니다.)*</p><ul><li><strong>성공 화면</strong>: 시간표 해당 발표의 <strong><code>초록 · 링크</code></strong>를 펼쳤을 때 새 초록과 <strong><code>공유 주소 복사</code></strong>(<code>#abs-talk-...</code>)가 작동하고, 연사 색인과 세션 사이 양방향 링크가 정확히 왕복합니다.</li><li><strong>실패 시 복구법</strong>:</li><li><code>program[].items[].speaker_id</code>에 적은 식별자가 <code>speakers[].id</code>에 없으면 <code>validate.py</code>가 즉시 오류로 알려 줍니다. 오탈자를 맞춰 수정하세요.</li><li>연사 사진을 넣었는데 공개 배포본에 나오지 않는다면 <code>portrait_consent: true</code>가 누락된 것입니다(본인 동의 확인 전에는 안전을 위해 자동 제외됩니다).</li></ul></section><section id="sec-7"><h2>7. 사진 출처와 공개 허용 확인</h2><p>대표 사진과 캠퍼스 사진은 <strong>로컬 시안 미리보기</strong>와 <strong>공개 GitHub 저장소 배포</strong>의 허용 범위가 다릅니다.</p><ul><li><strong>클릭 위치</strong>: <code>conference.json</code>의 <code>&quot;photo_rights&quot;</code> 및 <code>&quot;hero.credit&quot;</code> 확인 → 터미널에서 <code>python3 scripts/validate.py</code> 및 <code>python3 scripts/build.py sites/&lt;슬러그&gt; --deploy dist/&lt;슬러그&gt;</code> 출력 경고 점검</li><li><strong>실제 파일명</strong>: <code>sites/&lt;슬러그&gt;/conference.json</code>, <code>scripts/photo_pipeline.py</code></li><li><strong>변경 예시</strong>:</li><li>기본값(<code>&quot;status&quot;: &quot;review_pending&quot;</code>): 재게시 허가가 문서로 확인되기 전에는 <code>--deploy</code> 공개 산출물에서 사진 파일이 자동 제외되고 <strong>순수 활자 대체 표지(<code>monograph-ledger</code>)</strong>로 안전하게 빌드됩니다.</li><li>주최 기관·권리자로부터 웹 공개 허가와 필수 출처 표기를 확인한 뒤에만 <code>&quot;status&quot;: &quot;approved&quot;</code> 및 <code>&quot;allowed_media&quot;: [&quot;local_preview&quot;, &quot;web_public&quot;, &quot;print_proof&quot;, &quot;share_og&quot;]</code>로 전환합니다:</li></ul><pre><code>  &quot;photo_rights&quot;: {
+    &quot;assets/hero-campus-1280w.jpg&quot;: {
+      &quot;source_bundle&quot;: &quot;snu_photo_gallery&quot;,
+      &quot;asset_id&quot;: &quot;S05&quot;,
+      &quot;purpose&quot;: &quot;hero&quot;,
+      &quot;allowed_media&quot;: [&quot;local_preview&quot;, &quot;web_public&quot;, &quot;print_proof&quot;],
+      &quot;modifiable&quot;: true,
+      &quot;credit&quot;: { &quot;ko&quot;: &quot;사진 제공: 서울대학교 사진갤러리&quot;, &quot;en&quot;: &quot;Photo courtesy of SNU Photo Gallery&quot; },
+      &quot;evidence&quot;: &quot;비영리 학술행사 안내 목적 확인 및 출처 표기 완료(원본 2차 재배포 제외)&quot;,
+      &quot;status&quot;: &quot;approved&quot;
+    }
+  }</code></pre><p>*(주의: 서울대 사진갤러리 이용안내 기준 영리 목적 사용 및 원본 2차 제공은 금지되며, 개최지가 서울대학교가 아닌 학회에 서울대 사진을 넣으면 <code>validate.py</code>가 오류로 차단합니다.)*</p><ul><li><strong>성공 화면</strong>: 공개 허용된 사진만 EXIF 위치정보가 제거된 크기별 파생본(<code>640w</code>, <code>1280w</code>, <code>1920w</code> 및 모바일 구도)으로 <code>dist/&lt;슬러그&gt;/assets/</code>에 포함되고, 웹 화면과 포스터 하단에 출처 문구가 선명하게 표시됩니다.</li><li><strong>실패 시 복구법</strong>:</li><li>재게시 허가가 불분명한 사진을 실수로 올렸다면 <code>&quot;status&quot;: &quot;review_pending&quot;</code>으로 되돌려 다시 <code>--deploy</code>를 실행한 뒤, 출력되는 <code>INFO 교체·제거되어 기존 GitHub 저장소에서 삭제해야 할 파일</code> 목록대로 GitHub 웹에서 해당 이미지 파일을 삭제합니다.</li></ul></section><section id="sec-8"><h2>8. 미리보기 및 변경 검토</h2><p>GitHub에 올리기 전에 로컬 컴퓨터에서 실제 GitHub Pages와 동일한 <strong>저장소 하위 경로(<code>/&lt;저장소명&gt;/</code>)</strong>로 열어 깨진 파일이 없는지 검토합니다.</p><ul><li><strong>클릭 위치</strong>: 터미널에서 임시 폴더 안에 저장소 이름과 같은 하위 폴더를 두고 <code>python3 -m http.server</code> 실행 → 브라우저에서 데스크톱 폭(<code>1440px</code>)과 휴대폰 폭(<code>390px</code>, 개발자 도구 기기 툴바) 순서로 확인</li><li><strong>실제 파일명</strong>: <code>dist/&lt;슬러그&gt;/index.html</code>, <code>dist/&lt;슬러그&gt;/conference.json</code>, <code>dist/&lt;슬러그&gt;/assets/*</code></li><li><strong>변경 예시</strong>:</li></ul><pre><code>  mkdir -p /tmp/pages-check
+  cp -R dist/my-conf-2027 /tmp/pages-check/my-conf-2027
+  python3 -m http.server 8123 --directory /tmp/pages-check</code></pre><p>브라우저에서 <code>http://localhost:8123/my-conf-2027/</code> 접속 (확인 후 터미널에서 <code>Ctrl + C</code>로 서버 종료)</p><ul><li><strong>성공 화면</strong>:</li><li>하위 경로(<code>/my-conf-2027/</code>)에서도 사진·후원 로고·<code>.ics</code> 내려받기가 404 없이 모두 열립니다.</li><li>날짜 탭 이동 후 브라우저 <strong>뒤로 가기</strong>가 동작하고, <strong>한국어 ↔ EN</strong> 전환 시 현재 보던 날짜와 열린 초록이 초기화되지 않습니다.</li><li>페이지 소스 보기에서 평문 이메일(<code>@</code>)과 로컬 개인 컴퓨터 경로(<code>/Users/...</code>)가 0건입니다.</li><li><strong>실패 시 복구법</strong>:</li><li>로고나 이미지가 깨지면 파일명 대소문자(<code>.JPG</code> vs <code>.jpg</code>) 불일치이거나 <code>assets/</code> 밖의 경로를 적은 것입니다. 소문자 파일명으로 통일해 <code>sites/&lt;슬러그&gt;/assets/</code> 안에 넣고 다시 빌드하세요.</li></ul></section><section id="sec-9"><h2>9. 게시 후 실제 주소 확인</h2><p>GitHub 저장소에 파일을 업로드하고 배포가 끝난 뒤 실제 참가자 환경에서 최종 점검합니다.</p><ul><li><strong>클릭 위치</strong>:</li><li>GitHub 저장소 메인 → <strong><code>Add file</code></strong> → <strong><code>Upload files</code></strong> → <code>dist/&lt;슬러그&gt;/</code> 안의 파일(<code>index.html</code>, <code>conference.json</code>, <code>.nojekyll</code>, <code>README.md</code>, <code>assets/</code> 폴더)을 끌어다 놓기 → 하단 <strong><code>Commit changes</code></strong> 클릭</li><li>상단 <strong><code>Actions</code></strong> 탭(또는 커밋 옆 상태 점)이 초록색 체크(<code>✓</code>)로 바뀔 때까지 대기(최대 10분)</li><li>휴대폰과 PC 시크릿 창에서 공개 주소 접속 및 포스터 인쇄본 QR 코드 카메라 스캔</li><li><strong>실제 파일명</strong>: 공개 저장소의 <code>index.html</code>, <code>conference.json</code>, <code>.nojekyll</code>, <code>assets/</code></li><li><strong>변경 예시</strong>:</li><li>이전 사진(<code>assets/old-hero.webp</code>)을 새 사진이나 활자 대체본으로 바꾼 경우: GitHub 저장소의 <code>assets/</code> 폴더로 들어가 더 이상 쓰지 않는 옛 파일 오른쪽 위 <strong><code>...</code> → <code>Delete file</code> → <code>Commit changes...</code></strong>로 잔여 파일을 삭제합니다.</li><li><strong>성공 화면</strong>: 휴대폰 카메라로 A2 포스터의 QR 코드를 비췄을 때 공개 주소로 즉시 연결되고, 카카오톡·슬랙에 주소를 붙여넣었을 때 행사명·기간·장소가 적힌 미리보기 정보가 정확히 표시됩니다.</li><li><strong>실패 시 복구법</strong>:</li><li>커밋 후 10분이 지났는데도 옛날 내용이 보이면 브라우저 캐시 때문입니다. <code>Ctrl + Shift + R</code>(Mac은 <code>Cmd + Shift + R</code>) 강제 새로고침 또는 시크릿 창으로 확인하세요.</li></ul></section><section id="sec-10"><h2>10. 배포 오류와 직전 정상본 복구</h2><p>업로드 실수로 화면이 깨지거나 404가 떴을 때 당황하지 않고 직전 정상 상태로 되돌리는 절차입니다.</p><ul><li><strong>클릭 위치</strong>: GitHub 저장소 메인 화면 파일 목록 오른쪽 위 시계 아이콘 <strong><code>Commits</code></strong>(커밋 이력) 클릭 → 문제가 생기기 직전 커밋 제목 클릭 → 우측 상단 <strong><code>Browse files</code></strong>로 정상 파일 확인 (또는 보관해 둔 직전 배포 ZIP 재업로드)</li><li><strong>실제 파일명</strong>: 공개 저장소 <code>index.html</code>, <code>conference.json</code>, <code>.nojekyll</code></li><li><strong>변경 예시 (원인별 즉시 복구)</strong>:</li><li><strong>사이트 전체가 404 Not Found</strong>: 저장소 최상위에 <code>index.html</code>이 있는지 확인(폴더째 올려 <code>dist/index.html</code>이 되었으면 최상위로 다시 업로드) 및 <code>Settings → Pages</code> 브랜치가 <code>main</code> / <code>/ (root)</code>인지 확인.</li><li><strong>내용이 빈 화면이거나 깨짐</strong>: 보관 중인 직전 정상 <code>배포용 ZIP</code> 압축을 풀어 <code>Add file → Upload files</code>로 전체 덮어쓰기 후 <strong><code>Commit changes</code></strong> 클릭.</li><li><strong>Git CLI 사용 시 직전 커밋으로 안전 되돌리기</strong>:</li></ul><pre><code>     git revert HEAD --no-edit</code></pre><ul><li><strong>성공 화면</strong>: <code>Actions</code> 배포 완료(최대 10분) 후 공개 주소가 직전 정상 화면으로 복원됩니다.</li><li><strong>실패 시 복구법</strong>:</li><li>만약 평문 개인 연락처나 비공개 문서를 실수로 공개 저장소에 올렸다면 단순 덮어쓰기만으로는 과거 <code>Commits</code> 이력에 남습니다. 즉시 <code>Settings → Danger Zone → Change repository visibility</code>에서 저장소를 비공개로 내리거나 해당 저장소를 삭제하고 깨끗한 <code>dist/&lt;슬러그&gt;/</code> 파일만으로 새 저장소를 만드세요(<code>docs/security.md</code> 참고).</li></ul></section><section id="sec-11"><h2>11. 종료·보관·다음 연도 복제</h2><p>행사가 끝난 뒤 증빙용 아카이브로 안전하게 보관하고, 다음 해 행사를 실수 없이 새로 시작하는 방법입니다.</p><ul><li><strong>클릭 위치</strong>:</li><li><strong>종료·보관</strong>: <code>conference.json</code>에서 <code>&quot;registration&quot;: { &quot;status&quot;: &quot;closed&quot; }</code> 확인 및 발표자 동의가 완료된 발표자료(<code>slides</code>), 초록집(<code>abstract_book</code>), 확정 포스터(<code>published_poster</code>)만 추가 빌드해 게시 유지(연구재단 등 결과보고 증빙 주소 보존)</li><li><strong>다음 연도 복제</strong>: 보관해 둔 <strong>내부 원본 폴더(<code>sites/ntc2027/</code>)</strong>를 새 연도 이름으로 복제한 뒤 옛 연도 고유값을 초기화</li><li><strong>실제 파일명</strong>: <code>sites/ntc2028/conference.json</code></li><li><strong>변경 예시</strong>:</li></ul><pre><code>  python3 scripts/new_site.py ntc2028 --from sites/ntc2027</code></pre><p>복제 직후 <code>sites/ntc2028/conference.json</code>에서 반드시 초기화·교체할 5가지 항목:</p><ul><li><code>&quot;slug&quot;: &quot;ntc2028&quot;</code> 및 <code>&quot;site_url&quot;: &quot;https://&lt;계정&gt;.github.io/ntc2028/&quot;</code></li><li><code>&quot;title&quot;</code>, <code>&quot;dates&quot;</code>, <code>&quot;venue&quot;</code>, <code>&quot;updated&quot;</code></li><li><code>&quot;registration.form_url&quot;</code> 또는 <code>&quot;registration.endpoint&quot;</code> (작년 신청 시트로 접수가 섞이지 않도록 일단 <code>&quot;&quot;</code>로 비움!)</li><li><code>&quot;participants&quot;: []</code> 및 <code>&quot;poster.qr_verified_hash&quot;: &quot;&quot;</code></li><li><code>&quot;notices&quot;: []</code>, <code>&quot;speakers&quot;: []</code>, <code>&quot;program&quot;: []</code></li><li><strong>성공 화면</strong>: 작년 홈페이지(<code>.../ntc2027/</code>)는 종료 안내와 함께 기록 아카이브로 그대로 유지되고, 새 연도 홈페이지(<code>.../ntc2028/</code>)는 별도 저장소에서 작년 참가자·작년 신청 링크 혼입 없이 깨끗하게 시작됩니다.</li><li><strong>실패 시 복구법</strong>:</li><li>작년 저장소에 새 연도 파일을 덮어쓰면 작년 증빙 주소가 사라집니다. 매년 새 저장소(<code>ntc2028</code>)를 새로 만들고 작년 저장소는 읽기 전용으로 남겨 두세요.</li></ul></section><section id="sec-12"><h2>12. 운영 점검표 및 인수인계 대장</h2><h3>복사해서 쓰는 내부 운영대장</h3><p>아래 표는 공개 저장소가 아닌 학과·연구실 내부 업무 폴더에 원본 <code>conference.json</code>과 함께 보관하세요.</p><table><tr><th>항목</th><th>기록 내용 예시</th></tr><tr><td>행사명 / 슬러그</td><td>정기 정수론 학회 2027 (<code>ntc2027</code>)</td></tr><tr><td>공개 홈페이지 주소</td><td><code>https://&lt;계정&gt;.github.io/NTC2027/</code></td></tr><tr><td>GitHub 저장소 / 관리 계정</td><td><code>https://github.com/&lt;계정&gt;/NTC2027</code> (담당자 인수인계 확인)</td></tr><tr><td>내부 원본 보관 위치</td><td>학과 공유 드라이브 <code>2027_정수론학회/internal/conference.json</code></td></tr><tr><td>등록 응답 시트 / Apps Script</td><td>구글 시트 문서 이름 및 소유 공용 계정</td></tr><tr><td>대표 사진 권리 상태</td><td><code>review_pending</code>(로컬 검토용, 공개본은 활자 대체본 게시) 또는 <code>approved</code>(허가 근거 기록)</td></tr></table><h3>게시 직전 최종 확인표</h3><ul><li>[ ] <code>python3 scripts/validate.py</code> 검사 결과 <strong>오류 0건</strong>인가?</li><li>[ ] 공개 배포 폴더(<code>dist/&lt;슬러그&gt;/</code>) 안에 <code>.nojekyll</code>, <code>index.html</code>, 공개용 <code>conference.json</code>이 모두 들어 있는가?</li><li>[ ] 권리 미확인(<code>review_pending</code>) 사진이나 동의받지 않은 연사 사진이 공개 폴더에서 제외되었는가?</li><li>[ ] 등록 주소에 편집용(<code>/edit</code>) 관리자 링크가 아닌 응답자용 공개 주소가 들어갔는가?</li><li>[ ] 데스크톱(<code>1440px</code>)과 휴대폰(<code>390px</code>)에서 행사명·사전행사/본행사 시각·강의실·주소 복사·한영 전환이 정상 동작하는가?</li><li>[ ] A2 포스터 PDF의 QR 코드를 실제 카메라로 읽었을 때 <code>site_url</code>과 일치하며 사람이 읽을 주소가 함께 적혀 있는가?</li></ul></section><section id="sec-13"><h2>12. 화면 움직임 제어 · 6초 홍보 포스터 · 현장 인쇄물(현수막·배너) 운영 (v4.1)</h2><p>홈페이지·A2 포스터와 동일한 디자인 정체성(서체·강조색·창/사선 벡터 모티프)을 이어받아 첫 화면 연결 움직임, 이메일/홍보용 6초 GIF·MP4, 강연장 무대 현수막·건물 입구 환영 현수막·복도 세로 배너를 일관되게 제작하고 관리합니다.</p><h3>12-1. 화면 효과 끄기, 공개본 정지본 복구, 사진 교체 후 재검수 및 GIF 용량 줄이기</h3><ul><li><strong>클릭 위치</strong>: 웹 편집기 <strong>3. 샘플 디자인 선택</strong>(또는 전체 편집 <strong>디자인</strong> 탭) → <strong>편집 디자인 3.0 구성 선택</strong> 상자 하단 <strong>첫 화면 연결 움직임</strong>에서 <strong>움직임 없음 (정지본 비교)</strong> 클릭 → 우측 상단 <strong>배포용 ZIP 받기</strong> 클릭. (방문자가 직접 화면 상단 메뉴의 <strong>움직임 끄기</strong> 버튼을 누르거나 운영체제 접근성 설정에서 <code>동작 줄이기</code>를 켜면 운영자 설정과 무관하게 즉시 정지 상태로 표시됩니다.)</li><li><strong>실제 파일명</strong>: <code>conference.json</code> (<code>motion.mode</code>), <code>dist/ntc2027/index.html</code>, <code>dist/ntc2027/motion/motion-ntc2027-ko-typo-600x750-email.gif</code></li><li><strong>변경 예시 (정지본 복구 및 로컬 CLI 모션 포스터 재생성)</strong>:</li></ul><pre><code>  &quot;motion&quot;: {
+    &quot;version&quot;: 1,
+    &quot;mode&quot;: &quot;off&quot;,
+    &quot;fallback&quot;: &quot;static&quot;
+  }</code></pre><pre><code>  python3 scripts/make_motion_poster.py sites/example-2027 --out dist/example-2027-motion --lang ko --photo-mode typographic</code></pre><ul><li><strong>사진 교체 후 재검수 및 GIF 용량 줄이기</strong>: 대표 사진이나 일정·강의실을 바꾼 뒤에는 웹·A2 포스터·공유 이미지(<code>og-image.png</code>)·6초 GIF·MP4를 모두 다시 생성해 첫 프레임(0초)과 마지막 프레임(6초)에 이전 날짜나 옛 호실이 한 프레임이라도 남지 않았는지 확인합니다. 이메일용 GIF는 <code>600×750</code> 기준 3MB 이내로 자동 최적화되며, 사진 디테일이 많아 용량을 더 줄여야 할 때는 <code>--photo-mode typographic</code>(순수 활자·벡터 모티프판, 약 0.16MB)을 사용하거나 정지 포스터 PNG와 영상 링크로 대체합니다.</li><li><strong>성공 화면</strong>: 미리보기 상단 메뉴에서 움직임이 즉시 멈추고 첫 페인트부터 제목·일시·장소가 100% 선명하게 고정되며, GIF 파일을 열었을 때 1회 재생 후 마지막 완성 포스터 장면에서 멈춥니다.</li></ul><h3>12-2. 현장 인쇄물(무대 현수막 · 입구 환영 현수막 · 복도 세로 배너) 교정본 제작 및 발주 사고 방지</h3><ul><li><strong>클릭 위치</strong>: 웹 편집기 <strong>4. 결과물·배포</strong> 하단 <strong>현장 인쇄물 바로 만들기</strong>(또는 전체 편집 <strong>⑩ 현장 인쇄물</strong> 탭) → <code>1. 설치 장소 및 매체</code>(무대 / 입구 / 복도 등록처 / 복도 강연장) 선택 → 실측 전이면 <code>2. 완성 폭·높이 실측 여부</code>에서 <strong>모름 (시험용 예시 치수로 교정본 먼저 만들기)</strong> 선택, 실측 후에는 <strong>실측 치수 직접 입력</strong>에서 <code>600cm</code>, <code>90cm</code> 또는 <code>6m</code>, <code>0.9m</code> 입력 → <strong>교정본 만들기 · 사전검증 실행</strong> 클릭.</li><li><strong>실제 파일명</strong>:</li><li>교정본(검토 전용 · 공개 웹 폴더 외부에 분리 보관): <code>stage-01_front_6000x900mm_scale-1-10_r02_PROOF.pdf</code>, <code>entrance-01_front_4000x900mm_scale-1-10_r02_PROOF.pdf</code>, <code>corridor-reg-01_front_600x1800mm_scale-1-5_r02_PROOF.pdf</code>, <code>corridor-hall-01_front_600x1800mm_scale-1-5_r02_PROOF.pdf</code></li><li>치수·가림 안내도: <code>guides/stage-01_occlusion_dimension_GUIDE.png</code></li><li>실측·업체 규격·4종 승인 완료 시에만 별도 생성되는 발주 원고: <code>production/stage-01_front_6000x900mm_scale-1-10_r03_PRODUCTION.pdf</code> 및 <code>production/VENDOR_ORDER_SHEET.md</code></li><li><strong>실측값 입력 및 CLI 실행 예시 (zsh 호환)</strong>:</li></ul><pre><code>  python3 scripts/make_signage.py sites/example-2027 --out dist/example-2027-onsite-signage --rev 1</code></pre><ul><li><strong>교정본에서 반드시 확인할 5가지</strong>:</li><li><strong>무대 현수막</strong>: 연단(약 1.18m)과 단체사진 서 있는 참석자 머리선, 우측 보조 빔스크린 가림 영역 위로 공식 행사명과 연도(<code>2027</code>)가 온전히 남는지, 중앙 세로(4:5) 단체사진 크롭 시 연도가 잘리지 않는지 확인합니다.</li><li><strong>건물 입구 환영 현수막</strong>: <code>&#x27;환영합니다&#x27;</code>가 공식 행사명보다 작게 억제되어 있고, 실제 찾아갈 건물·층·호실(<code>129동 101호</code>)과 등록처 위치가 명확히 분리되어 있는지 확인합니다.</li><li><strong>복도 세로 안내 배너</strong>: 등록처 안내 배너와 강연장 안내 배너의 고유 번호·화살표 방향이 실제 담당자가 서서 보는 방향과 일치하는지(양면 배너의 앞·뒷면 화살표를 임의로 자동 반전하지 않음), 하단 거치대 가림 구간(약 240mm)이 비어 있는지 확인합니다.</li><li><strong>축척·도련·유효 해상도 삼중 대조</strong>: 예컨대 완성 크기 <code>6000×900mm</code>, 업체 축척 <code>1:10</code>, 사방 도련 <code>30mm</code>일 때 문서 완성선(<code>TrimBox</code>)이 <code>600×90mm</code>, 도련 포함 크기(<code>MediaBox</code>)가 <code>606×96mm</code>인지 대조합니다. <code>2048px</code> 사진을 <code>6000mm</code> 전폭으로 쓰면 약 <code>8.7 PPI</code>에 불과하므로 억지 업스케일 대신 공통 원근 창·사선 벡터 모티프를 사용합니다.</li><li><strong>시거리 축소 인쇄 시험</strong>: <code>6m</code> 폭 현수막을 <code>12m</code> 거리에서 읽는 시야각은 폭 <code>30cm</code> 축소 인쇄본을 약 <code>60cm</code> 거리에서 보는 조건과 대응합니다(인쇄 대화상자에서 <code>페이지에 맞춤</code>을 끄고 자로 폭을 확인합니다).</li><li><strong>강의실·규격 수정 후 재승인 및 잘못된 구버전 회수 절차</strong>:</li><li>행사명, 날짜, 강의실(예: <code>101호</code> → <code>201호</code>), 로고, 치수, 화살표 방향 중 하나라도 바뀌면 이전 승인 해시(<code>approvedHash</code>)가 <strong>자동으로 무효화</strong>되며 <code>production/</code> 발주 폴더에서 구버전이 즉시 제외됩니다.</li><li>담당자는 ① 기존에 공유 폴더나 메일 초안에 넣어 둔 구버전 PDF 파일명에 <code>폐기_발주금지_</code> 접두어를 붙여 격리하고, ② 이미 인쇄소에 전달했거나 출력이 끝난 품목은 경고창의 <code>[재출력 확인 필요]</code> 알림에 따라 재출력 또는 현장 수정 스티커 부착 여부를 결정한 뒤(웹페이지 수정만으로 현장 안내 변경이 완료된 것으로 간주하지 않음), ③ 최신 교정본(<code>r02</code>, <code>r03</code> 등 수정 번호 증가)을 다시 검수해 <code>approvedHash</code>를 갱신 승인합니다.</li><li><strong>다음 해 행사 복제 주의</strong>: 다음 연도 행사를 복제할 때 디자인 계열과 모티프는 이어받을 수 있으나, 현장 실측값(<code>sizeSource</code>)·복도 화살표 방향(<code>direction</code>)·현장 게시 허가·업체 승인 상태(<code>approval</code>)는 자동 승계되지 않고 모두 초기화(<code>example</code> / <code>false</code>)됩니다.</li></ul><h3>12-3. 제작 업체 사양 확인용 표준 문의 문안 (복사용)</h3><blockquote><p>학회 현수막 제작을 준비하고 있습니다. 첨부 예정인 설치 위치별 완성 크기와 수량을 기준으로 권장 소재, 후가공 방식, 실제 인쇄 가능 영역, 사방 여백과 도련, 원고 축척, 최소 해상도와 선 굵기, 색상 프로파일, 글꼴 처리, 파일 형식, 교정 방법을 알려 주십시오. 가능하면 해당 규격의 원고 틀도 부탁드립니다. 현재는 제작 사양 확인 단계이며 발주 확정은 별도로 안내드리겠습니다.</p></blockquote></section><section id="sec-14"><h2>13. 사진 없이 주제 일러스트로 시작·교체·복원·무과금 재출력 (v4.2)</h2><p>실사진이 없거나 장소 사진이 학회 주제를 설명하지 못할 때, 학회 제목·개최 취지·세션/부 제목·발표 초록의 핵심 사물과 관계를 분석해 <strong>순수 편집 가능 벡터(SVG) 대표 일러스트</strong>와 <strong>세션 ID 귀속 맞춤형 픽토그램(24×24 표준판 + 16px 뭉침 방지 전용판)</strong>을 비용 없이(<code>$0.00</code>) 생성·관리합니다.</p><h3>13-1. 사진 없이 시작하기</h3><ul><li><strong>클릭 위치</strong>: 웹 편집기 <strong>3. 디자인 선택 → 편집 디자인 3.0 구성 선택 → v4.2 시각 제작 방식</strong>에서 <strong>사진 없이 주제 그림 제작</strong> 클릭 (세부 시간표에서 주제 세션 구분 행은 <code>구분</code>을 <strong>주제 세션 표제 (픽토그램 자동 연결)</strong> 또는 <strong>부(Part) 표제</strong>로 선택).</li><li><strong>실제 파일명</strong>: <code>conference.json</code> (<code>editorial_design.visual_mode</code>), <code>assets/illustrations/hero-topic.svg</code>, <code>assets/illustrations/picto-*.svg</code>, <code>assets/illustrations/illustration_manifest.json</code></li><li><strong>변경 예시 (사진 폴더와 API 키 없이 즉시 제작)</strong>:</li></ul><pre><code>  &quot;web_style&quot;: &quot;editorial&quot;,
+  &quot;hero&quot;: { &quot;image&quot;: &quot;&quot; },
+  &quot;editorial_design&quot;: {
+    &quot;visual_mode&quot;: &quot;illustration&quot;,
+    &quot;composition&quot;: &quot;illustrated-plate&quot;,
+    &quot;session_pictograms&quot;: true
+  }</code></pre><pre><code>  python3 scripts/topic_illustration.py sites/example-2027 --mode build
+  python3 scripts/build.py sites/example-2027 --deploy dist/example-2027</code></pre><ul><li><strong>성공 화면</strong>: 사진 폴더가 있어도 래스터 사진을 불러오지 않으며, 빈 이미지 상자나 무관한 대학 사진 없이 학회 주제에 맞춘 순수 벡터 대표 도판과 주제 세션별 픽토그램(개회·휴식·식사·폐회 제외)이 홈페이지·A2 포스터·무대 현수막·6초 GIF/MP4에 일관되게 반영됩니다.</li><li><strong>실패 시 복구법</strong>:</li><li>대표 그림과 세션 표식을 모두 생략한 순수 텍스트 조판이 필요하면 <strong>활자 중심</strong>(<code>&quot;visual_mode&quot;: &quot;typographic&quot;</code>)을 선택해 즉시 전환합니다.</li></ul><h3>13-2. 그림 한 개만 교체하기 (외부 제작 SVG 가져오기 및 단일 재생성)</h3><ul><li><strong>클릭 위치</strong>: 웹 편집기 <strong>3. 디자인 선택 → v4.2 시각 제작 방식</strong>에서 <strong>내 SVG 파일로 교체</strong> 클릭(또는 <strong>한국어 생성 문안 복사 ($0.00)</strong>로 개인정보가 제거된 문안을 복사해 외부 도구에서 벡터 제작 후 업로드, 특정 항목만 다시 그릴 때는 <strong>대표 그림만 다시 만들기 ($0.00)</strong> 클릭).</li><li><strong>실제 파일명</strong>: <code>assets/illustrations/hero-topic.svg</code> 또는 <code>assets/illustrations/picto-세션ID-24.svg</code>, <code>assets/illustrations/safe-zone-guide.svg</code></li><li><strong>변경 예시 (특정 세션 픽토그램 1개만 교체 또는 재생성)</strong>:</li></ul><pre><code>  python3 scripts/topic_illustration.py sites/example-2027 --mode replace --target hero --file custom-hero.svg
+  python3 scripts/topic_illustration.py sites/example-2027 --mode regenerate-one --target session:sess-01</code></pre><ul><li><strong>성공 화면</strong>: 지정한 그림 1개만 살균 검증(<code>&lt;script&gt;</code>, <code>on*</code> 이벤트, 원격 주소, 비트맵 <code>&lt;image&gt;</code> 위장 차단)과 제목 안전 영역 가이드를 거쳐 교체되며, 나머지 고정된 대표 그림과 다른 세션 픽토그램의 SHA-256 해시는 그대로 유지됩니다.</li><li><strong>실패 시 복구법</strong>:</li><li>가져온 SVG 안에 비트맵(<code>&lt;image&gt;</code>)이 들어 있으면 순수 벡터 원본 보호를 위해 교체가 거부됩니다. 벡터 경로(<code>&lt;path&gt;</code>, <code>&lt;circle&gt;</code> 등)로 저장한 SVG를 다시 지정하세요.</li></ul><h3>13-3. 승인본 복원하기</h3><ul><li><strong>클릭 위치</strong>: 웹 편집기 <strong>3. 디자인 선택 → v4.2 시각 제작 방식 → 이전 버전 복원</strong> 클릭.</li><li><strong>실제 파일명</strong>: <code>conference.json</code> (<code>_illustration_ledger.assets</code>), <code>assets/illustrations/hero-topic.svg</code></li><li><strong>변경 예시 (직전 승인 원본 즉시 복원)</strong>:</li></ul><pre><code>  python3 scripts/topic_illustration.py sites/example-2027 --mode restore --target hero
+  python3 scripts/build.py sites/example-2027 --deploy dist/example-2027</code></pre><ul><li><strong>성공 화면</strong>: 교체하거나 다시 만든 그림이 마음에 들지 않을 때 보관된 직전 승인 SVG와 원래 해시로 즉시 되돌아가며, 작업 중 파일이 실수로 삭제되어도 승인 백업본에서 자동 복구됩니다.</li><li><strong>실패 시 복구법</strong>:</li><li>복원 이력이 비어 있을 때는 <code>git checkout -- sites/example-2027/conference.json</code>으로 커밋된 승인 원고를 되돌린 뒤 다시 빌드합니다.</li></ul><h3>13-4. 비용 없이 재출력하기 ($0.00 무과금 문구·시간 수정 및 전 매체 재출력)</h3><ul><li><strong>클릭 위치</strong>: 웹 편집기 <strong>2. 일정·연사</strong>에서 연사명·발표 시각·강의실을 수정한 뒤 <strong>4. 결과물·배포</strong>에서 <strong>배포용 ZIP 받기</strong>, <strong>인쇄용 포스터 만들기</strong>, <strong>현장 인쇄물 바로 만들기</strong> 클릭.</li><li><strong>실제 파일명</strong>: <code>dist/example-2027/index.html</code>, <code>poster-A2.pdf</code>, <code>stage-01_front_6000x900mm_scale-1-10_r01_PROOF.pdf</code>, <code>motion-example-2027-ko-typo-600x750-email.gif</code></li><li><strong>변경 예시 (유료 API 호출 0회로 전 매체 일괄 재출력)</strong>:</li></ul><pre><code>  python3 scripts/build.py sites/example-2027 --deploy dist/example-2027
+  python3 scripts/make_poster.py sites/example-2027 --layout editorial --size A2 --lang both
+  python3 scripts/make_signage.py sites/example-2027 --out dist/example-2027-signage --rev 1
+  python3 scripts/make_motion_poster.py sites/example-2027 --out dist/example-2027-motion --lang ko --photo-mode typographic</code></pre><ul><li><strong>성공 화면</strong>: 연사명이나 발표 시각을 고쳐도 승인·고정된 SVG 원화는 단 1바이트도 다시 생성되지 않고(해시 불변, API 호출 <code>0회</code>, 비용 <code>$0.00</code>), 홈페이지·A2 포스터·무대 현수막·6초 홍보 영상/GIF의 글자만 최신 원고로 정확히 갱신됩니다.</li><li><strong>실패 시 복구법</strong>:</li><li>선택형 이미지 API 미리보기(<code>python3 scripts/topic_illustration.py sites/example-2027 --mode api-preview</code>)는 전송 예정 문안과 예산 상한만 점검하며 키가 없거나 허용하지 않으면 절대 외부로 요청을 보내지 않습니다.</li></ul></section><section id="sec-15"><h2>14. v4.3 대표 원화 생애주기 및 실제 브라우저 검수·승인 분리</h2><ul><li><strong>4종 대표 원화 방식</strong>: <code>승인 원화 사용</code>(<code>approved_original</code>), <code>새 그림 제작</code>(<code>create_new</code> — 핵심 동작·대상·도구·공간·재질·빛 추출 및 두 방향 제안), <code>직접 가져오기</code>(<code>import_custom</code>), <code>활자 중심</code>(<code>typographic</code>).</li><li><strong>단순 SVG 대표 그림 대체 폐기</strong>: 이미지 모델이 없거나 생성이 실패할 때 인물·우주·풍경을 단순 도형 SVG로 대체하지 않으며, 기존 승인 원화를 보존하거나 완성형 활자 중심 표지로 전환하고 <code>원화 미확보</code>로 기록합니다.</li><li><strong>현수막 확대 해상도 대조</strong>: <code>python3 scripts/artwork_lifecycle.py sites/&lt;slug&gt; --mode banner-dpi</code> 로 실제 크롭 화소와 인쇄소 권장 PPI를 비교하고, 미달 시 대표 선과 색면만 벡터로 재조판합니다.</li><li><strong>승인 분리 원칙</strong>: 기술 검사 통과와 별개로, 운영자(사용자)가 최종 확인하기 전까지 디자인 승인 상태는 항상 <code>대기</code>(<code>pending</code>)로 유지합니다.</li></ul></section><section id="sec-16"><h2>15. 스튜디오 ⑤ 홈페이지 공개·운영 초보자 10단계 · 버전 식별자 · 복구·인계 (2026-12 통합판)</h2><p>터미널이나 토큰 없이 웹 스튜디오의 <strong>⑤ 홈페이지 공개·운영</strong> 화면(전체 편집의 <strong>배포</strong> 탭과 동일)만 따라 행사 전용 GitHub 저장소를 만들고 실제 참가자 홈페이지를 공개·수정·복구·인수인계하는 표준 절차입니다.</p><ul><li><strong>왼쪽 4가지 작업 모드</strong>: <strong><code>처음 공개</code></strong> · <strong><code>기존 홈페이지 수정</code></strong> · <strong><code>문제 해결</code></strong> · <strong><code>행사 종료·인계</code></strong></li><li><strong>오른쪽 3가지 전환 화면</strong>: <strong><code>공개될 화면</code></strong>(실제 공개본 미리보기) · <strong><code>GitHub 따라하기</code></strong>(안내 예시 카드와 클릭 위치) · <strong><code>게시 결과</code></strong>(버전 대조·시크릿 창 점검·QR 공유)</li><li><strong>잘못된 완료 판정 방지</strong>: 주소 입력칸에 글자를 적거나 새 탭을 열었다는 사실만으로 게시 완료로 표시하지 않으며, 임시 입력값과 확정된 <code>site_url</code>을 분리합니다.</li></ul><h3>15-1. 처음 공개하는 초보자 10단계 (예시: 조직 <code>example-lab</code>, 저장소 <code>spring-2027</code>)</h3><table><tr><th>순서</th><th>스튜디오 제공 기능</th><th>GitHub 및 브라우저에서 할 일과 확인 기준</th></tr><tr><td>1. 계정 준비</td><td><code>GitHub 가입</code>, <code>로그인</code>, <code>저장소 만들기</code> 새 탭 버튼</td><td>본인 개인 계정으로 로그인·이메일 인증 후 소속 학회·부서 조직(<code>Organization</code>)의 저장소 생성·관리 권한을 확인합니다(비밀번호·토큰은 스튜디오에 입력하지 않음).</td></tr><tr><td>2. 저장소 만들기</td><td>짧은 영문 저장소 이름 제안·<code>이름 복사</code>, <code>기존 저장소 연결</code> 전환</td><td><code>New repository</code>에서 <strong>Owner</strong>를 개인이 아닌 기관 조직(<code>example-lab</code>)으로 고르고 <strong>Repository name</strong>(<code>spring-2027</code>), 공개 허용 행사만 <strong>Public</strong>, 처음이면 <strong>Add README</strong>를 켠 뒤 <strong>Create repository</strong>를 누릅니다(비공개 행사는 여기서 공개 경로를 중단).</td></tr><tr><td>3. 대상 확인</td><td><code>저장소 주소 붙여넣기</code> URL 파서 검증 및 <code>저장소 열기 / 파일 업로드 위치 / Pages 설정 / Actions 열기</code> 링크 자동 생성</td><td><code>https://github.com/example-lab/spring-2027</code> 주소를 붙여 넣어 소유자·저장소·기본 브랜치(<code>main</code>)를 확인합니다(<code>songh2/conference-site</code> 도구 저장소나 다른 행사 저장소 덮어쓰기 자동 차단).</td></tr><tr><td>4. 공개 주소와 파일 준비</td><td>관리 주소(<code>github.com</code>)와 참가자용 예상 공개 주소(<code>https://example-lab.github.io/spring-2027/</code>, 대표 저장소 <code>&lt;owner&gt;.github.io</code>는 루트 주소, 기존 사용자 도메인 보존) 분리 표시</td><td><code>공개될 화면</code>에서 공개 승인되지 않은 후보 이미지가 제외되었는지, 행사명·연락처가 맞는지 확인하고 <strong><code>홈페이지 게시용 ZIP 받기</code></strong>를 누릅니다(공개 저장소에 올리는 즉시 Pages 설정 전에도 타인이 파일을 볼 수 있으므로 내부 인계용 ZIP은 절대 올리지 마세요).</td></tr><tr><td>5. 압축 풀기</td><td>Mac(<code>Finder 더블클릭</code> / 숨김 파일 <code>Command+Shift+.</code>) · Windows(<code>우클릭 → 모두 추출</code> / <code>보기 → 숨긴 항목</code>) 안내 전환 및 <code>압축을 푼 폴더 검사</code></td><td>압축을 푼 폴더를 열었을 때 최상위에 <code>index.html</code>, <code>conference.json</code>, <code>.nojekyll</code>, <code>README.md</code>, <code>assets/</code>가 바로 보여야 합니다(ZIP 파일 자체나 바깥 상위 폴더째 올리지 않음).</td></tr><tr><td>6. 파일 올리기</td><td><code>파일 업로드 위치 열기</code>, <code>커밋 문구 복사</code>, 파일당 <code>25 MiB</code> 초과·한 번에 <code>100개</code> 초과 자동 구분 점검</td><td>GitHub 저장소 <code>Add file → Upload files</code>(빈 저장소는 <code>uploading an existing file</code>)에 폴더 안 파일과 <code>assets</code> 폴더를 함께 끌어넣고 <strong><code>Commit changes</code></strong>를 누릅니다(<code>100개</code> 초과 시 상대경로를 유지해 묶음별 분할 업로드 안내 제공, <code>.nojekyll</code> 누락 시 <code>Add file → Create new file</code>로 복구).</td></tr><tr><td>7. 홈페이지 켜기</td><td><code>이 행사 Pages 설정 열기</code> 및 선택값 안내</td><td><code>Settings → Pages → Build and deployment → Source</code>에서 <strong><code>Deploy from a branch</code></strong>, 업로드 브랜치(<strong><code>main</code></strong>)와 <strong><code>/(root)</code></strong>를 고르고 <strong><code>Save</code></strong>를 누릅니다(기존 Actions 배포나 <code>/docs</code> 방식 저장소는 임의 변경 금지).</td></tr><tr><td>8. 배포 확인</td><td><code>배포 기록(Actions) 열기</code>, <code>공개 주소 붙여넣기</code>, <code>게시된 사이트 열기</code></td><td><code>Actions</code>에서 최신 Pages 작업 완료를 확인하고(반영에 최대 10분 소요 가능) <code>Settings → Pages → Visit site</code>로 열린 실제 주소를 복사해 스튜디오에 붙여 넣습니다.</td></tr><tr><td>9. 참가자 화면 확인</td><td>공개 버전 식별자(<code>conf-site-version</code>, 예: <code>v1-0bc442f294</code>) 일치 대조(CORS 차단 시 화면 하단 버전 직접 대조 경로 제공)와 사람 점검표 분리</td><td>시크릿(로그아웃) 창과 휴대폰에서 행사명·날짜·장소·세션·이미지·PDF·신청 링크·한영 전환을 직접 확인합니다(실제 참가 신청 전송 금지). 확인 상태는 <code>준비 중 / 업로드 사용자 확인 / 배포 대기 / 실제 접속 확인 / 최신 버전 확인 / 사용자 점검 완료 / 재배포 필요 / 확인 불가</code> 8단계로 구분됩니다.</td></tr><tr><td>10. 공유 및 보관</td><td><code>참가자용 주소 복사</code>, <code>QR 확인·저장</code>, <code>공지 문구 복사</code>, <code>관리 화면 열기</code>, <code>수정용 백업 받기</code></td><td>휴대폰 카메라로 QR을 스캔해 같은 행사가 열리는지 확인한 뒤 참가자용 공개 주소만 공유합니다(실제 주소가 달라졌다면 <code>site_url</code>을 갱신하고 홈페이지·포스터·QR을 다시 생성해 재배포).</td></tr></table><h3>15-2. 기존 홈페이지 수정(301호 → 302호 실습) · 잔여 파일 정리 · 장애 복구 · 종료·인수인계</h3><ul><li><strong>기존 홈페이지 수정 실습 (<code>301호 → 302호</code>)</strong>:</li><li>보관해 둔 내부 원본(<code>internal/conference.json</code>)을 불러오고 현재 공개본은 <code>GitHub Code → Download ZIP</code>으로 백업합니다.</li><li>강의실을 <code>301호</code>에서 <code>302호</code>로 수정하면 스튜디오가 <strong><code>공개된 이전 버전</code></strong>과 <strong><code>수정 중인 새 버전</code></strong>을 구분해 <strong><code>재배포 필요</code></strong> 상태로 전환합니다.</li><li>새 게시용 ZIP을 받아 같은 저장소·같은 경로에 업로드하면(이미 켜진 Pages는 다시 설정할 필요 없음) 새 버전 식별자로 갱신됩니다.</li><li><strong>교체 후 남은 파일 정리 (<code>compute_removed_github_files</code>)</strong>:</li><li>대표 이미지 A를 B로 교체해 덮어쓰기 업로드만 하면 저장소 <code>assets/</code> 안에 예전 A 파일이 남습니다. 스튜디오가 분리해 주는 <strong>삭제 후보(<code>assets/...</code>)</strong>만 복구본 확인 후 삭제하고, <code>CNAME</code>·<code>.nojekyll</code>·소유 불명확 파일은 보호합니다.</li><li><strong>6대 증상별 즉시 해결표 (<code>문제 해결</code> 탭)</strong>:</li><li><code>Settings 또는 Pages가 보이지 않음</code> (권한·조직 정책 확인, 임의 Public 전환 금지) · <code>브랜치가 없음</code> (첫 커밋 여부 확인) · <code>404 또는 README만 보임</code> (최상위 <code>index.html</code>·폴더 중첩·브랜치 대조) · <code>사진·자료만 깨짐</code> (<code>assets/</code> 상대경로·대소문자·공개 승인 확인) · <code>예전 내용이 보임</code> (버전 번호 대조 후 시크릿 창 재확인) · <code>등록이 작동하지 않음</code> (정적 사이트 공개와 외부 설문/Apps Script 접수 연동 별도 점검).</li><li>민감자료가 잘못 올라갔다면 Pages 중단만으로 저장소나 과거 커밋 기록에서 사라지지 않으므로 즉시 공개 중단·공유 중지·비밀키 폐기/교체·커밋 이력 정리를 수행합니다.</li><li><strong>행사 종료(<code>Unpublish site</code>)와 담당자 인수인계 카드</strong>:</li><li>종료 후 <strong><code>자료 보존</code></strong> / <strong><code>신청 종료 및 자료 공개</code></strong> / <strong><code>홈페이지 게시 중단</code></strong>(<code>Settings → Pages → 게시 주소 옆 메뉴(⋯) → Unpublish site</code>, 저장소 삭제와 다르며 후속 푸시 시 재게시될 수 있음)을 구분합니다.</li><li><strong>인수인계 카드</strong>에는 행사명, 공개·관리 주소, 소유자(조직), 담당 역할, 브랜치·폴더, 마지막 확인 버전·시각, 비공개 백업 위치만 기록하며 <strong>비밀번호·API 키·세션·토큰은 절대 저장하지 않습니다</strong>. 후임자는 본인 계정 권한으로 저장소에 접근하고 본인 FactChat 키를 새로 연결합니다.</li></ul></section></main></body>
 </html>

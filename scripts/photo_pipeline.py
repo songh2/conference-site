@@ -170,6 +170,9 @@ for _sid, _sname, _sw, _sh, _shash in CATALOG_18:
             "snu_specific": True,
         }
 
+BROCHURE_B8_IDS = ("B01", "B02", "B03", "B05", "B06", "B07", "B08", "B09")
+BROCHURE_B8_MANIFEST = [row for row in CATALOG_18 if row[0] in BROCHURE_B8_IDS]
+
 KNOWN_BY_HASH = {row[4]: row for row in CATALOG_18}
 KNOWN_BY_ID = {row[0]: row for row in CATALOG_18}
 STEM_TO_BROCHURE_ID = {
@@ -447,16 +450,29 @@ def filter_data_for_public_deploy(raw_data, allow_pending_preview=False):
     excluded = set(gov["excluded_public_refs"])
     notes = list(gov["warnings"])
 
+    ed = out.get("editorial_design") if isinstance(out.get("editorial_design"), dict) else {}
+    rights_map = {}
+    for kn in ("photo_rights", "_asset_rights"):
+        if isinstance(out.get(kn), dict):
+            rights_map.update(out[kn])
+
+    # AI 생성 후보나 외부 가져오기 원화도 '공개 승인(public_approved)' 전에는 공개 배포본에서 제외하고 활자 대체본으로 전환
+    am = out.get("artwork_manifest") if isinstance(out.get("artwork_manifest"), dict) else {}
+    am_mode = str(ed.get("artwork_mode") or am.get("artwork_mode") or "").strip()
+    am_state = str(am.get("lifecycle_state") or "").strip()
+    am_is_mock = bool(am.get("is_mock")) and not bool(am.get("_test_only_allow_mock_public"))
+    am_unapproved = bool(
+        am_is_mock
+        or (
+            (am_mode in ("create_new", "import_custom") or am_state in ("candidate", "review_pending", "draft"))
+            and not bool(am.get("public_approved"))
+        )
+    )
+
     hero = out.get("hero")
     if isinstance(hero, dict):
         h_img = str(hero.get("image") or "").strip()
-        # hero.image 가 권리 대장에 아예 없더라도 editorial_design.require_explicit_photo_approval 이 켜져 있으면 보류 처리
-        ed = out.get("editorial_design") if isinstance(out.get("editorial_design"), dict) else {}
-        rights_map = {}
-        for kn in ("photo_rights", "_asset_rights"):
-            if isinstance(out.get(kn), dict):
-                rights_map.update(out[kn])
-        if h_img and (h_img in excluded or (ed.get("require_photo_clearance") and h_img not in rights_map)):
+        if h_img and (h_img in excluded or am_unapproved or (ed.get("require_photo_clearance") and h_img not in rights_map)):
             hero["image"] = ""
             hero.pop("sources", None)
             hero["credit"] = {"ko": "", "en": ""}
@@ -464,11 +480,25 @@ def filter_data_for_public_deploy(raw_data, allow_pending_preview=False):
                 out["editorial_design"] = {}
             out["editorial_design"]["active_fallback"] = "monograph-ledger"
             out["editorial_design"].pop("responsive_picture", None)
-            if not any(h_img in n for n in notes):
+            out["editorial_design"].pop("asset_id", None)
+            if am_is_mock:
+                notes.append(f"[공개 배포 모의 생성물 제외] '{h_img}'는 실제 이미지가 아닌 모의 생성 시안이므로 공개 배포본에서 제외하고 활자 대체 표지를 적용했습니다.")
+            elif am_unapproved and not any("AI" in n or "후보" in n for n in notes):
+                notes.append(f"[공개 배포 원화 보류] '{h_img}'는 아직 공개 승인 전인 후보 시안이므로 공개 배포본에서 제외하고 활자 대체 표지를 적용했습니다.")
+            elif not any(h_img in n for n in notes):
                 notes.append(f"[공개 배포 사진 보류] '{h_img}'의 공개 재게시 권리가 확정되지 않아 배포본에서 제외하고 활자 대체 표지를 적용했습니다.")
 
+    if am_unapproved and isinstance(out.get("artwork_manifest"), dict):
+        out.pop("artwork_manifest", None)
+        if not isinstance(out.get("editorial_design"), dict):
+            out["editorial_design"] = {}
+        out["editorial_design"]["active_fallback"] = "monograph-ledger"
+
+    if str(out.get("og_image") or "").strip() in excluded or (am_unapproved and out.get("og_image")):
+        out["og_image"] = ""
+
     poster = out.get("poster")
-    if isinstance(poster, dict) and str(poster.get("image") or "").strip() in excluded:
+    if isinstance(poster, dict) and (str(poster.get("image") or "").strip() in excluded or am_unapproved):
         poster["image"] = ""
 
     # 공개 conference.json 에는 내부 권리 증빙 메모나 로컬 경로를 남기지 않음
