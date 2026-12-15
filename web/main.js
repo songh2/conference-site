@@ -3,6 +3,11 @@ import { TABS, WIZARD_STEPS, WEB_STYLES, NEW_WEB_STYLES, LEGACY_WEB_SAMPLE_IDS, 
 import { renderFields, getPath, setPath, makeAutoSlug, makeAutoSpeakerId, h } from './form.js';
 import { renderPasteHelper, explainCheckItem, findAssetOwnerPath } from './paste.js';
 import { renderPrepChecklist, renderSheetGuide, renderDeployGuide } from './guide.js';
+import {
+  EVENT_TYPES_7, EVENT_TYPE_BY_ID, isUserManuscriptBlank,
+  detectManuscriptConflicts, resolveEditorialFromModifiers, buildEffectivePreviewData,
+} from './event_types.js';
+import { PRESET_HTML_CACHE } from './presets_cache.js';
 
 const ICON_ALERT = '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>';
 const ICON_KEY = '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3m-3 3 3 3m-5.5-.5 2.5 2.5"/></svg>';
@@ -11,31 +16,130 @@ import * as AI from './ai.js';
 import * as D from './design.js';
 
 const DRAFT_KEY = 'conf-builder:draft';
+const STUDIO_META_KEY = 'conf-builder:studio-meta';
 const REPO = 'https://github.com/songh2/conference-site';
 const MODE_KEY = 'conf-builder:mode';
 const SPLIT_KEY = 'conf-builder:split';
+const PC_DESIGN_WIDTH = 1280;
 const TAB_SESSION_ID = 'tab-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
 const ICON_CHECK_ORB = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+
 const state = {
   data: null, mode: 'wizard', tab: 'wiz-basic', previewHash: '#home',
   openSet: new Set(), themes: [], check: null, savedAt: null, draftRev: 0,
   externalConflict: false, aiResult: null, device: 'pc', split: 'even', navFilter: '',
   autoRecommend: false, recInfo: null, designUndo: null,
-  previewSeq: 0, miniSeq: 0, lastZipAudit: null, zipAuditLoading: false,
+  undoStack: [], redoStack: [], savedCheckpoint: null, comparingBefore: false,
+  previewSeq: 0, changeSeq: 0, renderedSeq: 0, miniSeq: 0,
+  isComposing: false, previewCoalesceTimer: null, userScrolledPreview: false, iframeObserved: { scrollY: 0, lang: 'ko', activeDay: '', openIds: [], h1: '' },
+  previewLang: 'ko', previewBuildMode: 'draft', fullscreenPreview: false, pinTopPreview: false,
+  publicClearanceNotes: [], liveSampleCache: new Map(), lastPerfLog: [],
+  studio: {
+    eventType: 'solo-single',
+    modifiers: { speaker_scale: 'solo', day_scale: 'single-talk', small_scale: false, international: false },
+    previewSampleMode: 'sample',
+    showQuickDrawer: false,
+    hadExistingDraftOnBoot: false,
+  },
+  lastZipAudit: null, zipAuditLoading: false,
   baselinePublicAssets: [], showImageFinder: false, commonsResults: null, commonsLoading: false,
 };
+// Expose read-only diagnostics hook for automated browser verification in Phase 5
+window.__confStudioDiag = () => ({
+  changeSeq: state.changeSeq,
+  renderedSeq: state.renderedSeq,
+  eventType: state.studio.eventType,
+  modifiers: state.studio.modifiers,
+  previewSampleMode: state.studio.previewSampleMode,
+  previewBuildMode: state.previewBuildMode,
+  device: state.device,
+  previewLang: state.previewLang,
+  engineReady: E.isReady(),
+  perfLog: state.lastPerfLog.slice(-60),
+  hasVirtualSampleInData: Boolean(state.data && state.data._virtual_sample), iframeH1: state.iframeObserved.h1, iframeLang: state.iframeObserved.lang, iframeScrollY: state.iframeObserved.scrollY,
+});
+
 const $ = (sel) => document.querySelector(sel);
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const tl = (o) => (o && typeof o === 'object' ? (o.ko || o.en || '') : (o || ''));
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
-const HUMANITIES_CUES = [
-  '심포지엄', '인문', '사회', '도시', '기억', '역사', '문학', '철학',
-  '예술', '문화', '언어', '공동', '학술지', '비평', '고전', '아카이브',
-  '법학', '교육', '심리', '종교', '인류', '미학',
-  'symposium', 'humanities', 'history', 'literature', 'philosophy',
-  'culture', 'urban', 'memory', 'archive', 'joint', 'monograph', 'society',
-];
+function cloneJson(v) {
+  return v === undefined ? undefined : JSON.parse(JSON.stringify(v));
+}
+
+function captureDesignSnapshot(label = '시안') {
+  const d = state.data || {};
+  return {
+    label,
+    at: Date.now(),
+    autoRecommend: state.autoRecommend,
+    eventType: state.studio.eventType,
+    modifiers: cloneJson(state.studio.modifiers),
+    hasWebStyle: Object.prototype.hasOwnProperty.call(d, 'web_style'),
+    web_style: d.web_style,
+    hasWebDesign: Object.prototype.hasOwnProperty.call(d, 'web_design'),
+    web_design: cloneJson(d.web_design),
+    editorial_design: cloneJson(d.editorial_design),
+    scene_design: cloneJson(d.scene_design),
+    _design_record: cloneJson(d._design_record),
+    artwork_manifest: cloneJson(d.artwork_manifest),
+    photo_rights: cloneJson(d.photo_rights),
+    _asset_rights: cloneJson(d._asset_rights),
+    theme: cloneJson(d.theme),
+    hero: cloneJson(d.hero),
+    logo: cloneJson(d.logo),
+    motion: cloneJson(d.motion),
+    lang_default: d.lang_default,
+  };
+}
+
+function designSnapshotSignature(snap) {
+  if (!snap) return '';
+  const { label, at, ...rest } = snap;
+  return JSON.stringify(rest);
+}
+
+function applyDesignSnapshotToData(targetData, snap, restoreStudio = true) {
+  if (!targetData || !snap) return;
+  if (snap.hasWebStyle && snap.web_style !== undefined) targetData.web_style = snap.web_style; else delete targetData.web_style;
+  if (snap.hasWebDesign && snap.web_design !== undefined) targetData.web_design = cloneJson(snap.web_design); else delete targetData.web_design;
+  if (snap.editorial_design !== undefined) targetData.editorial_design = cloneJson(snap.editorial_design); else delete targetData.editorial_design;
+  if (snap.scene_design !== undefined) targetData.scene_design = cloneJson(snap.scene_design); else delete targetData.scene_design;
+  if (snap._design_record !== undefined) targetData._design_record = cloneJson(snap._design_record); else delete targetData._design_record;
+  if (snap.artwork_manifest !== undefined) targetData.artwork_manifest = cloneJson(snap.artwork_manifest); else delete targetData.artwork_manifest;
+  if (snap.photo_rights !== undefined) targetData.photo_rights = cloneJson(snap.photo_rights); else delete targetData.photo_rights;
+  if (snap._asset_rights !== undefined) targetData._asset_rights = cloneJson(snap._asset_rights); else delete targetData._asset_rights;
+  if (snap.theme !== undefined) targetData.theme = cloneJson(snap.theme); else delete targetData.theme;
+  if (snap.hero !== undefined) targetData.hero = cloneJson(snap.hero);
+  if (snap.logo !== undefined) targetData.logo = cloneJson(snap.logo);
+  if (snap.motion !== undefined) targetData.motion = cloneJson(snap.motion); else delete targetData.motion;
+  if (snap.lang_default) targetData.lang_default = snap.lang_default;
+  if (restoreStudio) {
+    if (snap.eventType && EVENT_TYPE_BY_ID[snap.eventType]) state.studio.eventType = snap.eventType;
+    if (snap.modifiers) state.studio.modifiers = cloneJson(snap.modifiers);
+    state.autoRecommend = Boolean(snap.autoRecommend);
+  }
+}
+
+function saveStudioMeta() {
+  try {
+    localStorage.setItem(STUDIO_META_KEY, JSON.stringify({
+      eventType: state.studio.eventType,
+      modifiers: state.studio.modifiers,
+      previewSampleMode: state.studio.previewSampleMode,
+      savedCheckpoint: state.savedCheckpoint,
+    }));
+  } catch (e) { /* ignore */ }
+}
+
+function loadStudioMeta() {
+  try {
+    const raw = localStorage.getItem(STUDIO_META_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch (e) { return null; }
+}
 
 function estimateTitleLines(rawTitle) {
   const txt = String(rawTitle || '').trim();
@@ -109,7 +213,7 @@ function recommendWebStyleLocal(d) {
     sceneMode = 'custom-artwork-scene';
     reason = '선택하신 대표 원화·사진을 제목 영역 및 기준선과 한 장면으로 연결하고 출처를 함께 표기합니다.';
   }
-  return { style: 'scene', scene_mode: sceneMode, estimated_lines: estLines, reason, placeReason };
+  return { style: 'editorial', scene_mode: sceneMode, estimated_lines: estLines, reason, placeReason };
 }
 
 function applyAutoRecommendation(d) {
@@ -117,52 +221,140 @@ function applyAutoRecommendation(d) {
   const rec = recommendWebStyleLocal(d);
   state.recInfo = rec;
   const locked = d._design_record && d._design_record.locked;
-  if (state.autoRecommend && !locked) {
-    d.web_style = 'scene';
+  // 수동으로 선택한 web_style(editorial, folio 등)을 텍스트 입력 중에 덮어쓰지 않도록 보호한다
+  if (state.autoRecommend && !locked && !d.web_style) {
+    d.web_style = 'editorial';
   }
 }
 
 function pushDesignUndo(label) {
-  const d = state.data || {};
-  state.designUndo = {
-    label: label || '이전 설정',
-    autoRecommend: state.autoRecommend,
-    hasWebStyle: Object.prototype.hasOwnProperty.call(d, 'web_style'),
-    web_style: d.web_style,
-    hasWebDesign: Object.prototype.hasOwnProperty.call(d, 'web_design'),
-    web_design: d.web_design ? JSON.parse(JSON.stringify(d.web_design)) : undefined,
-    editorial_design: d.editorial_design ? JSON.parse(JSON.stringify(d.editorial_design)) : undefined,
-    scene_design: d.scene_design ? JSON.parse(JSON.stringify(d.scene_design)) : undefined,
-    _design_record: d._design_record ? JSON.parse(JSON.stringify(d._design_record)) : undefined,
-    artwork_manifest: d.artwork_manifest ? JSON.parse(JSON.stringify(d.artwork_manifest)) : undefined,
-    theme: d.theme !== undefined ? JSON.parse(JSON.stringify(d.theme)) : undefined,
-    hero: d.hero ? JSON.parse(JSON.stringify(d.hero)) : undefined,
-    logo: d.logo ? JSON.parse(JSON.stringify(d.logo)) : undefined,
-  };
+  const snap = captureDesignSnapshot(label || '이전 설정');
+  const top = state.undoStack[state.undoStack.length - 1];
+  if (!top || designSnapshotSignature(top) !== designSnapshotSignature(snap)) {
+    state.undoStack.push(snap);
+    if (state.undoStack.length > 35) state.undoStack.shift();
+  }
+  state.redoStack = [];
+  state.comparingBefore = false;
+  state.designUndo = state.undoStack[state.undoStack.length - 1] || null;
+  syncCheckpointToolbar();
 }
 
 function undoDesignChange() {
-  const u = state.designUndo;
-  if (!u || !state.data) return;
-  const d = state.data;
-  if (u.hasWebStyle) d.web_style = u.web_style; else delete d.web_style;
-  if (u.hasWebDesign && u.web_design !== undefined) d.web_design = u.web_design; else delete d.web_design;
-  if (u.editorial_design !== undefined) d.editorial_design = u.editorial_design; else delete d.editorial_design;
-  if (u.scene_design !== undefined) d.scene_design = u.scene_design; else delete d.scene_design;
-  if (u._design_record !== undefined) d._design_record = u._design_record; else delete d._design_record;
-  if (u.artwork_manifest !== undefined) d.artwork_manifest = u.artwork_manifest; else delete d.artwork_manifest;
-  if (u.theme !== undefined) d.theme = u.theme; else delete d.theme;
-  if (u.hero !== undefined) d.hero = u.hero;
-  if (u.logo !== undefined) d.logo = u.logo;
-  state.autoRecommend = Boolean(u.autoRecommend);
-  state.designUndo = null;
+  if (!state.undoStack.length || !state.data) return;
+  const curSnap = captureDesignSnapshot('현재 설정');
+  const prevSnap = state.undoStack.pop();
+  state.redoStack.push(curSnap);
+  state.comparingBefore = false;
+  applyDesignSnapshotToData(state.data, prevSnap, true);
+  state.designUndo = state.undoStack[state.undoStack.length - 1] || null;
   state.lastZipAudit = null;
+  ++state.changeSeq;
   saveNow();
+  saveStudioMeta();
+  syncCheckpointToolbar();
   renderNav();
   renderTab();
-  refreshPreview();
+  refreshPreview({ immediate: true });
   refreshCheck();
-  toast('디자인 선택을 이전 상태로 되돌렸습니다.');
+  toast('이전 시안으로 되돌렸습니다. 입력한 원고와 사진 보관함은 그대로 유지됩니다.');
+}
+
+function redoDesignChange() {
+  if (!state.redoStack.length || !state.data) return;
+  const curSnap = captureDesignSnapshot('되돌리기 전');
+  const nextSnap = state.redoStack.pop();
+  state.undoStack.push(curSnap);
+  state.comparingBefore = false;
+  applyDesignSnapshotToData(state.data, nextSnap, true);
+  state.designUndo = state.undoStack[state.undoStack.length - 1] || null;
+  state.lastZipAudit = null;
+  ++state.changeSeq;
+  saveNow();
+  saveStudioMeta();
+  syncCheckpointToolbar();
+  renderNav();
+  renderTab();
+  refreshPreview({ immediate: true });
+  refreshCheck();
+  toast('다시 실행했습니다.');
+}
+
+function commitDesignCheckpoint() {
+  state.savedCheckpoint = captureDesignSnapshot('확정 기준 시안');
+  state.comparingBefore = false;
+  saveStudioMeta();
+  syncCheckpointToolbar();
+  toast('현재 시안을 저장 기준점으로 지정했습니다 ("이 시안 사용").');
+}
+
+function revertToCheckpoint() {
+  if (!state.savedCheckpoint || !state.data) return;
+  pushDesignUndo('기준 시안 복귀 전');
+  state.comparingBefore = false;
+  applyDesignSnapshotToData(state.data, state.savedCheckpoint, true);
+  ++state.changeSeq;
+  saveNow();
+  saveStudioMeta();
+  syncCheckpointToolbar();
+  renderNav();
+  renderTab();
+  refreshPreview({ immediate: true });
+  refreshCheck();
+  toast('기준점으로 저장해 둔 시안으로 복귀했습니다. 작성 중인 원고는 그대로 남습니다.');
+}
+
+function toggleCompareBefore() {
+  if (!state.savedCheckpoint) return;
+  state.comparingBefore = !state.comparingBefore;
+  syncCheckpointToolbar();
+  ++state.changeSeq;
+  refreshPreview({ immediate: true });
+}
+
+function isDirtyFromCheckpoint() {
+  if (!state.savedCheckpoint) return false;
+  return designSnapshotSignature(captureDesignSnapshot()) !== designSnapshotSignature(state.savedCheckpoint);
+}
+
+function syncCheckpointToolbar() {
+  const dirty = isDirtyFromCheckpoint();
+  const diffEl = $('#pv-checkpoint-diff');
+  if (diffEl) {
+    if (state.comparingBefore) {
+      diffEl.textContent = '비교 중: 변경 전(기준 시안) 화면';
+      diffEl.className = 'pv-diff-tag is-dirty';
+    } else if (dirty) {
+      diffEl.textContent = '변경됨 · 기준 시안과 다름';
+      diffEl.className = 'pv-diff-tag is-dirty';
+    } else {
+      diffEl.textContent = '저장된 기준 시안과 일치';
+      diffEl.className = 'pv-diff-tag';
+    }
+  }
+  const cmpBtn = $('#btn-compare-before');
+  if (cmpBtn) {
+    cmpBtn.disabled = !dirty && !state.comparingBefore;
+    cmpBtn.setAttribute('aria-pressed', state.comparingBefore ? 'true' : 'false');
+    cmpBtn.textContent = state.comparingBefore ? '현재 시안 보기' : '변경 전/현재 비교';
+  }
+  const revBtn = $('#btn-revert-checkpoint');
+  if (revBtn) revBtn.disabled = !dirty && !state.comparingBefore;
+  const undoBtn = $('#btn-undo');
+  if (undoBtn) undoBtn.disabled = state.undoStack.length === 0;
+  const redoBtn = $('#btn-redo');
+  if (redoBtn) redoBtn.disabled = state.redoStack.length === 0;
+
+  const srcBadge = $('#pv-source-badge');
+  const srcToggle = $('#btn-toggle-sample-source');
+  const isSample = state.studio.previewSampleMode === 'sample';
+  if (srcBadge) {
+    srcBadge.textContent = isSample ? '미리보기용 예시 (저장·ZIP 제외)' : '내 원고 화면';
+    srcBadge.className = 'pv-source-badge ' + (isSample ? 'is-sample' : 'is-manuscript');
+  }
+  if (srcToggle) {
+    srcToggle.textContent = isSample ? '내 원고로 보기' : '유형 예시로 보기';
+  }
 }
 
 function loadMode() {
@@ -185,25 +377,45 @@ async function init() {
   wireChrome();
   syncModeButtons();
   await E.loadSavedAssets();
+  const savedMeta = loadStudioMeta();
+  if (savedMeta) {
+    if (savedMeta.eventType && EVENT_TYPE_BY_ID[savedMeta.eventType]) state.studio.eventType = savedMeta.eventType;
+    if (savedMeta.modifiers) state.studio.modifiers = savedMeta.modifiers;
+    if (savedMeta.savedCheckpoint) state.savedCheckpoint = savedMeta.savedCheckpoint;
+  }
   const savedDraft = loadDraft();
   if (savedDraft) {
+    delete savedDraft._virtual_sample;
     state.data = savedDraft;
+    state.studio.hadExistingDraftOnBoot = !isUserManuscriptBlank(savedDraft);
+    state.studio.previewSampleMode = isUserManuscriptBlank(savedDraft) ? 'sample' : 'manuscript';
     state.recInfo = recommendWebStyleLocal(state.data);
   } else {
     state.data = await freshData();
-    state.autoRecommend = true;
-    applyAutoRecommendation(state.data);
+    state.data.web_style = 'editorial';
+    state.studio.hadExistingDraftOnBoot = false;
+    state.studio.previewSampleMode = 'sample';
+    state.recInfo = recommendWebStyleLocal(state.data);
   }
   ensureAutoIds(state.data);
+  if (!state.savedCheckpoint) state.savedCheckpoint = captureDesignSnapshot('초기 기준 시안');
+  state.previewLang = (state.studio.modifiers && state.studio.modifiers.international) || state.data.lang_default === 'en' ? 'en' : 'ko';
+  syncPreviewLangButtons();
+  syncCheckpointToolbar();
   renderNav();
   renderTab();
+  // 엔진 준비 전에도 최초 화면에서 선택된 행사 유형의 참가자 페이지를 즉시(<30ms) 표시한다!
+  renderPreEngineCachedPreview();
+  updatePcPreviewScale();
   bootEngine();
 }
+
 function bootEngine() {
   E.start(setStatus).then(async () => {
     state.themes = await E.callJson('themes_list');
     if (['design', 'poster', 'wiz-theme', 'wiz-finish'].includes(state.tab)) renderTab();
-    refreshPreview(); refreshCheck();
+    await refreshPreview({ immediate: true });
+    await refreshCheck();
   }).catch((e) => setStatus('error', e.message));
 }
 function ensureAutoIds(d) {
@@ -268,6 +480,7 @@ function saveNow(forceOverwrite = false) {
       state.draftRev = (state.draftRev || 0) + 1;
     }
     state.savedAt = new Date().toISOString();
+    if (state.data && state.data._virtual_sample) delete state.data._virtual_sample;
     localStorage.setItem(DRAFT_KEY, JSON.stringify({ data: state.data, savedAt: state.savedAt, rev: state.draftRev, tabId: TAB_SESSION_ID, autoRecommend: Boolean(state.autoRecommend) }));
     $('#saved').textContent = '자동 저장 ' + new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
   } catch (e) { $('#saved').textContent = '자동 저장 안 됨(브라우저 저장 공간 문제) — 원본 저장을 이용하세요'; }
@@ -287,8 +500,13 @@ window.addEventListener('storage', (ev) => {
 const saveDraft = debounce(saveNow, 400);
 
 function setData(d, why, opts) {
+  if (d && d._virtual_sample) delete d._virtual_sample;
   ensureAutoIds(d);
   state.data = d;
+  state.studio.previewSampleMode = isUserManuscriptBlank(d) ? 'sample' : 'manuscript';
+  ++state.changeSeq;
+  saveStudioMeta();
+  syncCheckpointToolbar();
   if (!(opts && opts.preserveBaseline)) {
     state.baselinePublicAssets = collectAssetPathsFromObj(d);
   }
@@ -318,20 +536,164 @@ function setSplit(mode) {
   try { localStorage.setItem(SPLIT_KEY, mode); } catch (e) { /* ignore */ }
 }
 
+function updatePcPreviewScale() {
+  const wrap = $('#frame-wrap');
+  const stage = $('#frame-stage');
+  const frame = $('#preview-frame');
+  const badge = $('#pc-scale-badge');
+  if (!wrap || !stage || !frame) return;
+  if (state.device !== 'pc') {
+    stage.classList.remove('is-pc-scaled');
+    frame.style.width = '';
+    frame.style.height = '';
+    frame.style.transform = '';
+    if (badge) badge.textContent = `${PC_DESIGN_WIDTH}px`;
+    return;
+  }
+  const availW = Math.max(320, wrap.clientWidth - 28);
+  const availH = Math.max(240, wrap.clientHeight - 28);
+  if (availW >= PC_DESIGN_WIDTH) {
+    stage.classList.remove('is-pc-scaled');
+    frame.style.width = '100%';
+    frame.style.height = '100%';
+    frame.style.transform = '';
+    if (badge) badge.textContent = `${availW}px · 100%`;
+  } else {
+    const scale = Math.max(0.35, availW / PC_DESIGN_WIDTH);
+    stage.classList.add('is-pc-scaled');
+    frame.style.width = `${PC_DESIGN_WIDTH}px`;
+    frame.style.height = `${Math.round(availH / scale)}px`;
+    frame.style.transform = `scale(${scale.toFixed(4)})`;
+    if (badge) badge.textContent = `${PC_DESIGN_WIDTH}px · ${Math.round(scale * 100)}%`;
+  }
+}
+
+function syncPreviewLangButtons() {
+  const koBtn = $('#pv-lang-ko');
+  const enBtn = $('#pv-lang-en');
+  if (koBtn) koBtn.setAttribute('aria-pressed', state.previewLang === 'ko' ? 'true' : 'false');
+  if (enBtn) enBtn.setAttribute('aria-pressed', state.previewLang === 'en' ? 'true' : 'false');
+}
+
+function setPreviewLanguage(lang) {
+  if (lang !== 'ko' && lang !== 'en') return;
+  state.previewLang = lang;
+  syncPreviewLangButtons();
+  const fr = $('#preview-frame');
+  if (fr && fr.contentWindow) {
+    try { fr.contentWindow.postMessage({ type: 'conf-preview-lang', lang }, '*'); } catch (e) { /* ignore */ }
+  }
+}
+
+function setPreviewBuildMode(mode) {
+  if (mode !== 'draft' && mode !== 'public') return;
+  if (state.previewBuildMode === mode) return;
+  state.previewBuildMode = mode;
+  const dBtn = $('#pv-view-draft');
+  const pBtn = $('#pv-view-public');
+  if (dBtn) dBtn.setAttribute('aria-pressed', mode === 'draft' ? 'true' : 'false');
+  if (pBtn) pBtn.setAttribute('aria-pressed', mode === 'public' ? 'true' : 'false');
+  ++state.changeSeq;
+  refreshPreview({ immediate: true });
+}
+
+function toggleFullscreenPreview(forceVal) {
+  const next = typeof forceVal === 'boolean' ? forceVal : !state.fullscreenPreview;
+  state.fullscreenPreview = next;
+  document.body.classList.toggle('preview-fullscreen', next);
+  const fsBtn = $('#dev-fullscreen');
+  if (fsBtn) {
+    fsBtn.setAttribute('aria-pressed', next ? 'true' : 'false');
+    fsBtn.textContent = next ? '편집기로 복귀 (Esc)' : '전체 화면';
+  }
+  setTimeout(updatePcPreviewScale, 20);
+}
+
 function wireChrome() {
   $('#dev-pc').addEventListener('click', () => setDevice('pc'));
+  const devTab = $('#dev-tablet');
+  if (devTab) devTab.addEventListener('click', () => setDevice('tablet'));
   $('#dev-mobile').addEventListener('click', () => setDevice('mobile'));
+  const devFs = $('#dev-fullscreen');
+  if (devFs) devFs.addEventListener('click', () => toggleFullscreenPreview());
+
+  const langKo = $('#pv-lang-ko');
+  const langEn = $('#pv-lang-en');
+  if (langKo) langKo.addEventListener('click', () => setPreviewLanguage('ko'));
+  if (langEn) langEn.addEventListener('click', () => setPreviewLanguage('en'));
+
+  const vDraft = $('#pv-view-draft');
+  const vPub = $('#pv-view-public');
+  if (vDraft) vDraft.addEventListener('click', () => setPreviewBuildMode('draft'));
+  if (vPub) vPub.addEventListener('click', () => setPreviewBuildMode('public'));
+
+  const btnUseCp = $('#btn-use-checkpoint');
+  const btnCmp = $('#btn-compare-before');
+  const btnRev = $('#btn-revert-checkpoint');
+  const btnUndo = $('#btn-undo');
+  const btnRedo = $('#btn-redo');
+  const btnSampleToggle = $('#btn-toggle-sample-source');
+  if (btnUseCp) btnUseCp.addEventListener('click', commitDesignCheckpoint);
+  if (btnCmp) btnCmp.addEventListener('click', toggleCompareBefore);
+  if (btnRev) btnRev.addEventListener('click', revertToCheckpoint);
+  if (btnUndo) btnUndo.addEventListener('click', undoDesignChange);
+  if (btnRedo) btnRedo.addEventListener('click', redoDesignChange);
+  if (btnSampleToggle) {
+    btnSampleToggle.addEventListener('click', () => {
+      state.studio.previewSampleMode = state.studio.previewSampleMode === 'sample' ? 'manuscript' : 'sample';
+      saveStudioMeta();
+      syncCheckpointToolbar();
+      ++state.changeSeq;
+      renderTab();
+      refreshPreview({ immediate: true });
+    });
+  }
+
+  const quickBtn = $('#btn-quick-starter');
+  if (quickBtn) {
+    quickBtn.addEventListener('click', () => {
+      state.studio.showQuickDrawer = !state.studio.showQuickDrawer;
+      quickBtn.setAttribute('aria-pressed', state.studio.showQuickDrawer ? 'true' : 'false');
+      renderTab();
+      if (state.studio.showQuickDrawer) $('#panel').scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  }
+
   $('#open-preview').addEventListener('click', openPreviewWindow);
-  $('#reload-preview').addEventListener('click', () => refreshPreview(true));
+  $('#reload-preview').addEventListener('click', () => { ++state.changeSeq; refreshPreview({ immediate: true }); });
   $('#btn-zip').addEventListener('click', downloadZip);
   $('#btn-save').addEventListener('click', downloadOriginal);
+
   const tp = $('#toggle-preview');
   if (tp) {
     tp.addEventListener('click', () => {
+      document.body.classList.remove('pin-top-preview');
+      state.pinTopPreview = false;
+      const pinBtn = $('#toggle-preview-pin');
+      if (pinBtn) pinBtn.setAttribute('aria-pressed', 'false');
       const on = document.body.classList.toggle('show-preview');
-      tp.textContent = on ? '편집 화면으로 돌아가기' : '실시간 미리보기 열기';
+      tp.textContent = on ? '편집 화면으로 돌아가기' : '전체 미리보기 열기';
+      setTimeout(updatePcPreviewScale, 20);
     });
   }
+  const tpPin = $('#toggle-preview-pin');
+  if (tpPin) {
+    tpPin.addEventListener('click', () => {
+      document.body.classList.remove('show-preview');
+      if (tp) tp.textContent = '전체 미리보기 열기';
+      state.pinTopPreview = !state.pinTopPreview;
+      document.body.classList.toggle('pin-top-preview', state.pinTopPreview);
+      tpPin.setAttribute('aria-pressed', state.pinTopPreview ? 'true' : 'false');
+      setTimeout(updatePcPreviewScale, 20);
+    });
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.fullscreenPreview) {
+      toggleFullscreenPreview(false);
+    }
+  });
+
   const mw = $('#mode-wizard');
   const mf = $('#mode-full');
   if (mw) mw.addEventListener('click', () => setMode('wizard'));
@@ -340,15 +702,36 @@ function wireChrome() {
     b.addEventListener('click', () => navigatePreview(b.getAttribute('data-pv-tab')));
   });
   document.querySelectorAll('[data-split-btn]').forEach((b) => {
-    b.addEventListener('click', () => setSplit(b.getAttribute('data-split-btn')));
+    b.addEventListener('click', () => { setSplit(b.getAttribute('data-split-btn')); setTimeout(updatePcPreviewScale, 20); });
   });
   try {
     const savedSplit = localStorage.getItem(SPLIT_KEY);
     if (savedSplit) setSplit(savedSplit);
   } catch (e) { /* ignore */ }
-  $('#panel').addEventListener('focusin', (e) => {
+
+  const wrap = $('#frame-wrap');
+  if (wrap && window.ResizeObserver) {
+    const ro = new ResizeObserver(() => updatePcPreviewScale());
+    ro.observe(wrap);
+  } else {
+    window.addEventListener('resize', updatePcPreviewScale);
+  }
+
+  // 한글 IME 입력 조합 보존: 조합 중에는 전체 미리보기 srcdoc 교체를 미루어 글자 깨짐과 커서 튐을 방지한다
+  const panel = $('#panel');
+  panel.addEventListener('compositionstart', () => { state.isComposing = true; });
+  panel.addEventListener('compositionend', () => {
+    state.isComposing = false;
+    scheduleTextPreviewCoalesced(160);
+  });
+  panel.addEventListener('focusin', (e) => {
     const holder = e.target && e.target.closest ? e.target.closest('[data-path]') : null;
-    if (holder) syncPreviewForPath(holder.getAttribute('data-path'));
+    if (holder && !state.userScrolledPreview) {
+      const p = holder.getAttribute('data-path') || '';
+      if (p.startsWith('program') || p.startsWith('registration') || p.startsWith('venue')) {
+        syncPreviewForPath(p);
+      }
+    }
   });
 }
 function syncModeButtons() {
@@ -375,9 +758,17 @@ function setMode(nextMode, targetTab) {
   $('#panel').scrollTop = 0;
 }
 function setDevice(d) {
+  if (!['pc', 'tablet', 'mobile'].includes(d)) return;
   state.device = d;
-  $('#preview-frame').className = d === 'mobile' ? 'mobile' : '';
-  $('#dev-pc').setAttribute('aria-pressed', d === 'pc'); $('#dev-mobile').setAttribute('aria-pressed', d === 'mobile');
+  const fr = $('#preview-frame');
+  if (fr) fr.className = d === 'mobile' ? 'mobile' : (d === 'tablet' ? 'tablet' : '');
+  const pcBtn = $('#dev-pc');
+  const tbBtn = $('#dev-tablet');
+  const mbBtn = $('#dev-mobile');
+  if (pcBtn) pcBtn.setAttribute('aria-pressed', d === 'pc' ? 'true' : 'false');
+  if (tbBtn) tbBtn.setAttribute('aria-pressed', d === 'tablet' ? 'true' : 'false');
+  if (mbBtn) mbBtn.setAttribute('aria-pressed', d === 'mobile' ? 'true' : 'false');
+  updatePcPreviewScale();
 }
 function wizardStepBadge(stepId) {
   const d = state.data || {};
@@ -845,9 +1236,39 @@ function renderUnifiedDesignPicker(isFullMode) {
     ['orbit', '궤도', '세미나 · 강연', '#006351'],
   ];
   const activeFolio = curStyle === 'editorial' && d.editorial_design?.folio;
+  const clearFolioAndRestore = (eo) => {
+    if (!eo || !eo.folio) return;
+    delete eo.folio;
+    const snap = eo._pre_folio_snapshot;
+    if (snap && typeof snap === 'object') {
+      if (snap.composition) eo.composition = snap.composition; else eo.composition = 'auto';
+      if (snap.visual_mode) eo.visual_mode = snap.visual_mode; else delete eo.visual_mode;
+      if (snap.artwork_mode) eo.artwork_mode = snap.artwork_mode; else delete eo.artwork_mode;
+      if (snap.title_font) eo.title_font = snap.title_font; else eo.title_font = 'auto';
+      if (snap.accent) eo.accent = snap.accent; else delete eo.accent;
+      delete eo._pre_folio_snapshot;
+    } else {
+      delete eo.accent;
+      if (eo.visual_mode === 'typographic') eo.visual_mode = 'auto';
+      if (eo.artwork_mode === 'typographic') delete eo.artwork_mode;
+    }
+  };
+  wrap._clearFolioAndRestore = clearFolioAndRestore;
   wrap.appendChild(h('section', { class: 'folio-picker' }, [
-    h('h3', { text: '사진 없이 시작하는 표지' }),
-    h('p', { text: '한 가지를 고르면 제목과 일정이 바로 적용됩니다. 휴대폰 미리보기에서 줄바꿈을 확인하세요. 기존 사진 파일은 그대로 남습니다.' }),
+    h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap' }, [
+      h('h3', { text: '사진 없이 시작하는 표지 (Folio 3종)' }),
+      activeFolio ? h('button', {
+        type: 'button', class: 'mini', text: '표지 해제 · 이전 사진/배색 복원',
+        onclick: () => {
+          pushDesignUndo('Folio 표지 해제');
+          clearFolioAndRestore(ensureEditorialDesignObj());
+          state.lastZipAudit = null;
+          ++state.changeSeq;
+          saveNow(); syncCheckpointToolbar(); renderNav(); renderTab(); refreshPreview({ immediate: true }); refreshCheck();
+        },
+      }) : null,
+    ]),
+    h('p', { text: '한 가지를 고르면 제목과 일정이 바로 적용됩니다. 모바일에서는 제목 → 일시·장소·행동 버튼 → 그래픽 순으로 읽히며, 기존 사진과 배색 설정은 그대로 보관됩니다.' }),
     h('div', { class: 'folio-options' }, folios.map(([key, name, use, color]) =>
       h('button', {
         type: 'button', 'aria-pressed': String(activeFolio === key), style: '--print:' + color,
@@ -855,13 +1276,28 @@ function renderUnifiedDesignPicker(isFullMode) {
           pushDesignUndo('표지 선택 전');
           state.autoRecommend = false;
           d.web_style = 'editorial';
-          Object.assign(ensureEditorialDesignObj(), {
-            folio: key, composition: 'monograph-ledger', visual_mode: 'typographic',
-            artwork_mode: 'typographic', title_font: 'sans', accent: color,
-          });
+          const eo = ensureEditorialDesignObj();
+          if (activeFolio === key) {
+            clearFolioAndRestore(eo);
+          } else {
+            if (!eo.folio) {
+              eo._pre_folio_snapshot = {
+                composition: eo.composition,
+                visual_mode: eo.visual_mode,
+                artwork_mode: eo.artwork_mode,
+                title_font: eo.title_font,
+                accent: eo.accent,
+              };
+            }
+            Object.assign(eo, {
+              folio: key, composition: 'monograph-ledger', visual_mode: 'typographic',
+              artwork_mode: 'typographic', title_font: 'sans', accent: color,
+            });
+          }
           state.lastZipAudit = null;
-          saveNow(); renderNav(); renderTab(); refreshPreview(); refreshCheck();
-          document.querySelector('.folio-options [aria-pressed="true"]')?.focus({preventScroll:true});
+          ++state.changeSeq;
+          saveNow(); syncCheckpointToolbar(); renderNav(); renderTab(); refreshPreview({ immediate: true }); refreshCheck();
+          document.querySelector('.folio-options [aria-pressed="true"]')?.focus({ preventScroll: true });
         },
       }, [
         h('img', { src: 'web/' + key + '.svg', alt: '' }),
@@ -869,7 +1305,7 @@ function renderUnifiedDesignPicker(isFullMode) {
         h('span', { text: use }),
       ])
     )),
-    state.designUndo ? h('button', { type:'button', class:'btn-sm ghost', text:'직전 디자인으로 되돌리기', onclick:undoDesignChange }) : null,
+    state.undoStack.length ? h('button', { type: 'button', class: 'btn-sm ghost', text: '직전 디자인으로 되돌리기', onclick: undoDesignChange }) : null,
   ]));
 
   // 1) 결과 중심 4대 조작 막대: '추천안 보기', '다른 이미지 찾기', '이 디자인 유지', '문구만 변경' (+ 되돌리기)
@@ -959,7 +1395,7 @@ function renderUnifiedDesignPicker(isFullMode) {
         pushDesignUndo('시각 제작 방식 변경');
         state.data.web_style = 'editorial';
         const eo = ensureEditorialDesignObj();
-        delete eo.folio; eo.visual_mode = m;
+        if (eo.folio) wrap._clearFolioAndRestore(eo); eo.visual_mode = m;
         if (m === 'illustration') eo.composition = 'illustrated-plate';
         else if (m === 'typographic') eo.composition = 'monograph-ledger';
         else if (eo.composition === 'illustrated-plate' && m === 'photo') eo.composition = 'auto';
@@ -976,7 +1412,7 @@ function renderUnifiedDesignPicker(isFullMode) {
               pushDesignUndo('대표 원화 방식 변경');
               state.data.web_style = 'editorial';
               const eo = ensureEditorialDesignObj();
-              delete eo.folio; eo.artwork_mode = aid;
+              if (eo.folio) wrap._clearFolioAndRestore(eo); eo.artwork_mode = aid;
               if (aid === 'typographic') { eo.visual_mode = 'typographic'; eo.composition = 'monograph-ledger'; }
               else if (eo.visual_mode === 'typographic') { eo.visual_mode = 'auto'; eo.composition = 'auto'; }
               saveNow(); renderNav(); renderTab(); refreshPreview(); refreshCheck();
@@ -1087,7 +1523,7 @@ function renderUnifiedDesignPicker(isFullMode) {
             pushDesignUndo('편집 3.0 구성 변경');
             state.data.web_style = 'editorial';
             const eo = ensureEditorialDesignObj();
-            delete eo.folio; eo.composition = ch.id;
+            if (eo.folio) wrap._clearFolioAndRestore(eo); eo.composition = ch.id;
             saveNow(); renderNav(); renderTab(); refreshPreview(); refreshCheck();
           },
         }, [
@@ -1264,11 +1700,228 @@ function siteUrlToolsBar() {
   ]);
 }
 
+
+function selectEventType(typeId, customModifiers = null) {
+  const spec = EVENT_TYPE_BY_ID[typeId];
+  if (!spec) return;
+  const t0 = performance.now();
+  pushDesignUndo(`행사 유형 변경 (${spec.title})`);
+  state.studio.eventType = typeId;
+  state.studio.modifiers = customModifiers ? cloneJson(customModifiers) : cloneJson(spec.modifiers);
+  if (!state.data.web_style || state.autoRecommend) state.data.web_style = 'editorial';
+  const eo = ensureEditorialDesignObj();
+  Object.assign(eo, resolveEditorialFromModifiers(typeId, state.studio.modifiers));
+  if (state.studio.modifiers.international) {
+    state.previewLang = 'en';
+  } else if (spec.lang_default) {
+    state.previewLang = spec.lang_default;
+  }
+  syncPreviewLangButtons();
+  ++state.changeSeq;
+  saveNow();
+  saveStudioMeta();
+  syncCheckpointToolbar();
+  const tBtn = Math.round(performance.now() - t0);
+  renderNav();
+  const panel = $('#panel');
+  const prevScroll = panel ? panel.scrollTop : 0;
+  renderTab();
+  if (panel) panel.scrollTop = prevScroll;
+
+  // 엔진 준비 전이거나 기본 샘플 상태이면 캐시된 HTML을 즉시(<30ms) 먼저 반영한 뒤 최종 동기화한다
+  renderPreEngineCachedPreview(typeId, t0, tBtn);
+  refreshPreview({ immediate: true, tStart: t0, tBtn });
+  refreshCheck();
+}
+
+function updateStudioModifiers(patch) {
+  const t0 = performance.now();
+  pushDesignUndo('행사 구조 옵션 조정');
+  state.studio.modifiers = Object.assign({}, state.studio.modifiers || {}, patch);
+  const eo = ensureEditorialDesignObj();
+  Object.assign(eo, resolveEditorialFromModifiers(state.studio.eventType, state.studio.modifiers));
+  if (Object.prototype.hasOwnProperty.call(patch, 'international')) {
+    state.previewLang = patch.international ? 'en' : 'ko';
+    syncPreviewLangButtons();
+  }
+  ++state.changeSeq;
+  saveNow();
+  saveStudioMeta();
+  syncCheckpointToolbar();
+  const panel = $('#panel');
+  const prevScroll = panel ? panel.scrollTop : 0;
+  renderTab();
+  if (panel) panel.scrollTop = prevScroll;
+  refreshPreview({ immediate: true, tStart: t0, tBtn: Math.round(performance.now() - t0) });
+}
+
+function renderEventTypeStarterPanel(opts = {}) {
+  const curType = state.studio.eventType || 'solo-single';
+  const mods = state.studio.modifiers || {};
+  const isSample = state.studio.previewSampleMode === 'sample';
+  const blank = isUserManuscriptBlank(state.data);
+  const conflicts = detectManuscriptConflicts(state.data, mods, curType);
+  const file = h('input', {
+    type: 'file', accept: '.json,.zip,application/json,application/zip', class: 'hidden-file',
+    onchange: (e) => { const f = e.target.files[0]; if (f) importFile(f); e.target.value = ''; },
+  });
+
+  const box = h('section', { class: 'starter-studio-box', id: 'starter-event-types', 'data-path': 'studio.event_type' });
+
+  // 기존 초안이 있을 때 '이어서 편집' vs '새 행사' 분리 배너 (자동 초기화 절대 금지)
+  if (!blank) {
+    box.appendChild(h('div', { class: 'starter-draft-banner' }, [
+      h('div', {}, [
+        h('b', { text: '이어서 편집 중: ' }),
+        h('span', { text: tl(state.data.title) || state.data.slug || '작성 중인 행사 원고' }),
+        state.savedAt ? h('span', { style: 'color:var(--muted);margin-left:6px', text: `(자동 저장됨 · ${new Date(state.savedAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })})` }) : null,
+      ]),
+      h('div', { class: 'row', style: 'gap:6px' }, [
+        h('button', { type: 'button', class: 'mini', text: '보관 파일 열기', onclick: () => file.click() }),
+        h('button', { type: 'button', class: 'mini danger', text: '새 행사 시작 (초기화)', onclick: startNew }),
+        file,
+      ]),
+    ]));
+  } else {
+    box.appendChild(h('div', { class: 'starter-draft-banner' }, [
+      h('div', {}, [
+        h('b', { text: '새 행사 시작 화면 · ' }),
+        h('span', { text: '아래 7가지 행사 유형 중 하나를 누르면 오른쪽에 실제 참가자 홈페이지가 즉시 나타납니다.' }),
+      ]),
+      h('div', { class: 'row', style: 'gap:6px' }, [
+        h('button', { type: 'button', class: 'mini', text: '기존 JSON·ZIP 불러오기', onclick: () => file.click() }),
+        h('button', { type: 'button', class: 'mini', text: '종합 예시 원고 채우기', onclick: startExample }),
+        file,
+      ]),
+    ]));
+  }
+
+  box.appendChild(h('div', { class: 'starter-head' }, [
+    h('div', {}, [
+      h('h3', { text: '행사 유형 선택 (클릭 즉시 오른쪽 화면 반영)' }),
+      h('p', { text: '7개 카드는 시작용 추천 구조입니다. 선택한 뒤에도 연사 수·일수·소규모·국제학회 옵션을 자유롭게 조합할 수 있으며 기존 원고는 삭제되지 않습니다.' }),
+    ]),
+    opts.closable ? h('button', {
+      type: 'button', class: 'mini', text: '접기 ✕',
+      onclick: () => {
+        state.studio.showQuickDrawer = false;
+        const qb = $('#btn-quick-starter');
+        if (qb) qb.setAttribute('aria-pressed', 'false');
+        renderTab();
+      },
+    }) : null,
+  ]));
+
+  const grid = h('div', { class: 'starter-type-grid', role: 'group', 'aria-label': '7가지 시작 행사 유형' });
+  EVENT_TYPES_7.forEach((t) => {
+    const on = curType === t.id;
+    const card = h('button', {
+      type: 'button',
+      class: 'starter-type-card',
+      'data-event-type': t.id,
+      'aria-pressed': on ? 'true' : 'false',
+      onclick: () => selectEventType(t.id),
+    }, [
+      h('div', { class: 'starter-thumb', html: t.thumbSvg }),
+      h('div', { class: 'starter-card-top' }, [
+        h('span', { class: 'starter-card-title', text: t.title }),
+        on ? h('span', { class: 'starter-card-check', text: '선택됨' }) : null,
+      ]),
+      h('span', { class: 'starter-card-fit', text: t.fit }),
+    ]);
+    grid.appendChild(card);
+  });
+  box.appendChild(grid);
+
+  const curSpec = EVENT_TYPE_BY_ID[curType] || EVENT_TYPES_7[0];
+  const modBox = h('div', { class: 'starter-modifiers' }, [
+    h('div', { style: 'font-size:12.5px;color:var(--ink-2)' }, [
+      h('b', { text: `오른쪽 화면 변화 (${curSpec.title}): ` }),
+      curSpec.diffNote,
+    ]),
+    h('div', { class: 'starter-mod-row' }, [
+      h('span', { class: 'starter-mod-lbl', text: '구조 조합' }),
+      h('div', { class: 'seg', role: 'group', 'aria-label': '연사 규모' }, [
+        h('button', { type: 'button', 'aria-pressed': mods.speaker_scale === 'solo' ? 'true' : 'false', text: '1인 연사', onclick: () => updateStudioModifiers({ speaker_scale: 'solo' }) }),
+        h('button', { type: 'button', 'aria-pressed': mods.speaker_scale !== 'solo' ? 'true' : 'false', text: '다인 연사', onclick: () => updateStudioModifiers({ speaker_scale: 'multi' }) }),
+      ]),
+      h('div', { class: 'seg', role: 'group', 'aria-label': '일정 및 강의 횟수' }, [
+        h('button', { type: 'button', 'aria-pressed': mods.day_scale === 'single-talk' ? 'true' : 'false', text: '단일 1회 강연', onclick: () => updateStudioModifiers({ day_scale: 'single-talk' }) }),
+        h('button', { type: 'button', 'aria-pressed': mods.day_scale === 'single-day' ? 'true' : 'false', text: '하루 여러 강의', onclick: () => updateStudioModifiers({ day_scale: 'single-day' }) }),
+        h('button', { type: 'button', 'aria-pressed': mods.day_scale === 'multi-day' ? 'true' : 'false', text: '여러 날 연속', onclick: () => updateStudioModifiers({ day_scale: 'multi-day' }) }),
+      ]),
+      h('button', {
+        type: 'button',
+        class: 'mini',
+        style: mods.small_scale ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : '',
+        'aria-pressed': mods.small_scale ? 'true' : 'false',
+        text: (mods.small_scale ? '✓ ' : '') + '소규모·준비물 중심',
+        onclick: () => updateStudioModifiers({ small_scale: !mods.small_scale }),
+      }),
+      h('button', {
+        type: 'button',
+        class: 'mini',
+        style: mods.international ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : '',
+        'aria-pressed': mods.international ? 'true' : 'false',
+        text: (mods.international ? '✓ ' : '') + '국제·한영 안내',
+        onclick: () => updateStudioModifiers({ international: !mods.international }),
+      }),
+    ]),
+    h('div', { class: 'starter-mod-row' }, [
+      h('span', { class: 'starter-mod-lbl', text: '미리보기 원고' }),
+      h('div', { class: 'seg', role: 'group', 'aria-label': '미리보기 예시와 내 원고 전환' }, [
+        h('button', {
+          type: 'button',
+          'aria-pressed': isSample ? 'true' : 'false',
+          text: '미리보기용 예시',
+          onclick: () => {
+            state.studio.previewSampleMode = 'sample';
+            saveStudioMeta(); syncCheckpointToolbar(); ++state.changeSeq; renderTab(); refreshPreview({ immediate: true });
+          },
+        }),
+        h('button', {
+          type: 'button',
+          'aria-pressed': !isSample ? 'true' : 'false',
+          text: '내 원고로 보기',
+          onclick: () => {
+            state.studio.previewSampleMode = 'manuscript';
+            saveStudioMeta(); syncCheckpointToolbar(); ++state.changeSeq; renderTab(); refreshPreview({ immediate: true });
+          },
+        }),
+      ]),
+      h('span', { style: 'font-size:12.5px;color:var(--muted)', text: isSample ? '가상 예시는 화면 비교 전용이며 자동 저장·인계본·공개 ZIP에 절대 복사되지 않습니다.' : '현재 입력칸에 작성하신 실제 원고를 오른쪽에 보여 줍니다.' }),
+    ]),
+  ]);
+
+  if (conflicts.length) {
+    modBox.appendChild(h('div', { class: 'msg warn', style: 'margin:4px 0 0' }, [
+      h('b', { text: '기존 원고 보존 안내: ' }),
+      conflicts.join(' '),
+    ]));
+  }
+  box.appendChild(modBox);
+  return box;
+}
+
 function ctx() {
   return { root: () => state.data, mode: state.mode, openSet: state.openSet, themes: state.themes, changed };
 }
+function isDesignOnlyPath(joined) {
+  return /^(theme|web_style|web_design|editorial_design|scene_design|hero|logo|photo_rights|_asset_rights|artwork_manifest|motion)(\.|$)/.test(joined);
+}
+
 function changed(path, opts) {
+  ++state.changeSeq;
+  state.comparingBefore = false;
   state.lastZipAudit = null;
+  const joined = Array.isArray(path) && path.length ? path.join('.') : '';
+
+  // 사용자가 실제 원고 칸에 내용을 입력하면 자동으로 '미리보기용 예시'에서 '내 원고로 보기'로 전환한다
+  if (joined && !isDesignOnlyPath(joined) && state.studio.previewSampleMode === 'sample' && !isUserManuscriptBlank(state.data)) {
+    state.studio.previewSampleMode = 'manuscript';
+    saveStudioMeta();
+  }
+
   if (state.autoRecommend) {
     const prevStyle = state.data && state.data.web_style;
     applyAutoRecommendation(state.data);
@@ -1278,16 +1931,34 @@ function changed(path, opts) {
   } else {
     state.recInfo = recommendWebStyleLocal(state.data);
   }
-  if (Array.isArray(path) && path.length) {
-    const joined = path.join('.');
-    syncPreviewForPath(joined);
+
+  // 일정 수정 중에는 해당 날짜를, 등록 수정 중에는 등록 영역을 유지하되 사용자가 다른 곳을 보고 있을 때 매 글자마다 강제 스크롤하지 않는다
+  if (joined) {
+    if (joined.startsWith('registration')) {
+      if (state.previewHash !== '#registration') navigatePreview('#registration');
+    } else if (joined.startsWith('program')) {
+      const mDay = joined.match(/^program\.(\d+)/);
+      if (mDay && state.data && Array.isArray(state.data.program)) {
+        const dayObj = state.data.program[Number(mDay[1])];
+        if (dayObj && dayObj.date) state._editingProgramDate = dayObj.date;
+      }
+      if (previewMainTab(state.previewHash) !== '#program') navigatePreview('#program');
+    }
     if (joined === 'site_url' && state.tab === 'basic') {
       opts = Object.assign({}, opts, { structure: true });
     }
   }
+
   saveDraft();
+  syncCheckpointToolbar();
   refreshQuickPillBar();
-  schedulePreview(); scheduleCheck();
+  setPreviewSyncStatus('busy', '◌ 반영 중…');
+  if (opts && opts.structure) {
+    refreshPreview({ immediate: true });
+  } else {
+    scheduleTextPreviewCoalesced(185);
+  }
+  scheduleCheck();
   if (state.mode === 'wizard') renderNav();
   if (opts && opts.structure) { const p = $('#panel'); const top = p.scrollTop; renderTab(); p.scrollTop = top; }
 }
@@ -1309,7 +1980,13 @@ function renderTab() {
   const panel = $('#panel');
   panel.innerHTML = '';
   panel.appendChild(renderQuickPillBar());
+  if (state.studio.showQuickDrawer && !['wiz-basic', 'start'].includes(tab.id)) {
+    panel.appendChild(renderEventTypeStarterPanel({ closable: true }));
+  }
   if (state.mode === 'wizard') {
+    if (tab.id === 'wiz-basic') {
+      panel.appendChild(renderEventTypeStarterPanel({ closable: false }));
+    }
     const dots = h('span', { class: 'wiz-dots', 'aria-hidden': 'true' }, WIZARD_STEPS.map((s) => h('i', { class: s.step < tab.step ? 'done' : (s.step === tab.step ? 'cur' : '') })));
     panel.appendChild(h('div', { class: 'wiz-head' }, [
       h('div', { class: 'wiz-step-meta' }, [h('span', { text: `${tab.step} / ${WIZARD_STEPS.length} 단계` }), dots]),
@@ -1402,25 +2079,268 @@ function syncPreviewForTab(tabId) {
   };
   if (map[tabId]) navigatePreview(map[tabId]);
 }
-function withPreviewBridge(html, hash) {
-  const safe = JSON.stringify(String(hash || '#home'));
-  const script = `<script>(function(){var h=${safe};if(h&&h!=='#home')location.hash=h;window.addEventListener('message',function(e){if(e.data&&e.data.type==='conf-preview-nav'&&typeof e.data.hash==='string'){location.hash=e.data.hash;}});})();<\/script>`;
+function setPreviewSyncStatus(kind, text, retryFn = null) {
+  const el = $('#pv-sync-status');
+  if (!el) return;
+  el.className = 'pv-sync ' + kind;
+  el.innerHTML = '';
+  el.textContent = text;
+  if (retryFn) {
+    el.append(' ');
+    el.appendChild(h('button', { type: 'button', class: 'mini', style: 'padding:1px 7px;min-height:22px', text: '다시 시도', onclick: retryFn }));
+  }
+}
+
+window.addEventListener('message', (e) => {
+  const fr = $('#preview-frame');
+  if (!fr || e.source !== fr.contentWindow || !e.data || typeof e.data !== 'object') return;
+  if (e.data.type === 'conf-preview-state-report') {
+    const sy = typeof e.data.scrollY === 'number' && Number.isFinite(e.data.scrollY) ? Math.max(0, Math.round(e.data.scrollY)) : 0;
+    const lg = e.data.lang === 'en' ? 'en' : 'ko';
+    const ad = typeof e.data.activeDay === 'string' ? e.data.activeDay.slice(0, 40) : '';
+    const oids = Array.isArray(e.data.openIds) ? e.data.openIds.filter((x) => typeof x === 'string').slice(0, 50) : [];
+    const h1Txt = typeof e.data.h1 === 'string' ? e.data.h1.slice(0, 240) : '';
+    state.iframeObserved = { scrollY: sy, lang: lg, activeDay: ad, openIds: oids, h1: h1Txt };
+    if (e.data.userScrolled) state.userScrolledPreview = sy > 40;
+    if (lg !== state.previewLang) {
+      state.previewLang = lg;
+      syncPreviewLangButtons();
+    }
+  }
+});
+
+function captureIframeViewState() {
+  const obs = state.iframeObserved || {};
+  return {
+    scrollY: obs.scrollY || 0,
+    lang: state.previewLang || obs.lang || 'ko',
+    activeDay: state._editingProgramDate || obs.activeDay || '',
+    openIds: Array.isArray(obs.openIds) ? obs.openIds.slice() : [],
+  };
+}
+function _unusedDirectCapture() {
+  const fr = $('#preview-frame');
+  if (!fr) return null;
+  try {
+    const doc = fr.contentDocument;
+    const win = fr.contentWindow;
+    if (!doc || !win || !doc.body) return null;
+    const openIds = [];
+    doc.querySelectorAll('details[open]').forEach((det, idx) => {
+      const row = det.closest('[id]');
+      openIds.push(det.id || (row ? `row:${row.id}` : `idx:${idx}`));
+    });
+    const activeDayBtn = doc.querySelector('.ed-day-tab.is-active, [data-day-filter].is-active, .day-tab.active');
+    return {
+      scrollY: win.scrollY || doc.documentElement.scrollTop || 0,
+      lang: doc.documentElement.getAttribute('lang') || state.previewLang,
+      activeDay: state._editingProgramDate || (activeDayBtn && (activeDayBtn.getAttribute('data-day-target') || activeDayBtn.getAttribute('data-day-filter') || activeDayBtn.getAttribute('data-day'))) || '',
+      openIds,
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+function withPreviewBridge(html, hash, restoreState = null) {
+  const safeHash = JSON.stringify(String(hash || '#home'));
+  const safeRestore = JSON.stringify(restoreState || { lang: state.previewLang });
+  const script = `<script>(function(){
+    var h=${safeHash};
+    var st=${safeRestore}||{};
+    window.addEventListener('message',function(e){
+      if(!e.data)return;
+      if(e.data.type==='conf-preview-nav'&&typeof e.data.hash==='string'){
+        var target=e.data.hash==='#home'?'#top':e.data.hash;
+        if(target==='#top'){window.scrollTo(0,0);}
+        else{var el=document.querySelector(target);if(el)el.scrollIntoView({block:'start'});else location.hash=e.data.hash;}
+      }
+    });
+    function applyRestore(){
+      if(st.lang&&(st.lang==='ko'||st.lang==='en')){
+        var lb=document.querySelector('[data-set-lang="'+st.lang+'"], [data-lang-btn="'+st.lang+'"]');
+        if(lb&&document.documentElement.lang!==st.lang)lb.click();
+      }
+      if(st.activeDay){
+        var db=document.querySelector('[data-day-target="'+st.activeDay+'"], [data-day-filter="'+st.activeDay+'"], [data-day="'+st.activeDay+'"]');
+        if(db)db.click();
+      }
+      if(Array.isArray(st.openIds)){
+        st.openIds.forEach(function(k){
+          if(k.indexOf('row:')===0){
+            var r=document.getElementById(k.slice(4));
+            var d=r&&r.querySelector('details');
+            if(d)d.open=true;
+          }
+        });
+      }
+      if(typeof st.scrollY==='number'&&st.scrollY>0){
+        window.scrollTo(0,st.scrollY);
+      }else if(h&&h!=='#home'){
+        var sec=document.querySelector(h);
+        if(sec)sec.scrollIntoView({block:'start'});
+      }
+    }
+    function reportState(userScrolled){
+      try{
+        var oids=[];
+        document.querySelectorAll('details[open]').forEach(function(det,idx){
+          var row=det.closest('[id]');
+          oids.push(det.id||(row?'row:'+row.id:'idx:'+idx));
+        });
+        var adb=document.querySelector('.ed-day-tab.is-active, [data-day-filter].is-active, .day-tab.active');
+        var ad=adb?(adb.getAttribute('data-day-target')||adb.getAttribute('data-day-filter')||adb.getAttribute('data-day')||''):'';
+        var h1El=document.querySelector('h1');
+        window.parent.postMessage({
+          type:'conf-preview-state-report',
+          scrollY:window.scrollY||document.documentElement.scrollTop||0,
+          lang:document.documentElement.lang||'ko',
+          activeDay:ad,
+          openIds:oids,
+          h1:h1El?h1El.textContent.replace(/\s+/g,' ').trim():'',
+          userScrolled:Boolean(userScrolled)
+        },'*');
+      }catch(err){}
+    }
+    window.addEventListener('scroll',function(){reportState(true);},{passive:true});
+    document.addEventListener('click',function(){setTimeout(function(){reportState(false);},30);},true);
+    document.addEventListener('toggle',function(){reportState(false);},true);
+    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){applyRestore();setTimeout(function(){reportState(false);},20);});
+    else setTimeout(function(){applyRestore();setTimeout(function(){reportState(false);},20);},0);
+  })();<\/script>`;
   return html.includes('</body>') ? html.replace('</body>', script + '</body>') : (html + script);
 }
 
-const schedulePreview = debounce(() => refreshPreview(), 700);
-const scheduleCheck = debounce(() => refreshCheck(), 700);
+function renderPreEngineCachedPreview(typeId = null, tStart = null, tBtn = 0) {
+  const tid = typeId || state.studio.eventType || 'solo-single';
+  if (state.studio.previewSampleMode !== 'sample') return false;
+  const cached = PRESET_HTML_CACHE[tid];
+  if (!cached) return false;
+  // 엔진 준비 전이거나 아직 기본 디자인일 때 로컬 사전 캐시에서 즉시(<30ms) 표시
+  if (!E.isReady()) {
+    const viewState = captureIframeViewState() || { lang: state.previewLang };
+    lastHtml = cached;
+    $('#preview-frame').srcdoc = withPreviewBridge(cached, state.previewHash, viewState);
+    setPreviewSyncStatus('ok', '● 캐시 시안 즉시 표시됨 (엔진 준비 중)');
+    if (tStart != null) {
+      state.lastPerfLog.push({ kind: 'pre-engine-cache', eventType: tid, btnMs: tBtn, firstVisualMs: Math.round(performance.now() - tStart) });
+    }
+    return true;
+  }
+  return false;
+}
+
+function scheduleTextPreviewCoalesced(delayMs = 185) {
+  clearTimeout(state.previewCoalesceTimer);
+  state.previewCoalesceTimer = setTimeout(() => {
+    if (state.isComposing) return; // 한글 조합이 끝날 때 compositionend 에서 실행됨
+    refreshPreview({ immediate: true });
+  }, delayMs);
+}
+
+const schedulePreview = () => scheduleTextPreviewCoalesced(185);
+const scheduleCheck = debounce(() => refreshCheck(), 450);
 let lastHtml = '';
-async function refreshPreview() {
-  if (!E.isReady()) return;
+
+function buildEffectiveSourceForRender() {
+  let baseData = state.data;
+  let studioForRender = state.studio;
+  if (state.comparingBefore && state.savedCheckpoint) {
+    baseData = cloneJson(state.data || {});
+    applyDesignSnapshotToData(baseData, state.savedCheckpoint, false);
+    studioForRender = {
+      ...state.studio,
+      eventType: state.savedCheckpoint.eventType || state.studio.eventType,
+      modifiers: state.savedCheckpoint.modifiers || state.studio.modifiers,
+    };
+  }
+  return buildEffectivePreviewData(baseData, studioForRender);
+}
+
+function renderPublicClearanceBanner(notes) {
+  const ban = $('#preview-public-banner');
+  if (!ban) return;
+  if (state.previewBuildMode !== 'public') {
+    ban.hidden = true;
+    ban.innerHTML = '';
+    return;
+  }
+  ban.hidden = false;
+  if (notes && notes.length) {
+    ban.className = 'preview-public-banner';
+    ban.textContent = '공개본 검증: ' + notes.join(' / ');
+  } else {
+    ban.className = 'preview-public-banner is-clean';
+    ban.textContent = '공개본 검증 완료: 권리 미확인 사진이나 내부 비공개 메모가 포함되지 않은 실제 배포 화면입니다.';
+  }
+}
+
+export function fastPatchPreviewStyle(patch) {
+  const fr = $('#preview-frame');
+  if (fr && fr.contentWindow) {
+    try { fr.contentWindow.postMessage(Object.assign({ type: 'conf-preview-fast-style' }, patch), '*'); } catch (e) { /* ignore */ }
+  }
+}
+
+async function refreshPreview(opts = {}) {
+  const targetChangeSeq = state.changeSeq;
+  const t0 = (opts && opts.tStart) || performance.now();
+  const tBtn = (opts && opts.tBtn) || 0;
+  if (!E.isReady()) {
+    renderPreEngineCachedPreview(state.studio.eventType, t0, tBtn);
+    return;
+  }
   const reqSeq = ++state.previewSeq;
-  try {
-    const html = await E.call('preview', JSON.stringify(state.data));
-    if (reqSeq !== state.previewSeq) return; // 오래된 비동기 결과가 최신 화면을 덮지 않도록 차단
-    lastHtml = html;
-    $('#preview-frame').srcdoc = withPreviewBridge(lastHtml, state.previewHash);
+  setPreviewSyncStatus('busy', '◌ 반영 중…');
+
+  const payloadObj = buildEffectiveSourceForRender();
+  const isPublicView = state.previewBuildMode === 'public';
+  const payloadJson = JSON.stringify(payloadObj);
+  const cacheKey = `${isPublicView ? 'pub' : 'draft'}:${payloadJson}`;
+
+  // 이미 동일 설정으로 렌더링된 시안이 메모리에 있으면 즉시(<30ms) 반영!
+  if (state.liveSampleCache.has(cacheKey) && !(opts === true)) {
+    const cachedBundle = state.liveSampleCache.get(cacheKey);
+    if (reqSeq !== state.previewSeq) return;
+    const viewState = captureIframeViewState() || { lang: state.previewLang };
+    viewState.lang = state.previewLang;
+    lastHtml = cachedBundle.html;
+    state.publicClearanceNotes = cachedBundle.clearance_notes || [];
+    renderPublicClearanceBanner(state.publicClearanceNotes);
+    $('#preview-frame').srcdoc = withPreviewBridge(lastHtml, state.previewHash, viewState);
+    state.renderedSeq = targetChangeSeq;
     syncPreviewButtons();
     $('#preview-msg').textContent = '';
+    setPreviewSyncStatus('ok', '● 반영 완료');
+    const ms = Math.round(performance.now() - t0);
+    state.lastPerfLog.push({ kind: 'cached-hit', btnMs: tBtn, firstVisualMs: ms, syncMs: ms });
+    return;
+  }
+
+  try {
+    const bundle = await E.callJson('preview_bundle', payloadJson, '', false, isPublicView);
+    if (reqSeq !== state.previewSeq) return; // 오래된 응답이나 늦은 결과 폐기
+    const html = bundle.html;
+    if (state.liveSampleCache.size > 24) {
+      const oldestKey = state.liveSampleCache.keys().next().value;
+      state.liveSampleCache.delete(oldestKey);
+    }
+    state.liveSampleCache.set(cacheKey, bundle);
+
+    const viewState = captureIframeViewState() || { lang: state.previewLang };
+    viewState.lang = state.previewLang;
+    lastHtml = html;
+    state.publicClearanceNotes = bundle.clearance_notes || [];
+    renderPublicClearanceBanner(state.publicClearanceNotes);
+    $('#preview-frame').srcdoc = withPreviewBridge(lastHtml, state.previewHash, viewState);
+    state.renderedSeq = targetChangeSeq;
+    state._editingProgramDate = '';
+    syncPreviewButtons();
+    $('#preview-msg').textContent = '';
+    setPreviewSyncStatus('ok', '● 반영 완료');
+    const syncMs = Math.round(performance.now() - t0);
+    state.lastPerfLog.push({ kind: 'full-sync', btnMs: tBtn, firstVisualMs: syncMs, syncMs });
+
     if (['wiz-theme', 'design'].includes(state.tab)) {
       const activeMini = document.querySelector('.mini-pv-card.on .mini-pv-frame');
       if (activeMini) {
@@ -1428,7 +2348,24 @@ async function refreshPreview() {
       }
     }
   } catch (e) {
-    if (reqSeq === state.previewSeq) $('#preview-msg').textContent = '미리보기를 만들지 못했습니다: ' + e.message;
+    // 늦게 도착한 이전 요청의 오류는 무시하고 직전 정상 화면을 그대로 유지한다
+    if (reqSeq === state.previewSeq) {
+      $('#preview-msg').textContent = '미리보기 갱신 실패 (직전 화면 유지 중): ' + e.message;
+      setPreviewSyncStatus('bad', '⚠ 반영 실패', () => { ++state.changeSeq; refreshPreview({ immediate: true }); });
+    }
+  }
+}
+
+async function ensureFreshRenderBeforeExport() {
+  if (state.comparingBefore) {
+    state.comparingBefore = false;
+    syncCheckpointToolbar();
+  }
+  if (state.data && state.data._virtual_sample) {
+    delete state.data._virtual_sample;
+  }
+  if (E.isReady() && state.renderedSeq !== state.changeSeq) {
+    await refreshPreview({ immediate: true });
   }
 }
 
@@ -1492,6 +2429,8 @@ function save(bytesOrText, name, type) {
 }
 async function downloadZip() {
   if (!E.isReady()) return toast('파이썬 엔진이 아직 준비되지 않았습니다.');
+  await ensureFreshRenderBeforeExport();
+  if (isUserManuscriptBlank(state.data)) { state.studio.previewSampleMode = 'manuscript'; syncCheckpointToolbar(); renderTab(); refreshPreview({ immediate: true }); return toast('현재는 미리보기용 예시 상태입니다. 기본 정보(행사명·시작일·기관명)를 입력한 뒤 배포용 ZIP을 내려받으세요.', 'bad'); }
   await refreshCheck();
   if (state.check.errors.length) {
     state.tab = state.mode === 'wizard' ? 'wiz-finish' : 'export';
@@ -1512,6 +2451,7 @@ async function downloadZip() {
   } catch (e) { toast('ZIP 을 만들지 못했습니다: ' + e.message, 'bad'); }
 }
 async function downloadHandover() {
+  await ensureFreshRenderBeforeExport();
   if (!E.isReady()) return downloadOriginal();
   try {
     const bytes = await E.call('make_handover', JSON.stringify(state.data));
@@ -1519,8 +2459,10 @@ async function downloadHandover() {
     toast('[내부 인수인계용 패키지]를 저장했습니다(원본 JSON + 권리확인표 + 인수인계서). 절대 공개 GitHub 저장소에 올리지 마세요.');
   } catch (e) { toast('인수인계 패키지를 만들지 못했습니다: ' + e.message, 'bad'); }
 }
-function downloadOriginal() {
+async function downloadOriginal() {
+  await ensureFreshRenderBeforeExport();
   const clean = JSON.parse(JSON.stringify(state.data || {}));
+  delete clean._virtual_sample;
   save(JSON.stringify(clean, null, 2) + '\n', `${state.data.slug || 'site'}-internal-conference.json`, 'application/json');
   toast('수정용 내부 원본 JSON 파일을 저장했습니다. 평문 이메일과 메모가 들어 있으니 공개 GitHub 저장소에 절대 올리지 마세요.');
 }
@@ -1972,21 +2914,6 @@ function scheduleDateBar() {
 const CUSTOM = {
   wizBasicTop() {
     const wrap = h('div', { class: 'custom' });
-    const file = h('input', { type: 'file', accept: '.json,.zip,application/json,application/zip', class: 'hidden-file', onchange: (e) => { const f = e.target.files[0]; if (f) importFile(f); e.target.value = ''; } });
-    const cur = state.data || {};
-    wrap.appendChild(h('div', { class: 'wiz-quick' }, [
-      h('div', {}, [
-        h('div', { class: 'wiz-quick-title', text: '작업 시작 도구' }),
-        h('div', { class: 'wiz-quick-sub', text: `현재 문서: ${tl(cur.title) || '새 행사 (미입력)'}` + (state.savedAt ? ' · 이 브라우저에 자동 저장 중' : '') }),
-      ]),
-      h('div', { class: 'row' }, [
-        h('button', { type: 'button', class: 'btn-sm ghost', text: '예시 채워 보기', onclick: startExample }),
-        h('button', { type: 'button', class: 'btn-sm ghost', text: '보관 파일 열기', onclick: () => file.click() }),
-        h('button', { type: 'button', class: 'btn-sm ghost', text: '빈 양식으로 초기화', onclick: startNew }),
-        h('a', { class: 'btn-sm ghost', href: 'docs/manual-github-pages.html', target: '_blank', rel: 'noopener', text: '운영 매뉴얼 ↗' }),
-        file,
-      ]),
-    ]));
     const adv = h('details', { class: 'f-group f-collapse' }, [
       h('summary', { class: 'f-collapse-sum' }, [
         h('span', { class: 'f-collapse-title', text: '예전 홈페이지 주소나 공문·포스터 파일(AI)에서 자동 채우기 (선택)' }),
@@ -2096,6 +3023,7 @@ const CUSTOM = {
 
   start() {
     const box = h('div', { class: 'custom' });
+    box.appendChild(renderEventTypeStarterPanel({ closable: false }));
     box.appendChild(h('div', { class: 'mode-callout' }, [
       h('p', { text: '처음 홈페이지를 만드시나요? 어려운 기술 용어 없이 4단계만 따라가며 완성할 수 있는 초보자 안내 모드가 준비되어 있습니다.' }),
       h('button', { type: 'button', class: 'btn-sm', text: '단계별 안내 (초보자) 모드로 전환', onclick: () => setMode('wizard', 'wiz-basic') }),

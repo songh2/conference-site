@@ -63,6 +63,19 @@ BODY_MODES = (
     "narrative-parts",
     "title-axis-schedule",
     "multiday-monograph",
+    "single-lecture",
+    "intensive-day",
+    "workshop-compact",
+)
+EVENT_ARCHETYPES = (
+    "auto",
+    "solo-single",
+    "solo-intensive",
+    "solo-series",
+    "multi-single-day",
+    "multi-multi-day",
+    "small-workshop",
+    "international-conf",
 )
 TITLE_FONTS = ("auto", "sans", "serif")
 PAPER_TONES = ("warm-paper", "cool-ash", "chalk", "hanji-ivory", "technical-sheet")
@@ -486,12 +499,29 @@ def resolve_editorial_plan(data):
     else:
         masthead_style = "classic-bar"
 
-    # 2) 본문 구조(body_mode) 결정
+    # 2) 본문 구조(body_mode) 결정 — 7종 시작 유형 및 독립 속성(연사 수·날짜 수·회차·소규모·국제) 반영
     req_body = str(ed.get("body_mode") or locked_rec.get("editorial_body_mode") or "auto").strip()
+    req_arch = str(ed.get("event_archetype") or "auto").strip()
+    mods = ed.get("modifiers") if isinstance(ed.get("modifiers"), dict) else {}
     has_part_headers = any(str(it.get("kind") or "").lower() == "part" for it in all_items)
     has_session_headers = sum(1 for it in all_items if str(it.get("kind") or "").lower() == "session") >= 2
+    has_workshop_prep = bool(d.get("workshop_prep") or ed.get("workshop_prep") or mods.get("small_group"))
+    is_intl_flag = bool(mods.get("international") or req_arch == "international-conf")
+
     if req_body in BODY_MODES and req_body != "auto":
         body_mode = req_body
+    elif req_arch == "solo-single" and len(talk_items) <= 1 and len(program) <= 1:
+        body_mode = "single-lecture"
+    elif req_arch == "solo-intensive" and len(program) <= 1:
+        body_mode = "intensive-day"
+    elif req_arch == "solo-series":
+        body_mode = "series-axis"
+    elif req_arch == "small-workshop":
+        body_mode = "workshop-compact"
+    elif req_arch == "international-conf":
+        body_mode = "congress-roles"
+    elif req_arch == "multi-multi-day" and len(program) >= 2:
+        body_mode = "multiday-monograph"
     elif composition == "woodblock-plate" or has_part_headers:
         body_mode = "narrative-parts"
     elif composition == "horizon-plate" or (len(program) == 1 and has_session_headers):
@@ -499,9 +529,15 @@ def resolve_editorial_plan(data):
     elif composition == "math-broadsheet":
         body_mode = "multiday-monograph"
     else:
-        if has_parallel_tracks or (len(program) >= 4 and len(talk_items) >= 12) or bool(d.get("submission_url")):
+        if is_intl_flag or has_parallel_tracks or (len(program) >= 4 and len(talk_items) >= 12) or bool(d.get("submission_url")):
             body_mode = "congress-roles"
-        elif 3 <= len(talk_items) <= 6 and (len(speakers) <= 6) and all(len(day.get("items") or []) <= 4 for day in program):
+        elif has_workshop_prep and len(talk_items) <= 6:
+            body_mode = "workshop-compact"
+        elif len(speakers) == 1 and len(program) <= 1 and len(talk_items) == 1:
+            body_mode = "single-lecture"
+        elif len(speakers) == 1 and len(program) == 1 and len(talk_items) >= 2:
+            body_mode = "intensive-day"
+        elif 3 <= len(talk_items) <= 6 and (len(speakers) <= 6) and all(len(day.get("items") or []) <= 4 for day in program) and len(program) >= 2:
             body_mode = "series-axis"
         elif len(speakers) >= 12:
             body_mode = "symposium-2col"
@@ -653,6 +689,12 @@ def validate_editorial_design(ed, errors, warnings):
     tlk = ed.get("title_lines_ko")
     if tlk is not None and (not isinstance(tlk, list) or not all(isinstance(x, str) for x in tlk)):
         errors.append("editorial_design.title_lines_ko 는 문자열 배열이어야 합니다")
+    fol = ed.get("folio")
+    if fol not in (None, "") and fol not in ("wave", "fold", "orbit"):
+        errors.append(f"editorial_design.folio 는 wave, fold, orbit 중 하나여야 합니다 → {fol!r}")
+    ea = ed.get("event_archetype")
+    if ea not in (None, "") and ea not in EVENT_ARCHETYPES:
+        errors.append(f"editorial_design.event_archetype 은 {', '.join(EVENT_ARCHETYPES)} 중 하나여야 합니다 → {ea!r}")
 
 
 MOTION_MODES = ("auto", "off", "custom")
@@ -1840,7 +1882,150 @@ def _render_program_and_speakers_html(data, plan, lang="ko", has_static_ics=Fals
     # 다인 심포지엄(symposium-2col)일 때는 초청 연사 2열 명단을 일정 바로 위에 전면 배치
     speakers_html = _render_speakers_section_html(data, speakers, spk_sessions, lang)
 
-    # 소수 균등 강연 시리즈(series-axis)일 때 2×2 / 고정 기준선 회차 원장으로 조판
+    # 워크숍·소규모 모임 준비물/참여 안내 블록 (workshop-compact 또는 workshop_prep 데이터가 있을 때 상단 배치)
+    prep_raw = (data or {}).get("workshop_prep") or (((data or {}).get("editorial_design") or {}).get("workshop_prep") if isinstance((data or {}).get("editorial_design"), dict) else None)
+    prep_block_html = ""
+    if isinstance(prep_raw, dict) and any(prep_raw.get(k) for k in ("bring", "capacity", "participation", "note")):
+        p_cards = []
+        for pk, plbl in (
+            ("bring", {"ko": "준비물 · 사전 설치", "en": "What to Bring & Setup"}),
+            ("participation", {"ko": "참여 방식", "en": "How to Participate"}),
+            ("capacity", {"ko": "정원 · 대상", "en": "Capacity & Audience"}),
+            ("note", {"ko": "현장 유의사항", "en": "Workshop Notes"}),
+        ):
+            pv = prep_raw.get(pk)
+            if isinstance(pv, dict) and (tx(pv, "ko") or tx(pv, "en")):
+                p_cards.append(f'<div class="ed-prep-item"><span class="ed-prep-k">{render_bi(plbl, lang)}</span><div class="ed-prep-v">{render_bi(pv, lang)}</div></div>')
+            elif isinstance(pv, str) and pv.strip():
+                p_cards.append(f'<div class="ed-prep-item"><span class="ed-prep-k">{render_bi(plbl, lang)}</span><div class="ed-prep-v">{esc(pv.strip())}</div></div>')
+        if p_cards:
+            prep_block_html = f"""
+            <section class="ed-section ed-prep-section" id="workshop-prep" aria-label="워크숍 준비사항">
+              <div class="ed-grid-wrap">
+                <div class="ed-prep-box">
+                  <h2 class="ed-prep-h2">{render_bi({"ko": "참여 및 준비사항 안내", "en": "Preparation & Participation"}, lang)}</h2>
+                  <div class="ed-prep-grid">{"".join(p_cards)}</div>
+                </div>
+              </div>
+            </section>"""
+
+    # 1인 단일 강연 (single-lecture): 날짜 탭·필터 없이 연사 소개·강연 제목·일시/장소·초록 본문을 한 호흡으로 조판
+    if body_mode == "single-lecture":
+        sp0 = speakers[0] if speakers else {}
+        first_talk = None
+        for dy in program:
+            for it in (dy.get("items") or []):
+                if isinstance(it, dict) and str(it.get("kind") or "talk") == "talk":
+                    first_talk = (dy, it)
+                    break
+            if first_talk:
+                break
+        dy0, it0 = first_talk if first_talk else ((program[0] if program else {}), {})
+        t_obj0 = (sp0.get("title") if (sp0 and isinstance(sp0.get("title"), dict) and (tx(sp0["title"], "ko") or tx(sp0["title"], "en"))) else None) or it0.get("title") or (data or {}).get("subtitle") or {"ko": "초청 강연", "en": "Invited Lecture"}
+        abs_obj0 = it0.get("abstract") or (sp0.get("abstract") if sp0 else None) or (data or {}).get("about")
+        tm0 = str(it0.get("time") or "").strip()
+        rm0 = it0.get("room") if (isinstance(it0.get("room"), dict) and (tx(it0.get("room"), "ko") or tx(it0.get("room"), "en"))) else default_room
+        slides0 = it0.get("slides") or (sp0.get("slides") if sp0 else "")
+        slide_btn0 = f'<a href="{esc(slides0)}" class="ed-slide-link">{render_bi({"ko": "발표자료 내려받기 (PDF)", "en": "Download Slides (PDF)"}, lang)}</a>' if isinstance(slides0, str) and slides0.strip() else ""
+        spk_card0 = ""
+        if sp0:
+            aff0 = sp0.get("affiliation")
+            aff_h0 = f'<div class="ed-solo-aff">{render_bi(aff0, lang)}</div>' if (isinstance(aff0, dict) and (tx(aff0, "ko") or tx(aff0, "en"))) else ""
+            spk_card0 = f"""
+            <div class="ed-solo-speaker" id="speaker-{esc(sp0.get('id') or 'main')}">
+              <span class="ed-solo-kicker">{render_bi({"ko": "연사", "en": "Speaker"}, lang)}</span>
+              <h3 class="ed-solo-name">{render_bi(sp0.get("name"), lang)}</h3>
+              {aff_h0}
+            </div>"""
+        meta_chips0 = []
+        if tm0:
+            meta_chips0.append(f'<span class="ed-solo-chip"><strong>{render_bi({"ko": "시간", "en": "Time"}, lang)}</strong> {esc(tm0)} ({esc(tz)})</span>')
+        if isinstance(rm0, dict) and (tx(rm0, "ko") or tx(rm0, "en")):
+            meta_chips0.append(f'<span class="ed-solo-chip"><strong>{render_bi({"ko": "강의실", "en": "Room"}, lang)}</strong> {render_bi(rm0, lang)}</span>')
+        abs_html0 = (
+            f'<div class="ed-solo-abstract"><h4>{render_bi({"ko": "강연 초록", "en": "Abstract"}, lang)}</h4><p>{render_bi(abs_obj0, lang, show_untranslated_badge=True)}</p></div>'
+            if (isinstance(abs_obj0, dict) and (tx(abs_obj0, "ko") or tx(abs_obj0, "en")))
+            else ""
+        )
+        return prep_block_html + f"""
+        <section class="ed-section ed-program-section ed-solo-lecture-section" id="program" aria-labelledby="ed-prog-h2">
+          <div class="ed-grid-wrap">
+            <div class="ed-sec-header">
+              <div>
+                <h2 id="ed-prog-h2">{render_bi({"ko": "강연 소개 및 초록", "en": "Lecture & Abstract"}, lang)}</h2>
+              </div>
+              <div class="ed-sec-tools">{ics_link}</div>
+            </div>
+            <article class="ed-solo-card" id="talk-d1-1">
+              {spk_card0}
+              <div class="ed-solo-main">
+                <h3 class="ed-solo-talk-title">{render_bi(t_obj0, lang, show_untranslated_badge=True)}</h3>
+                {f'<div class="ed-solo-meta-row">{"".join(meta_chips0)}</div>' if meta_chips0 else ""}
+                {abs_html0}
+                {f'<div class="ed-detail-actions" style="margin-top:14px">{slide_btn0}</div>' if slide_btn0 else ""}
+              </div>
+            </article>
+          </div>
+        </section>"""
+
+    # 1인 하루 집중 강연 (intensive-day): 연사 소개 1회 상단 고정 + 오전·오후 연속 강의 및 휴식 순서
+    if body_mode == "intensive-day":
+        sp0 = speakers[0] if speakers else {}
+        spk_banner = ""
+        if sp0:
+            aff0 = sp0.get("affiliation")
+            aff_h0 = f'<span class="ed-int-aff">{render_bi(aff0, lang)}</span>' if (isinstance(aff0, dict) and (tx(aff0, "ko") or tx(aff0, "en"))) else ""
+            spk_banner = f"""
+            <div class="ed-intensive-speaker" id="speaker-{esc(sp0.get('id') or 'main')}">
+              <span class="ed-solo-kicker">{render_bi({"ko": "강연자 (전 강의 진행)", "en": "Lecturer"}, lang)}</span>
+              <div class="ed-int-who"><strong>{render_bi(sp0.get("name"), lang)}</strong> {aff_h0}</div>
+            </div>"""
+        lec_rows = []
+        lec_no = 0
+        items_int = (program[0].get("items") or []) if program else []
+        for idx_i, it in enumerate(items_int):
+            if not isinstance(it, dict):
+                continue
+            kd = str(it.get("kind") or "talk").strip().lower()
+            tm_i = str(it.get("time") or "").strip()
+            t_i = it.get("title") or {"ko": "강의", "en": "Lecture"}
+            talk_id = f"talk-d1-{idx_i + 1}"
+            abs_id = f"abs-{talk_id}"
+            if kd == "talk":
+                lec_no += 1
+                abs_i = it.get("abstract")
+                abs_d = (
+                    f'<details class="ed-talk-details" id="{esc(abs_id)}"><summary>{render_bi({"ko": "강의 요지 · 자료", "en": "Outline & Notes"}, lang)}</summary><div class="ed-talk-details-body"><p class="ed-abs-text">{render_bi(abs_i, lang)}</p></div></details>'
+                    if (isinstance(abs_i, dict) and (tx(abs_i, "ko") or tx(abs_i, "en")))
+                    else ""
+                )
+                lec_rows.append(f"""
+                <div class="ed-int-row is-lecture" id="{esc(talk_id)}">
+                  <div class="ed-int-time"><span class="ed-int-ord">{render_bi({"ko": f"제{lec_no}강", "en": f"Part {lec_no}"}, lang)}</span><span>{esc(tm_i)}</span></div>
+                  <div class="ed-int-body"><h3>{render_bi(t_i, lang)}</h3>{abs_d}</div>
+                </div>""")
+            else:
+                lec_rows.append(f"""
+                <div class="ed-int-row is-break" id="{esc(talk_id)}">
+                  <div class="ed-int-time"><span>{esc(tm_i)}</span></div>
+                  <div class="ed-int-body"><span>{render_bi(t_i, lang)}</span></div>
+                </div>""")
+        return prep_block_html + f"""
+        <section class="ed-section ed-program-section" id="program" aria-labelledby="ed-prog-h2">
+          <div class="ed-grid-wrap">
+            <div class="ed-sec-header">
+              <div>
+                <h2 id="ed-prog-h2">{render_bi({"ko": "집중 강연 시간표", "en": "Intensive Lecture Schedule"}, lang)}</h2>
+                <p class="ed-sec-meta">{render_bi({"ko": f"오전·오후 연속 강의 ({tz})", "en": f"Full-day intensive sessions ({tz})"}, lang)}</p>
+              </div>
+              <div class="ed-sec-tools">{ics_link}</div>
+            </div>
+            {spk_banner}
+            <div class="ed-int-list">{"".join(lec_rows)}</div>
+          </div>
+        </section>"""
+
+    # 소수 균등 강연 시리즈(series-axis)일 때 회차 선택 필터 + 2×2 / 고정 기준선 회차 원장으로 조판
     if body_mode == "series-axis":
         cards = []
         seq_no = 0
@@ -1882,7 +2067,7 @@ def _render_program_and_speakers_html(data, plan, lang="ko", has_static_ics=Fals
                     spk_jump = f'<span class="ed-spk-plain">{render_bi(sp_name, lang)}</span>'
                 aff_span = f'<span class="ed-spk-aff">{render_bi(sp_aff, lang)}</span>' if sp_aff else ""
                 cards.append(f"""
-                <article class="ed-series-item" id="{esc(talk_id)}">
+                <article class="ed-series-item" id="{esc(talk_id)}" data-series-seq="{seq_no}">
                   <div class="ed-series-head">
                     <span class="ed-series-ord">{render_bi({"ko": f"제{seq_no}강", "en": f"Lecture {seq_no}"}, lang)}</span>
                     <span class="ed-series-when">{render_bi(d_lbl, lang)} · {esc(it.get("time") or "")}</span>
@@ -1901,6 +2086,7 @@ def _render_program_and_speakers_html(data, plan, lang="ko", has_static_ics=Fals
               </div>
               <div class="ed-sec-tools">{ics_link}</div>
             </div>
+            {f'<div class="ed-track-bar ed-series-filter" role="group" aria-label="회차 선택"><button type="button" class="ed-track-chip is-active" data-filter-series="all">{render_bi({"ko": "전체 회차", "en": "All Sessions"}, lang)}</button>' + "".join(f'<button type="button" class="ed-track-chip" data-filter-series="{idx_c + 1}">{render_bi({"ko": f"{idx_c + 1}회차", "en": f"Session {idx_c + 1}"}, lang)}</button>' for idx_c in range(len(cards))) + '</div>' if len(cards) >= 2 else ""}
             <div class="ed-series-grid">{"".join(cards)}</div>
           </div>
         </section>"""
@@ -2231,7 +2417,8 @@ def _render_program_and_speakers_html(data, plan, lang="ko", has_static_ics=Fals
         </div>
         {sess_jump_rail}
         {role_bar}
-        {f'<div class="ed-day-tabs is-bm-{esc(body_mode)}" role="tablist" aria-label="날짜별 일정 선택">{"".join(day_tabs)}{all_btn}</div>' if (len(program) > 1 or body_mode not in ("narrative-parts", "title-axis-schedule")) else ""}
+        {f'<div class="ed-sched-search-bar"><input type="search" id="ed-sched-search" class="ed-sched-search-input" placeholder="{esc("발표 제목·연사·소속 검색" if lang == "ko" else "Search talks, speakers, affiliations")}" data-ph-ko="발표 제목·연사·소속 검색" data-ph-en="Search talks, speakers, affiliations" aria-label="일정 검색"><button type="button" id="ed-sched-reset" class="ed-sched-reset-btn" hidden>{render_bi({"ko": "조건 초기화", "en": "Reset filter"}, lang)}</button><p id="ed-sched-empty" class="ed-sched-empty" hidden>{render_bi({"ko": "일치하는 발표가 없습니다. 검색어나 분과 필터를 초기화해 보세요.", "en": "No matching sessions found. Reset your search or track filter."}, lang)}</p></div>' if sum(1 for dy in program for it in (dy.get("items") or []) if isinstance(it, dict) and str(it.get("kind") or "talk") == "talk") >= 5 else ""}
+        {f'<div class="ed-day-tabs is-bm-{esc(body_mode)}" role="tablist" aria-label="날짜별 일정 선택">{"".join(day_tabs)}{all_btn}</div>' if len(program) > 1 else ""}
         <div class="ed-day-panels">
           {"".join(day_panels)}
         </div>
@@ -2240,7 +2427,7 @@ def _render_program_and_speakers_html(data, plan, lang="ko", has_static_ics=Fals
 
     if body_mode == "symposium-2col":
         return speakers_html + prog_html
-    return prog_html + speakers_html
+    return prep_block_html + prog_html + ('' if (body_mode == 'workshop-compact' and not speakers) else speakers_html)
 
 
 def _render_speakers_section_html(data, speakers, spk_sessions, lang="ko"):
@@ -4638,6 +4825,118 @@ def _build_editorial_js():
     }
   });
 
+
+  // 세션·연사 검색 및 조건 초기화 + 연속 강연 회차 필터
+  var activeTrack = 'all';
+  var searchInput = document.getElementById('ed-sched-search');
+  var resetBtn = document.getElementById('ed-sched-reset');
+  var emptyMsg = document.getElementById('ed-sched-empty');
+  function applyScheduleFilters() {
+    var q = searchInput ? (searchInput.value || '').trim().toLowerCase() : '';
+    var activeBtn = document.querySelector('[data-filter-track].is-active');
+    activeTrack = activeBtn ? (activeBtn.getAttribute('data-filter-track') || 'all') : 'all';
+    var rows = document.querySelectorAll('.ed-sched-row');
+    if (!rows.length) return;
+    var vis = 0;
+    rows.forEach(function (r) {
+      var rt = r.getAttribute('data-track') || 'all';
+      var trackOk = (activeTrack === 'all' || rt === activeTrack || rt === 'all');
+      var textOk = !q || (r.textContent || '').toLowerCase().indexOf(q) !== -1;
+      var show = trackOk && textOk;
+      r.hidden = !show;
+      if (show) vis++;
+    });
+    if (q && document.querySelectorAll('.ed-day-panel').length > 1) {
+      selectDay('all', false);
+    }
+    if (resetBtn) resetBtn.hidden = !(q || activeTrack !== 'all');
+    if (emptyMsg) emptyMsg.hidden = (vis > 0);
+  }
+  if (searchInput) {
+    searchInput.addEventListener('input', applyScheduleFilters);
+  }
+  if (resetBtn) {
+    resetBtn.addEventListener('click', function () {
+      if (searchInput) searchInput.value = '';
+      var allTk = document.querySelector('[data-filter-track="all"]');
+      if (allTk) {
+        document.querySelectorAll('[data-filter-track]').forEach(function (b) { b.classList.toggle('is-active', b === allTk); });
+      }
+      applyScheduleFilters();
+      if (searchInput) searchInput.focus();
+    });
+  }
+  document.addEventListener('click', function (ev) {
+    if (ev.target.closest('[data-filter-track]')) {
+      setTimeout(applyScheduleFilters, 0);
+    }
+    var serBtn = ev.target.closest('[data-filter-series]');
+    if (serBtn) {
+      var sv = serBtn.getAttribute('data-filter-series') || 'all';
+      document.querySelectorAll('[data-filter-series]').forEach(function (b) { b.classList.toggle('is-active', b === serBtn); });
+      document.querySelectorAll('.ed-series-item').forEach(function (card) {
+        card.hidden = (sv !== 'all' && card.getAttribute('data-series-seq') !== sv);
+      });
+    }
+  });
+
+  // 스튜디오 실시간 미리보기 안전 postMessage 브리지 (허용된 필드·토큰만 반영, 코드/외부 HTML 실행 금지)
+  window.addEventListener('message', function (ev) {
+    if (ev.source !== window.parent) return;
+    var msg = ev.data;
+    if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
+    if (msg.type === 'conf-preview-lang' && (msg.lang === 'ko' || msg.lang === 'en')) {
+      applyLang(msg.lang, false);
+      if (searchInput) {
+        var ph = searchInput.getAttribute('data-ph-' + msg.lang);
+        if (ph) searchInput.setAttribute('placeholder', ph);
+      }
+    } else if (msg.type === 'conf-preview-fast-style' && msg.styles && typeof msg.styles === 'object') {
+      var st = msg.styles;
+      if (typeof st.accent === 'string' && /^#[0-9a-fA-F]{6}$/.test(st.accent)) {
+        document.documentElement.style.setProperty('--ed-accent', st.accent);
+      }
+      if (typeof st.focalCss === 'string' && /^[0-9.]+%\s+[0-9.]+%$/.test(st.focalCss)) {
+        document.documentElement.style.setProperty('--ed-hero-pos', st.focalCss);
+        document.querySelectorAll('.ed-cover img, .ed-band-photo img, .ed-gate-stage img, .ed-split-photo img').forEach(function (im) {
+          im.style.objectPosition = st.focalCss;
+        });
+      }
+      if (typeof st.brightness === 'number' && st.brightness >= 0.4 && st.brightness <= 1.4) {
+        document.documentElement.style.setProperty('--ed-hero-bright', String(st.brightness));
+      }
+      if (typeof st.titleAlign === 'string' && ['left', 'center', 'right'].indexOf(st.titleAlign) !== -1) {
+        var cov = document.querySelector('.ed-cover');
+        if (cov) cov.setAttribute('data-title-align', st.titleAlign);
+      }
+      if (st.titleFont === 'serif' || st.titleFont === 'sans') {
+        var ff = st.titleFont === 'serif'
+          ? '"Source Han Serif K", "Noto Serif KR", "Nanum Myeongjo", Georgia, serif'
+          : '"Pretendard Variable", "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
+        document.querySelectorAll('.ed-cover .ed-h1').forEach(function (h1) { h1.style.fontFamily = ff; });
+      }
+    } else if (msg.type === 'conf-preview-restore-state' && msg.viewState && typeof msg.viewState === 'object') {
+      var vs = msg.viewState;
+      if (vs.lang === 'ko' || vs.lang === 'en') applyLang(vs.lang, false);
+      if (vs.dayIdx != null && document.querySelector('.ed-day-tab[data-day-idx="' + vs.dayIdx + '"]')) {
+        selectDay(String(vs.dayIdx), false);
+      }
+      if (Array.isArray(vs.openIds)) {
+        vs.openIds.forEach(function (oid) {
+          var dEl = typeof oid === 'string' ? document.getElementById(oid) : null;
+          if (dEl && dEl.tagName === 'DETAILS') dEl.open = true;
+        });
+      }
+      if (typeof vs.searchQuery === 'string' && searchInput && vs.searchQuery) {
+        searchInput.value = vs.searchQuery;
+        applyScheduleFilters();
+      }
+      if (typeof vs.scrollY === 'number' && vs.scrollY > 0) {
+        window.scrollTo(0, vs.scrollY);
+      }
+    }
+  });
+
   // 이메일 복호화 대화상자 (emailcodec.py 호환)
   var emailModal = document.getElementById('ed-email-modal');
   var currentCaptcha = '';
@@ -4690,9 +4989,11 @@ def _build_editorial_js():
   // 내장 사전등록 폼 제출
   var regForm = document.getElementById('ed-reg-form');
   if (regForm) {
+    var regSubmitting = false;
     regForm.addEventListener('submit', function (e) {
       e.preventDefault();
       if (isComparePreview) return;
+      if (regSubmitting) return;
       var st = document.getElementById('ed-reg-status');
       var nameVal = (regForm.elements.name.value || '').trim();
       var affVal = (regForm.elements.affiliation.value || '').trim();
@@ -4703,7 +5004,23 @@ def _build_editorial_js():
         return;
       }
       var endpoint = regForm.getAttribute('data-endpoint');
+      var isEmbedded = dataEl && dataEl.hasAttribute('data-embedded-only');
+      if (isEmbedded) {
+        regSubmitting = true;
+        var mockMode = regForm.getAttribute('data-mock-mode') || 'success';
+        st.textContent = curLang === 'en' ? 'Preview mode: simulating registration (no real data sent)...' : '미리보기 모의 접수 중입니다 (실제 외부 전송 없음)...';
+        setTimeout(function () {
+          regSubmitting = false;
+          if (mockMode === 'error' || mockMode === 'network_error') {
+            st.textContent = curLang === 'en' ? 'Simulated error: connection failed. Your input is preserved — please try again.' : '모의 네트워크 오류: 전송에 실패했습니다. 입력하신 내용은 그대로 보존되었으니 다시 시도해 주세요.';
+          } else {
+            st.textContent = (curLang === 'en' ? '[Preview Mock] Registration checked for ' : '[미리보기 모의 완료] 실제 서버로 전송하지 않고 신청 동작만 확인했습니다: ') + nameVal;
+          }
+        }, 120);
+        return;
+      }
       if (!endpoint) return;
+      regSubmitting = true;
       st.textContent = curLang === 'en' ? 'Submitting...' : '등록 정보를 전송하고 있습니다...';
       var payload = {
         name: nameVal,
@@ -4714,7 +5031,7 @@ def _build_editorial_js():
       };
       fetch(endpoint, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload) })
         .then(function () {
-          st.textContent = curLang === 'en' ? 'Registration submitted. Thank you.' : '사전등록 신청이 접수되었습니다.';
+          regSubmitting = false; st.textContent = curLang === 'en' ? 'Registration submitted. Thank you.' : '사전등록 신청이 접수되었습니다.';
           regForm.reset();
         })
         .catch(function () {
@@ -4993,29 +5310,47 @@ def _build_editorial_js():
 """
 
 
-def _folio_cover(edition):
-    """Decorative print series. Each leaf is drawn back to front, without scripts."""
-    ink, paper = {
-        "wave": ("#233be5", "#f5f6ff"),
-        "fold": ("#ad3014", "#fff3e4"),
-        "orbit": ("#006351", "#ebfaf1"),
-    }[edition]
+FOLIO_DEFAULTS = {
+    "wave": ("#233be5", "#f5f6ff"),
+    "fold": ("#ad3014", "#fff3e4"),
+    "orbit": ("#006351", "#ebfaf1"),
+}
+
+
+def build_folio_svg(edition, custom_accent="", standalone=False):
+    """Decorative print series SVG generator (single source of truth for cover & web/*.svg thumbnails)."""
+    def_ink, paper = FOLIO_DEFAULTS[edition]
+    ink = (
+        ensure_accessible_accent(custom_accent, paper, min_ratio=4.5)
+        if (custom_accent and re.match(r"^#[0-9a-fA-F]{6}$", str(custom_accent)))
+        else def_ink
+    )
     leaves = []
     for i in range(87):
         t = i / 86
-        x, y = 185 + 270*t, 285 - 150*t
-        angle = -65 + 215*t
+        x, y = 185 + 270 * t, 285 - 150 * t
+        angle = -65 + 215 * t
         if edition == "fold":
             shape = '<rect x="-123" y="-123" width="246" height="246" rx="9"/>'
-            angle = -15 + 110*t
+            angle = -15 + 110 * t
         else:
             shape = '<ellipse rx="151" ry="69"/>'
         if edition == "orbit":
-            x, y, angle = 320, 210, 360*t
+            x, y, angle = 320, 210, 360 * t
             shape = '<ellipse cx="85" rx="150" ry="70" fill="none"/>'
         leaves.append(f'<g transform="translate({x:.1f} {y:.1f}) rotate({angle:.1f})">{shape}</g>')
-    art = (f'<svg class="folio-print" aria-hidden="true" viewBox="0 -40 640 500" '
-           f'fill="{paper}" stroke="{ink}" stroke-width="1.6">{"".join(leaves)}</svg>')
+    xmlns = ' xmlns="http://www.w3.org/2000/svg"' if standalone else ""
+    svg = (
+        f'<svg{xmlns} class="folio-print" aria-hidden="true" viewBox="0 -40 640 500" '
+        f'fill="{paper}" stroke="{ink}" stroke-width="1.6">{"".join(leaves)}</svg>'
+    )
+    return svg, ink, paper
+
+
+def _folio_cover(edition, custom_accent=""):
+    """Decorative print series. Each leaf is drawn back to front, without scripts.
+    Mobile (<=760px) preserves natural DOM/keyboard reading order: Title -> Key Info & CTA -> Folio Graphic."""
+    art, ink, paper = build_folio_svg(edition, custom_accent=custom_accent, standalone=False)
     css = """
     @media screen {
       :root { --ed-ink:#11141c; --ed-accent:INK; --ed-bg:#fff; --ed-muted:#49505a; }
@@ -5035,6 +5370,7 @@ def _folio_cover(edition):
       .ed-cover .ed-subtitle-topic { font-size:1rem; margin-top:8px; }
       .folio-print { width:100%; display:block; }
       .ed-monograph-columns { grid-column:1/-1; margin-top:30px; border-top:2px solid; padding-top:10px; align-self:stretch; }
+      .ed-window-datum-rail { grid-column:1/-1; }
       .ed-monograph-columns > *, .ed-mono-v, .ed-ledger-lbl { min-width:0; }
       .ed-ledger-day { padding-block:13px; }
       .ed-ledger-day:hover { background:#ffffff80; }
@@ -5046,11 +5382,16 @@ def _folio_cover(edition):
       .ed-section h2 { letter-spacing:-.045em; }
       .ed-nav-link, .ed-lang-btn { min-height:44px; display:inline-flex; align-items:center; }
     }
+    @media screen and (min-width:761px) {
+      .ed-monograph-top { grid-column:1; grid-row:1; }
+      .folio-print { grid-column:2; grid-row:1; }
+      .ed-monograph-columns { grid-column:1/-1; grid-row:2; }
+    }
     @media screen and (max-width:760px) {
       .ed-cover-monograph .ed-grid-wrap { grid-template-columns:minmax(0,1fr); }
       .ed-cover .ed-h1.is-display { font-size:clamp(2.25rem,10.8vw,4rem); }
-      .folio-print { width:min(100%,360px); margin:12px auto 0; }
-      .ed-monograph-columns { margin-top:14px; gap:18px; grid-template-columns:minmax(0,1fr); }
+      .folio-print { width:min(100%,360px); margin:16px auto 0; }
+      .ed-monograph-columns { margin-top:16px; gap:18px; grid-template-columns:minmax(0,1fr); }
       .ed-mono-row { grid-template-columns:4.4em minmax(0,1fr); gap:6px; }
       .ed-ledger-day { grid-template-columns:auto 1fr; gap:4px 12px; }
       .ed-ledger-hrs { grid-column:2; }
@@ -5067,6 +5408,7 @@ def _folio_cover(edition):
         @media screen and (min-width:761px) {
           .folio-print { grid-column:1; grid-row:1; width:92%; }
           .ed-monograph-top { grid-column:2; grid-row:1; }
+          .ed-monograph-columns { grid-column:1/-1; grid-row:2; }
           .ed-cover .ed-h1-year { font-family:Georgia,serif; font-style:italic; }
         }
         """
@@ -5075,7 +5417,8 @@ def _folio_cover(edition):
         @media screen and (min-width:1000px) {
           .ed-cover-monograph .ed-grid-wrap { grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); }
           .folio-print { grid-column:2; grid-row:1/3; }
-          .ed-monograph-columns { grid-column:1; grid-template-columns:minmax(0,1fr); gap:16px; }
+          .ed-monograph-top { grid-column:1; grid-row:1; }
+          .ed-monograph-columns { grid-column:1; grid-row:2; grid-template-columns:minmax(0,1fr); gap:16px; }
           .ed-monograph-index { display:flex; flex-wrap:wrap; gap:8px 16px; }
           .ed-ledger-day { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:6px 0; }
           .ed-ledger-num { display:none; }
@@ -5130,9 +5473,13 @@ def build_editorial_web_html(public_data, embedded_only=False, compare_preview=F
     ed = d.get("editorial_design") or {}
     edition = ed.get("folio") if isinstance(ed, dict) else None
     if edition in ("wave", "fold", "orbit") and 'class="ed-cover ed-cover-monograph"' in cover_html:
-        art, style = _folio_cover(edition)
-        marker = '<div class="ed-monograph-columns">'
-        cover_html = cover_html.replace(marker, art + marker, 1)
+        art, style = _folio_cover(edition, custom_accent=str(ed.get("accent") or "").strip())
+        rail_marker = '<div class="ed-window-datum-rail'
+        if rail_marker in cover_html:
+            cover_html = cover_html.replace(rail_marker, art + rail_marker, 1)
+        else:
+            marker = '<div class="ed-monograph-columns">'
+            cover_html = cover_html.replace(marker, art + marker, 1)
         css += style
     js = _build_editorial_js()
     data_attrs = []
@@ -5143,6 +5490,7 @@ def build_editorial_web_html(public_data, embedded_only=False, compare_preview=F
     attr_s = (" " + " ".join(data_attrs)) if data_attrs else ""
     safe_json = json.dumps(d, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 
+    css += '\n    /* Carbon v2: 7종 행사 유형 맞춤형 본문·검색·실시간 프리뷰 변수 */\n    .ed-h1, .ed-h1-main { overflow-wrap: anywhere; }\n    .ed-cover img, .ed-band-photo img, .ed-gate-stage img, .ed-split-photo img {\n      object-position: var(--ed-hero-pos, center center);\n      filter: brightness(var(--ed-hero-bright, 1));\n    }\n    .ed-cover[data-title-align="center"] .ed-h1,\n    .ed-cover[data-title-align="center"] .ed-subtitle-official,\n    .ed-cover[data-title-align="center"] .ed-monograph-host { text-align: center; justify-content: center; }\n    .ed-cover[data-title-align="right"] .ed-h1,\n    .ed-cover[data-title-align="right"] .ed-subtitle-official,\n    .ed-cover[data-title-align="right"] .ed-monograph-host { text-align: right; justify-content: flex-end; }\n    .ed-prep-box { background: var(--ed-surface, #fff); border: 1.5px solid var(--ed-rule-strong, #181a1e); padding: 20px 24px; }\n    .ed-prep-h2 { margin: 0 0 14px; font-size: 1.18rem; letter-spacing: -0.02em; }\n    .ed-prep-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 20px; }\n    .ed-prep-item { border-top: 1px solid var(--ed-rule, #d8d4ca); padding-top: 8px; }\n    .ed-prep-k { display: block; font-size: 0.78rem; font-weight: 700; color: var(--ed-accent); margin-bottom: 4px; }\n    .ed-prep-v { font-size: 0.94rem; line-height: 1.55; }\n    .ed-solo-card { display: grid; grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); gap: 28px; background: var(--ed-surface, #fff); border-top: 2px solid var(--ed-rule-strong, #181a1e); border-bottom: 1px solid var(--ed-rule, #d8d4ca); padding: 28px 0; }\n    @media (max-width: 760px) { .ed-solo-card { grid-template-columns: 1fr; gap: 16px; } }\n    .ed-solo-kicker { display: inline-block; font-size: 0.78rem; font-weight: 700; color: var(--ed-accent); letter-spacing: 0.04em; margin-bottom: 6px; }\n    .ed-solo-name { margin: 0 0 6px; font-size: 1.45rem; }\n    .ed-solo-aff { color: var(--ed-muted); font-size: 0.94rem; }\n    .ed-solo-talk-title { margin: 0 0 12px; font-size: clamp(1.35rem, 2.3vw, 1.85rem); line-height: 1.3; letter-spacing: -0.025em; }\n    .ed-solo-meta-row { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 16px; font-size: 0.92rem; color: var(--ed-muted); }\n    .ed-solo-abstract h4 { margin: 0 0 8px; font-size: 0.88rem; color: var(--ed-muted); }\n    .ed-solo-abstract p { margin: 0; font-size: 1rem; line-height: 1.72; white-space: pre-line; }\n    .ed-intensive-speaker { background: var(--ed-surface, #fff); border-left: 4px solid var(--ed-accent); padding: 14px 18px; margin-bottom: 18px; }\n    .ed-int-who { font-size: 1.08rem; }\n    .ed-int-aff { color: var(--ed-muted); font-size: 0.92rem; margin-left: 8px; }\n    .ed-int-list { border-top: 1.5px solid var(--ed-rule-strong, #181a1e); }\n    .ed-int-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 18px; padding: 16px 0; border-bottom: 1px solid var(--ed-rule, #d8d4ca); align-items: baseline; }\n    .ed-int-row.is-break { padding: 10px 0; color: var(--ed-muted); font-size: 0.9rem; background: rgba(0,0,0,0.015); }\n    .ed-int-ord { display: inline-block; font-weight: 700; color: var(--ed-accent); margin-right: 8px; font-size: 0.86rem; }\n    .ed-int-time { font-variant-numeric: tabular-nums; font-size: 0.93rem; color: var(--ed-muted); }\n    .ed-int-body h3 { margin: 0; font-size: 1.12rem; line-height: 1.38; }\n    @media (max-width: 640px) { .ed-int-row { grid-template-columns: 1fr; gap: 4px; } }\n    .ed-sched-search-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 14px; }\n    .ed-sched-search-input { flex: 1 1 240px; max-width: 380px; min-height: 44px; padding: 8px 13px; border: 1px solid var(--ed-rule-strong, #181a1e); background: var(--ed-surface, #fff); color: var(--ed-ink); font: inherit; font-size: 0.92rem; }\n    .ed-sched-reset-btn { min-height: 44px; padding: 8px 14px; border: 1px solid var(--ed-rule-strong, #181a1e); background: transparent; color: var(--ed-ink); font: inherit; font-size: 0.86rem; font-weight: 600; cursor: pointer; }\n    .ed-sched-empty { width: 100%; margin: 6px 0 0; padding: 14px; background: var(--ed-surface, #fff); border: 1px dashed var(--ed-muted); font-size: 0.92rem; color: var(--ed-muted); }\n'
     return f"""<!DOCTYPE html>
 <html lang="{esc(lang)}" data-editorial-composition="{esc(plan['composition'])}" data-editorial-body="{esc(plan['body_mode'])}" data-motion-motif="{esc(motion_plan['motif'])}" data-motion-active="{'1' if motion_plan['active'] else '0'}">
 <head>

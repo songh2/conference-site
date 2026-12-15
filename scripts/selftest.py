@@ -281,6 +281,8 @@ def main():
     selftest_public_asset_pipeline()
     print("14. 2026-12 재설계 (공유 코어 3종 구도·추천/스키마/대비·Asia/Seoul 5상태 등록·최소 입력·문서 정합성)")
     selftest_redesign_2026_12()
+    print("15. 카본 1차 스튜디오 (7종 행사 유형·독립 조합·가상 예시 격리·Folio 3종 동기화/모바일 순서·공개본 미리보기)")
+    selftest_carbon_phase1()
     print("FAILED %d" % fails if fails else "ALL PASSED")
     sys.exit(1 if fails else 0)
 
@@ -2372,6 +2374,122 @@ def selftest_v3_editorial():
             and dpi_banner["action"] == "retypeset_vector_planes"
             and d_fk_live["artwork_manifest"]["design_approval_status"] == "pending",
             f"4.3 5절 회귀: 일정 시각 변경 시 구도 지문 100% 불변 · 원화 누락 시 활자 표지 안전 폴백 · 6000mm 현수막 {dpi_banner['effective_ppi']} PPI 미달 시 선·색면 재조판 · 디자인 승인 '대기' 분리 확인",
+        )
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+
+
+def selftest_carbon_phase1():
+    import copy
+    import editorial_engine as EE
+    tmp = Path(tempfile.mkdtemp(prefix="conf-carbon-p1-"))
+    try:
+        # 1) Folio 3종(wave, fold, orbit) 썸네일 SVG == 실제 표지 생성기 단일 경로 완전 일치 + 모바일 DOM 순서(제목 -> 핵심 정보/CTA -> 그래픽)
+        ex_data = json.loads((ROOT / "sites" / "example-2027" / "conference.json").read_text(encoding="utf-8"))
+        folio_sync_ok = True
+        folio_order_ok = True
+        for fk in ("wave", "fold", "orbit"):
+            expected_svg, _ink, _paper = EE.build_folio_svg(fk, standalone=True)
+            disk_svg = (ROOT / "web" / f"{fk}.svg").read_text(encoding="utf-8").strip()
+            if expected_svg.strip() != disk_svg:
+                folio_sync_ok = False
+            d_f = copy.deepcopy(ex_data)
+            d_f["web_style"] = "editorial"
+            d_f["editorial_design"] = {
+                "composition": "monograph-ledger",
+                "visual_mode": "typographic",
+                "artwork_mode": "typographic",
+                "title_font": "sans",
+                "folio": fk,
+            }
+            html_f = EE.build_editorial_web_html(d_f)
+            i_top = html_f.find('class="ed-monograph-top"')
+            i_cols = html_f.find('class="ed-monograph-columns"')
+            i_svg = html_f.find('class="folio-print"')
+            if not (0 < i_top < i_cols < i_svg):
+                folio_order_ok = False
+        ok(folio_sync_ok and folio_order_ok, "1차 Folio 3종(wave·fold·orbit): web/*.svg 썸네일 동기화 일치 및 모바일 읽기·키보드 순서(제목 → 일시/장소/버튼 → 그래픽) 검증")
+
+        # 2) 7종 시작 행사 유형 및 독립 조합('1인 여러 날 + 소규모 + 국제') 렌더링 및 단일일 탭 생략/다수 강연 검색창 동작 확인
+        os.environ["CONF_SITE_ROOT"] = str(ROOT)
+        os.environ["CONF_SITE_WORK"] = str(tmp / "work")
+        (tmp / "work" / "assets").mkdir(parents=True, exist_ok=True)
+        sys.path.insert(0, str(ROOT / "web"))
+        import importlib
+        import bridge
+        importlib.reload(bridge)
+
+        import make_studio_presets as MSP
+        fixtures = MSP.extract_fixtures_via_node()
+        ok(len(fixtures) == 7, "1차 시작 화면: 7종 행사 유형 가상 예시 정의 확인")
+        body_markers = {
+            "solo-single": ('data-editorial-body="single-lecture"', False),
+            "solo-intensive": ('data-editorial-body="intensive-day"', False),
+            "solo-series": ('data-editorial-body="series-axis"', False),
+            "multi-single-day": ('data-editorial-body="timetable"', False),
+            "multi-multi-day": ('data-editorial-body="multiday-monograph"', True),
+            "small-workshop": ('data-editorial-body="workshop-compact"', False),
+            "intl-conference": ('data-editorial-body="congress-roles"', True),
+        }
+        all_types_ok = True
+        for tid, (marker, expect_day_tabs) in body_markers.items():
+            fx = copy.deepcopy(fixtures[tid])
+            rendered = bridge.preview(json.dumps(fx, ensure_ascii=False))
+            has_day_bar = '<div class="ed-day-tabs ' in rendered
+            if marker not in rendered or (has_day_bar != expect_day_tabs):
+                all_types_ok = False
+        # 조합 시험: 1인 여러 날 + 소규모 + 국제
+        combo = copy.deepcopy(fixtures["solo-series"])
+        combo["lang_default"] = "en"
+        combo["editorial_design"].update({"small_scale": True, "international": True, "body_mode": "series-axis"})
+        combo_html = bridge.preview(json.dumps(combo, ensure_ascii=False))
+        ok(
+            all_types_ok and 'lang="en"' in combo_html and 'data-editorial-body="series-axis"' in combo_html,
+            "1차 7종 행사 유형별 본문 구조 차별화(단일일 날짜탭 생략·집중강의·연속시리즈·워크숍·다일·국제) 및 독립 조합('1인 여러 날+소규모+국제') 통과",
+        )
+
+        # 3) 가상 예시(_virtual_sample) 공개 ZIP / 인계본 차단 + 권리 보류(review_pending) 편집 시안 vs 공개본 미리보기 분리
+        blocked_zip = False
+        try:
+            bridge.make_zip(json.dumps(fixtures["solo-single"], ensure_ascii=False))
+        except ValueError:
+            blocked_zip = True
+        (tmp / "work" / "assets" / "brochure").mkdir(parents=True, exist_ok=True)
+        # 1x1 dummy webp/png bytes for draft vs public preview check
+        dummy_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+        (tmp / "work" / "assets" / "brochure" / "b01.png").write_bytes(dummy_png)
+        d_pend = copy.deepcopy(ex_data)
+        d_pend["web_style"] = "editorial"
+        d_pend["editorial_design"] = {"composition": "band-architecture", "visual_mode": "photo"}
+        d_pend["hero"] = {"image": "assets/brochure/b01.png", "credit": {"ko": "검토용 사진", "en": "Review photo"}}
+        d_pend["photo_rights"] = {"assets/brochure/b01.png": {"status": "review_pending"}}
+        b_draft = json.loads(bridge.preview_bundle(json.dumps(d_pend, ensure_ascii=False), "", False, False))
+        b_pub = json.loads(bridge.preview_bundle(json.dumps(d_pend, ensure_ascii=False), "", False, True))
+        ok(
+            blocked_zip
+            and "data:image/png;base64," in b_draft["html"]
+            and "data:image/png;base64," not in b_pub["html"]
+            and len(b_pub["clearance_notes"]) >= 1
+            and 'data-editorial-composition="monograph-ledger"' in b_pub["html"],
+            "1차 가상 예시 공개 ZIP 유출 차단 및 미승인(review_pending) 사진의 '편집 시안(표시)' vs '공개본(활자 대체+사유 안내)' 즉시 전환 검증",
+        )
+
+        # 4) 극단 콘텐츠(긴 한글·공백 없는 영문·2줄 기관명·시각 미정·등록 링크 없음) 빈 버튼 0건 검증
+        d_edge = copy.deepcopy(ex_data)
+        d_edge["web_style"] = "editorial"
+        d_edge["title"] = {
+            "ko": "초장문한글제목과복합학문융합연구를위한제24회동아시아국제학술심포지엄및신진연구자공동워크숍 2027",
+            "en": "InternationalSymposiumOnUltraLongUnbrokenCompoundTerminologyInComputationalSciences 2027",
+        }
+        d_edge["host"] = {"ko": "예시대학교 자연과학대학 수리과학부\n예시대학교 고등과학융합연구원 공동주관", "en": "School of Math\nInstitute of Advanced Convergence"}
+        d_edge["registration"] = {"status": "open", "form_url": "", "endpoint": ""}
+        d_edge["program"][0]["items"][0]["time"] = ""
+        edge_html = EE.build_editorial_web_html(d_edge)
+        ok(
+            'href=""' not in edge_html and "overflow-wrap: anywhere" in edge_html,
+            "1차 극단 입력(초장문 한글·공백 없는 영문·2줄 기관명·시각 미정·등록 링크 없음): 빈 링크 버튼 0건 및 줄바꿈 보호 통과",
         )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

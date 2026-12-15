@@ -141,27 +141,61 @@ def _inline_assets(obj, allowed_set):
     return obj
 
 
-def preview(data_json, style_override="", compare_only=False):
-    """미리보기용 index.html. style_override 가 있으면 원본을 바꾸지 않고 해당 구도 사본으로 그린다.
-    compare_only=True 이면 작은 비교 카드에서 실제 등록 신청이 전송되지 않도록 data-compare-preview 표시를 넣는다."""
-    raw = _loads(data_json)
+def _render_preview_internal(data_json, style_override="", compare_only=False, public_deploy_view=False):
+    raw = copy.deepcopy(_loads(data_json))
+    raw.pop("_virtual_sample", None)
     if style_override:
-        raw = copy.deepcopy(raw)
         raw["web_style"] = str(style_override).strip()
+    clearance_notes = []
+    excluded_refs = []
+    if public_deploy_view:
+        gov = PP.inspect_photo_governance(raw, for_public_deploy=True)
+        excluded_refs = list(gov.get("excluded_public_refs") or [])
+        raw, clearance_notes = PP.filter_data_for_public_deploy(raw, allow_pending_preview=False)
     pub, _ = B.protect_emails(raw)
     allowed_set = set(PF.collect_public_asset_refs(pub, want_ics=False))
     data = _inline_assets(pub, allowed_set)
-    site = _site(data, "preview", public_only=True)
+    site = _site(data, "preview-pub" if public_deploy_view else "preview", public_only=True)
     saved = B.validate
     B.validate = lambda d: ([], [])
     try:
         with _quiet():
-            path = B.build(site, None, quiet=True, allow_pending_preview=True)
+            path = B.build(site, None, quiet=True, allow_pending_preview=not bool(public_deploy_view))
         html = path.read_text(encoding="utf-8")
         extra_attr = "data-embedded-only data-compare-preview" if compare_only else "data-embedded-only"
-        return html.replace('<script id="site-data" type="application/json">', f'<script id="site-data" type="application/json" {extra_attr}>', 1)
+        if public_deploy_view:
+            extra_attr += " data-public-deploy-view"
+        rendered = html.replace('<script id="site-data" type="application/json">', f'<script id="site-data" type="application/json" {extra_attr}>', 1)
+        return rendered, clearance_notes, excluded_refs
     finally:
         B.validate = saved
+
+
+def preview(data_json, style_override="", compare_only=False, public_deploy_view=False):
+    """미리보기용 index.html. public_deploy_view=True 이면 미승인(review_pending) 사진을 실제 배포본과 동일하게 제외하고 활자 대체본을 그린다."""
+    rendered, _notes, _excl = _render_preview_internal(
+        data_json,
+        style_override=style_override,
+        compare_only=compare_only,
+        public_deploy_view=public_deploy_view,
+    )
+    return rendered
+
+
+def preview_bundle(data_json, style_override="", compare_only=False, public_deploy_view=False):
+    """미리보기 HTML 과 공개본 전환 사유(권리 보류 제외 목록 등)를 함께 돌려준다."""
+    rendered, notes, excl = _render_preview_internal(
+        data_json,
+        style_override=style_override,
+        compare_only=compare_only,
+        public_deploy_view=public_deploy_view,
+    )
+    return json.dumps({
+        "html": rendered,
+        "clearance_notes": notes,
+        "excluded_public_refs": excl,
+        "public_deploy_view": bool(public_deploy_view),
+    }, ensure_ascii=False)
 
 
 def recommend_style(data_json):
@@ -172,6 +206,8 @@ def recommend_style(data_json):
 def make_zip(data_json):
     """배포용 ZIP(bytes). 원본 → 공개용 객체 → 공개 허용 자산 참조 → 새 임시 폴더 → ZIP 순서로 CLI build --deploy 와 동일하게 생성."""
     data = _loads(data_json)
+    if data.get("_virtual_sample"):
+        raise ValueError("미리보기용 가상 예시 데이터는 공개 배포용 ZIP 으로 내보낼 수 없습니다. 실제 행사 원고를 입력해 주세요.")
     errors, _w = V.validate(data)
     if errors:
         raise ValueError("검사 오류 " + str(len(errors)) + "건을 먼저 고쳐 주세요")
@@ -449,6 +485,8 @@ def audit_zip(data_json):
 def make_handover(data_json):
     """[내부 인수인계용 패키지] ZIP(bytes): internal/conference.json + ASSET_RIGHTS.json + HANDOVER.md."""
     data = _loads(data_json)
+    if data.get("_virtual_sample"):
+        raise ValueError("미리보기용 가상 예시 데이터는 인수인계 패키지에 포함할 수 없습니다.")
     site = _site(data, "handover-src")
     return PF.make_handover_zip(data, assets_dir=site / "assets")
 

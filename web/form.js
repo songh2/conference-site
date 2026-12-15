@@ -224,24 +224,92 @@ const typeTips = {
   speakerRef: '연사 목록에 먼저 이름을 등록하고 해당 발표와 연결하세요.',
   slides: '공개 허락을 받은 최종 발표자료를 선택하고 링크가 열리는지 확인하세요.',
 };
-function addWritingGuide(el, f, path) {
+const LIST_CONTEXT_LABELS = {
+  speakers: '연사',
+  program: '일정 날짜',
+  items: '시간표 항목',
+  committees: '위원회',
+  members: '위원',
+  contact: '문의처',
+  routes: '경로 카드',
+  steps: '이동 단계',
+  legend: '범례',
+  attendance_options: '참석 구분',
+  notices: '공지',
+  downloads: '자료',
+  gallery: '사진',
+  sponsors: '지원 기관',
+  credits: '기관 표기',
+  _slides: '발표자료',
+};
+
+export function describePathContext(path) {
+  if (!Array.isArray(path) || !path.length) return '';
+  const parts = [];
+  for (let i = 0; i < path.length; i++) {
+    if (typeof path[i] === 'number' && i > 0) {
+      const parentKey = String(path[i - 1]);
+      const noun = LIST_CONTEXT_LABELS[parentKey] || parentKey;
+      parts.push(`${path[i] + 1}번째 ${noun}`);
+    }
+  }
+  return parts.join(' · ');
+}
+
+let externalGuideResolver = null;
+export function registerFieldGuideResolver(fn) {
+  externalGuideResolver = typeof fn === 'function' ? fn : null;
+}
+
+function addWritingGuide(el, f, path, ctx) {
   if (!el || !f.label || f.type === 'group') return;
   const id = nextId();
+  const ctxPrefix = describePathContext(path);
+  const fullLabel = ctxPrefix ? `${ctxPrefix} · ${f.label}` : f.label;
+  const customSpec = externalGuideResolver ? externalGuideResolver(f, path, ctx) : null;
+
   const titleTip = f.key === 'title' && (path.length === 1
     ? '공식 행사명을 적으세요. 예를 들어 2027 봄 학술대회입니다. 날짜와 장소는 별도 칸에 입력하세요.'
     : '공식 프로그램에 적힌 제목을 옮기고 발표 순서와 대조하세요.');
-  const tip = titleTip || fieldTips[f.key] || typeTips[f.type] || f.placeholder ||
+  const fallbackTip = titleTip || fieldTips[f.key] || typeTips[f.type] || f.placeholder ||
     ('확정된 ' + f.label + ' 내용을 원문과 대조한 뒤 입력하세요. 미정인 선택 항목은 비워 두세요.');
-  const guide = h('details', { class:'writing-guide' }, [
-    h('summary', { text:'작성 방법', 'aria-label':f.label + ' 작성 방법' }),
-    h('p', { id, text:tip }),
+
+  if (customSpec && customSpec.brief && !f.help && !el.querySelector(':scope > .f-help')) {
+    const briefEl = h('div', { class: 'f-help f-brief-guide', text: customSpec.brief });
+    const head0 = el.querySelector(':scope > .f-list-head');
+    if (head0) head0.after(briefEl);
+    else el.appendChild(briefEl);
+  }
+
+  let detailBody;
+  if (customSpec && customSpec.purpose) {
+    detailBody = h('div', { id, class: 'writing-guide-body' }, [
+      h('p', { class: 'wg-line' }, [h('b', { text: '용도: ' }), customSpec.purpose]),
+      customSpec.example ? h('p', { class: 'wg-line' }, [h('b', { text: '입력 예시: ' }), customSpec.example]) : null,
+      h('p', { class: 'wg-line' }, [h('b', { text: '필수 여부·빈칸 동작: ' }), customSpec.requiredInfo || (f.required ? '필수 항목입니다. 비워 두면 배포 ZIP 생성 전 점검에서 안내합니다.' : '선택 항목입니다. 비워 두면 공개 화면에서 해당 요소가 자동으로 생략됩니다.')]),
+      customSpec.verify ? h('p', { class: 'wg-line' }, [h('b', { text: '확인 방법: ' }), customSpec.verify]) : null,
+      customSpec.mistake ? h('p', { class: 'wg-line' }, [h('b', { text: '자주 하는 실수·복구: ' }), customSpec.mistake]) : null,
+    ].filter(Boolean));
+  } else {
+    detailBody = h('p', { id, text: fallbackTip });
+  }
+
+  const guide = h('details', { class: 'writing-guide' }, [
+    h('summary', { text: '작성 방법', 'aria-label': fullLabel + ' 작성 방법' }),
+    detailBody,
   ]);
   const head = el.querySelector(':scope > .f-list-head');
-  if (head) head.after(guide);
+  const afterBrief = el.querySelector(':scope > .f-brief-guide');
+  if (head) (afterBrief || head).after(guide);
   else el.appendChild(guide);
-  if (!head) el.querySelectorAll('input:not([type=hidden]),textarea,select').forEach(input => {
+  if (!head) el.querySelectorAll('input:not([type=hidden]),textarea,select').forEach((input) => {
     input.setAttribute('aria-describedby', [input.getAttribute('aria-describedby'), id].filter(Boolean).join(' '));
-    if (f.type === 'bi' || f.type === 'bitext') input.setAttribute('aria-label', f.label + ' ' + input.previousElementSibling?.textContent);
+    if (f.type === 'bi' || f.type === 'bitext') {
+      const langTxt = (input.previousElementSibling && input.previousElementSibling.textContent) || '';
+      input.setAttribute('aria-label', `${fullLabel} (${langTxt})`.trim());
+    } else if (!input.getAttribute('aria-label') && ctxPrefix) {
+      input.setAttribute('aria-label', fullLabel);
+    }
   });
 }
 
@@ -250,7 +318,7 @@ function renderField(f, ctx, base) {
   const R = RENDER[f.type];
   if (!R) return h('div', { class: 'f-error', text: '알 수 없는 항목 형식: ' + f.type });
   const el = R(f, ctx, path, base);
-  addWritingGuide(el, f, path);
+  addWritingGuide(el, f, path, ctx);
   const dp = pathAttr(f.key == null && f.id ? base.concat([f.id]) : path);
   if (el && dp && !el.getAttribute('data-path')) el.setAttribute('data-path', dp);
   return el;
@@ -428,7 +496,7 @@ const RENDER = {
         h('button', { type: 'button', class: 'mini', title: '위로 이동', 'aria-label': '위로 이동', text: '↑', disabled: i === 0 ? true : null, onclick: (e) => { e.preventDefault(); move(ctx, path, i, i - 1); } }),
         h('button', { type: 'button', class: 'mini', title: '아래로 이동', 'aria-label': '아래로 이동', text: '↓', disabled: i === arr.length - 1 ? true : null, onclick: (e) => { e.preventDefault(); move(ctx, path, i, i + 1); } }),
         h('button', { type: 'button', class: 'mini', title: '이 항목 복제', 'aria-label': '이 항목 복제', text: '복제', onclick: (e) => { e.preventDefault(); const list = getPath(ctx.root(), path); const copy = JSON.parse(JSON.stringify(list[i])); if (path.length === 1 && path[0] === 'speakers') { copy.id = ''; copy.id = makeAutoSpeakerId(copy, list); } list.splice(i + 1, 0, copy); ctx.openSet.add(path.concat([i + 1]).join('.')); ctx.changed(path, { structure: true }); } }),
-        h('button', { type: 'button', class: 'mini danger', title: '이 항목 삭제', 'aria-label': '이 항목 삭제', text: '삭제', onclick: (e) => { e.preventDefault(); if (confirm('이 항목을 지울까요?')) { getPath(ctx.root(), path).splice(i, 1); ctx.openSet.clear(); ctx.changed(path, { structure: true }); } } }),
+        h('button', { type: 'button', class: 'mini danger', title: '이 항목 삭제', 'aria-label': `${f.label} ${i + 1}번째 항목 삭제`, text: '삭제', onclick: (e) => { e.preventDefault(); if (confirm('이 항목을 지울까요?')) { getPath(ctx.root(), path).splice(i, 1); remapOpenSetOnRemove(ctx.openSet, path, i); ctx.changed(path, { structure: true }); } } }),
       ]);
       sum.appendChild(tools);
       det.appendChild(sum);
@@ -683,12 +751,50 @@ function assetField(f, ctx, path, base) {
   return h('div', { class: 'field field-asset' }, [label(f, id), h('div', { class: 'asset-row' }, [input, pick, clear, file]), thumb, help(f)]);
 }
 
+function remapOpenSetOnSwap(openSet, listPath, i, j) {
+  if (!openSet) return;
+  const prefix = listPath.join('.') + '.';
+  const next = new Set();
+  for (const k of openSet) {
+    if (!k.startsWith(prefix)) { next.add(k); continue; }
+    const rest = k.slice(prefix.length);
+    const m = rest.match(/^(\d+)(\..*|$)/);
+    if (!m) { next.add(k); continue; }
+    const idx = Number(m[1]);
+    const tail = m[2] || '';
+    if (idx === i) next.add(`${prefix}${j}${tail}`);
+    else if (idx === j) next.add(`${prefix}${i}${tail}`);
+    else next.add(k);
+  }
+  openSet.clear();
+  for (const k of next) openSet.add(k);
+}
+
+function remapOpenSetOnRemove(openSet, listPath, removedIdx) {
+  if (!openSet) return;
+  const prefix = listPath.join('.') + '.';
+  const next = new Set();
+  for (const k of openSet) {
+    if (!k.startsWith(prefix)) { next.add(k); continue; }
+    const rest = k.slice(prefix.length);
+    const m = rest.match(/^(\d+)(\..*|$)/);
+    if (!m) { next.add(k); continue; }
+    const idx = Number(m[1]);
+    const tail = m[2] || '';
+    if (idx === removedIdx) continue;
+    if (idx > removedIdx) next.add(`${prefix}${idx - 1}${tail}`);
+    else next.add(k);
+  }
+  openSet.clear();
+  for (const k of next) openSet.add(k);
+}
+
 function move(ctx, path, i, j) {
   const list = getPath(ctx.root(), path);
   if (!Array.isArray(list) || j < 0 || j >= list.length) return;
   const [x] = list.splice(i, 1);
   list.splice(j, 0, x);
-  ctx.openSet.clear();
+  remapOpenSetOnSwap(ctx.openSet, path, i, j);
   ctx.openSet.add(path.concat([j]).join('.'));
   ctx.changed(path, { structure: true });
 }
