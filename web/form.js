@@ -185,11 +185,72 @@ export function renderFields(container, fields, ctx, basePath) {
   for (const f of fields) container.appendChild(renderField(f, ctx, basePath || []));
 }
 
+const fieldTips = {
+  slug: '홈페이지 주소 끝에 붙는 이름입니다. 예를 들어 spring-2027처럼 영문과 숫자, 붙임표를 사용하세요. 공개 후에는 유지하세요.',
+  short_title: '상단 메뉴에 들어갈 짧은 이름입니다. 휴대폰에서 한 줄로 읽히는지 확인하세요.',
+  subtitle: '행사명 아래에 이번 행사의 핵심 주제를 한 문장으로 적으세요.',
+  start: '달력에서 행사 첫날을 선택하세요. 사전행사가 있다면 본행사 시작일과 구분하세요.',
+  end: '행사가 끝나는 날입니다. 시작일보다 앞선 날짜가 아닌지 확인하세요.',
+  timezone: '한국에서 열리면 Asia/Seoul을 사용하세요. 해외 행사라면 현지 시간대를 확인하세요.',
+  time: '예를 들어 09:30–10:20처럼 시작과 끝을 24시간제로 적고 앞 순서와 겹치는지 확인하세요.',
+  room: '참가자가 찾아갈 건물명과 호실을 함께 적으세요. 예를 들어 연구관 301호입니다.',
+  speaker_id: '먼저 연사를 추가한 뒤 해당 발표자를 선택하세요. 시간표에서 이름을 눌러 연결을 확인하세요.',
+  abstract: '발표자가 제공한 초록을 붙여 넣고 줄바꿈과 수식이 맞는지 확인하세요.',
+  form_url: '참가자용 신청 링크를 복사하세요. 로그아웃한 창에서 직접 열어 편집 화면이 나오지 않는지 확인하세요.',
+  endpoint: '내장 신청서를 쓸 때만 배포한 웹 앱 주소를 넣으세요. 시트 편집 링크와 구분하세요.',
+  privacy_notice: '실제로 수집하는 정보, 이용 목적과 보관 기간을 담당자와 확인한 뒤 작성하세요.',
+  portrait_consent: '사진을 홈페이지에 공개해도 된다는 동의를 받은 경우에만 선택하세요.',
+  alt: '이미지를 볼 수 없는 분을 위해 로고의 기관명이나 사진의 핵심 내용을 짧게 적으세요.',
+  email: '공개 가능한 업무용 주소를 넣고 철자와 도메인을 확인하세요.',
+  site_url: '공개될 홈페이지 전체 주소를 https://부터 넣으세요. 게시 후 QR 코드로 직접 열어보세요.',
+  map_url: '지도에서 정확한 행사장 핀을 선택하고 공유 링크를 복사하세요.',
+  affiliation: '발표자가 확인한 소속 기관과 부서명을 적으세요.',
+  fee: '참가비와 납부 방법을 함께 적으세요. 무료로 확정된 경우에는 무료라고 적으세요.',
+  directions: '가까운 역이나 정류장부터 행사장 입구까지 이동 순서대로 적으세요.',
+};
+const typeTips = {
+  bi: '한국어와 영어를 각각 작성하고 미리보기에서 언어를 전환해 두 표기를 확인하세요.',
+  bitext: '언어별로 문단을 나누어 적고 휴대폰에서도 문단 길이가 적절한지 확인하세요.',
+  check: '이 기능을 사용할 때만 선택하세요. 선택을 해제하면 다시 꺼집니다.',
+  number: '표시된 단위를 확인하고 숫자만 입력하세요.',
+  date: '달력에서 날짜를 선택하고 연도와 월을 다시 확인하세요.',
+  select: '목록에서 한 가지를 선택하세요. 미리보기에서 결과를 비교하며 바꿀 수 있습니다.',
+  list: '추가 버튼으로 한 건씩 입력하세요. 삭제하기 전에 대상 항목을 확인하세요.',
+  bilist: '한 항목씩 추가하고 같은 내용의 한국어와 영어를 한 쌍으로 맞추세요.',
+  asset: '공개해도 되는 파일만 선택하세요. 내보낸 폴더에서 해당 파일이 열리는지 확인하세요.',
+  color: '색상표에서 고른 뒤 배경과 글자가 또렷하게 구분되는지 확인하세요.',
+  theme: '색상 견본을 선택하고 미리보기에서 본문과 버튼의 가독성을 확인하세요.',
+  days: '프로그램에서 날짜를 먼저 만든 뒤 해당하는 날을 선택하세요.',
+  speakerRef: '연사 목록에 먼저 이름을 등록하고 해당 발표와 연결하세요.',
+  slides: '공개 허락을 받은 최종 발표자료를 선택하고 링크가 열리는지 확인하세요.',
+};
+function addWritingGuide(el, f, path) {
+  if (!el || !f.label || f.type === 'group') return;
+  const id = nextId();
+  const titleTip = f.key === 'title' && (path.length === 1
+    ? '공식 행사명을 적으세요. 예를 들어 2027 봄 학술대회입니다. 날짜와 장소는 별도 칸에 입력하세요.'
+    : '공식 프로그램에 적힌 제목을 옮기고 발표 순서와 대조하세요.');
+  const tip = titleTip || fieldTips[f.key] || typeTips[f.type] || f.placeholder ||
+    ('확정된 ' + f.label + ' 내용을 원문과 대조한 뒤 입력하세요. 미정인 선택 항목은 비워 두세요.');
+  const guide = h('details', { class:'writing-guide' }, [
+    h('summary', { text:'작성 방법', 'aria-label':f.label + ' 작성 방법' }),
+    h('p', { id, text:tip }),
+  ]);
+  const head = el.querySelector(':scope > .f-list-head');
+  if (head) head.after(guide);
+  else el.appendChild(guide);
+  if (!head) el.querySelectorAll('input:not([type=hidden]),textarea,select').forEach(input => {
+    input.setAttribute('aria-describedby', [input.getAttribute('aria-describedby'), id].filter(Boolean).join(' '));
+    if (f.type === 'bi' || f.type === 'bitext') input.setAttribute('aria-label', f.label + ' ' + input.previousElementSibling?.textContent);
+  });
+}
+
 function renderField(f, ctx, base) {
   const path = f.key == null ? base.slice() : base.concat([f.key]);
   const R = RENDER[f.type];
   if (!R) return h('div', { class: 'f-error', text: '알 수 없는 항목 형식: ' + f.type });
   const el = R(f, ctx, path, base);
+  addWritingGuide(el, f, path);
   const dp = pathAttr(f.key == null && f.id ? base.concat([f.id]) : path);
   if (el && dp && !el.getAttribute('data-path')) el.setAttribute('data-path', dp);
   return el;

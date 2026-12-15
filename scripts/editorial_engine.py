@@ -4993,6 +4993,98 @@ def _build_editorial_js():
 """
 
 
+def _folio_cover(edition):
+    """Decorative print series. Each leaf is drawn back to front, without scripts."""
+    ink, paper = {
+        "wave": ("#233be5", "#f5f6ff"),
+        "fold": ("#ad3014", "#fff3e4"),
+        "orbit": ("#006351", "#ebfaf1"),
+    }[edition]
+    leaves = []
+    for i in range(87):
+        t = i / 86
+        x, y = 185 + 270*t, 285 - 150*t
+        angle = -65 + 215*t
+        if edition == "fold":
+            shape = '<rect x="-123" y="-123" width="246" height="246" rx="9"/>'
+            angle = -15 + 110*t
+        else:
+            shape = '<ellipse rx="151" ry="69"/>'
+        if edition == "orbit":
+            x, y, angle = 320, 210, 360*t
+            shape = '<ellipse cx="85" rx="150" ry="70" fill="none"/>'
+        leaves.append(f'<g transform="translate({x:.1f} {y:.1f}) rotate({angle:.1f})">{shape}</g>')
+    art = (f'<svg class="folio-print" aria-hidden="true" viewBox="0 -40 640 500" '
+           f'fill="{paper}" stroke="{ink}" stroke-width="1.6">{"".join(leaves)}</svg>')
+    css = """
+    @media screen {
+      :root { --ed-ink:#11141c; --ed-accent:INK; --ed-bg:#fff; --ed-muted:#49505a; }
+      .ed-cover-monograph { background:PAPER; padding:0; border:0; }
+      .ed-cover-monograph .ed-grid-wrap {
+        display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+        align-items:center; padding-block:clamp(26px,4vw,68px) 32px;
+      }
+      .ed-monograph-top { border:0; padding:0; min-width:0; }
+      .ed-monograph-host { color:INK; display:flex; align-items:center; gap:10px; margin-bottom:24px; }
+      .ed-monograph-host:before { content:""; width:28px; height:3px; background:INK; flex:none; }
+      .ed-cover .ed-h1 { display:block; line-height:1.08; letter-spacing:-.065em; text-wrap:balance; }
+      .ed-cover .ed-h1.is-display { font-size:clamp(2.2rem,5.6vw,5.3rem); }
+      .ed-cover .ed-h1.is-long { font-size:clamp(1.9rem,3.7vw,3.8rem); }
+      .ed-cover .ed-h1-year { display:block; font:500 1em/1.06 Arial,sans-serif; letter-spacing:-.07em; color:INK; opacity:1; }
+      .ed-cover .ed-subtitle-official { margin-top:22px; font-size:1.05rem; }
+      .ed-cover .ed-subtitle-topic { font-size:1rem; margin-top:8px; }
+      .folio-print { width:100%; display:block; }
+      .ed-monograph-columns { grid-column:1/-1; margin-top:30px; border-top:2px solid; padding-top:10px; align-self:stretch; }
+      .ed-monograph-columns > *, .ed-mono-v, .ed-ledger-lbl { min-width:0; }
+      .ed-ledger-day { padding-block:13px; }
+      .ed-ledger-day:hover { background:#ffffff80; }
+      .ed-ledger-num, .ed-mono-k { color:INK; }
+      .ed-cta-primary { background:INK; border-color:INK; color:white; min-height:46px; border-radius:4px; }
+      .ed-cta-primary:hover { background:#12151e; }
+      .ed-cover .ed-kw, .ed-h1-main { white-space:normal; overflow-wrap:anywhere; max-width:100%; }
+      .ed-cover .ed-kw { display:inline; }
+      .ed-section h2 { letter-spacing:-.045em; }
+      .ed-nav-link, .ed-lang-btn { min-height:44px; display:inline-flex; align-items:center; }
+    }
+    @media screen and (max-width:760px) {
+      .ed-cover-monograph .ed-grid-wrap { grid-template-columns:minmax(0,1fr); }
+      .ed-cover .ed-h1.is-display { font-size:clamp(2.25rem,10.8vw,4rem); }
+      .folio-print { width:min(100%,360px); margin:12px auto 0; }
+      .ed-monograph-columns { margin-top:14px; gap:18px; grid-template-columns:minmax(0,1fr); }
+      .ed-mono-row { grid-template-columns:4.4em minmax(0,1fr); gap:6px; }
+      .ed-ledger-day { grid-template-columns:auto 1fr; gap:4px 12px; }
+      .ed-ledger-hrs { grid-column:2; }
+      .ed-cover .ed-monograph-host { margin-bottom:14px; }
+    }
+    @media screen and (prefers-reduced-motion:no-preference) {
+      .folio-print { animation:unfold .65s ease-out both; }
+      @keyframes unfold { from { transform:translateY(12px) rotate(-4deg); opacity:.35; } }
+    }
+    @media print { .folio-print { display:none } }
+    """
+    if edition == "fold":
+        css += """
+        @media screen and (min-width:761px) {
+          .folio-print { grid-column:1; grid-row:1; width:92%; }
+          .ed-monograph-top { grid-column:2; grid-row:1; }
+          .ed-cover .ed-h1-year { font-family:Georgia,serif; font-style:italic; }
+        }
+        """
+    if edition == "orbit":
+        css += """
+        @media screen and (min-width:1000px) {
+          .ed-cover-monograph .ed-grid-wrap { grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); }
+          .folio-print { grid-column:2; grid-row:1/3; }
+          .ed-monograph-columns { grid-column:1; grid-template-columns:minmax(0,1fr); gap:16px; }
+          .ed-monograph-index { display:flex; flex-wrap:wrap; gap:8px 16px; }
+          .ed-ledger-day { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:6px 0; }
+          .ed-ledger-num { display:none; }
+          .ed-cover .ed-h1-year { font-size:.72em; }
+        }
+        """
+    return art, css.replace("INK", ink).replace("PAPER", paper)
+
+
 def build_editorial_web_html(public_data, embedded_only=False, compare_preview=False, has_static_ics=False):
     """단일 정적 index.html 을 생성한다. 외부 글꼴·CDN 요청이 없으며 JS 비활성 시에도 전 내용을 읽을 수 있다."""
     d = public_data or {}
@@ -5035,6 +5127,13 @@ def build_editorial_web_html(public_data, embedded_only=False, compare_preview=F
     venue_footer_html = _render_venue_and_colophon_html(d, plan, lang=lang)
 
     css = _build_editorial_css(plan)
+    ed = d.get("editorial_design") or {}
+    edition = ed.get("folio") if isinstance(ed, dict) else None
+    if edition in ("wave", "fold", "orbit") and 'class="ed-cover ed-cover-monograph"' in cover_html:
+        art, style = _folio_cover(edition)
+        marker = '<div class="ed-monograph-columns">'
+        cover_html = cover_html.replace(marker, art + marker, 1)
+        css += style
     js = _build_editorial_js()
     data_attrs = []
     if embedded_only:
