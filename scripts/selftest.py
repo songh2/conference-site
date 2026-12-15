@@ -1842,6 +1842,244 @@ def selftest_v3_editorial():
             and manual_txt.count("**실패 시 복구법**") >= 11,
             "GitHub Pages 운영 매뉴얼 필수 11개 장 및 5대 구성요소(클릭 위치·파일명·예시·성공·복구) 전수 포함",
         )
+
+        # 16. conference-site 4.0/4.1: 웹 모션 · 6초 홍보 포스터 · 7.1절 현장 인쇄물 회귀 시험 10종
+        print("16. conference-site 4.1 (웹 모션·6초 홍보 포스터·7.1절 현장 인쇄물 10종 전수 회귀)")
+        import copy
+        import signage_preflight as SP
+        import make_signage as MS
+        import make_motion_poster as MMP
+
+        # (0-A) motion 미지정 기존 행사 정적 보존 + 미지원/외부 URL 안전 복구 + 장면별 자동 모티프 선택
+        legacy_d = json.loads((ROOT / "sites" / "example-2027" / "conference.json").read_text(encoding="utf-8"))
+        legacy_d.pop("motion", None)
+        mp_legacy = EE.resolve_motion_plan(legacy_d)
+        bad_url_d = copy.deepcopy(legacy_d)
+        bad_url_d["motion"] = {"mode": "auto", "motif": "https://evil.example/x.js"}
+        err_m, warn_m = [], []
+        EE.validate_motion_config(bad_url_d["motion"], err_m, warn_m)
+        mp_bad_val = EE.resolve_motion_plan({"title": {"ko": "시험"}, "motion": {"mode": "unknown-mode"}})
+        mp_win = EE.resolve_motion_plan({
+            "title": {"ko": "정기 정수론 학회 2027"},
+            "hero": {"image": "assets/b02.jpg"},
+            "editorial_design": {"composition": "band-architecture"},
+            "motion": {"version": 1, "mode": "auto"},
+        })
+        mp_long_tba = EE.resolve_motion_plan({
+            "title": {"ko": "제14회 동아시아 산술기하학 및 보형형식 국제 공동 학술대회 2027", "en": "The 14th East Asian Joint International Congress on Arithmetic Geometry and Automorphic Forms 2027"},
+            "editorial_design": {"composition": "monograph-ledger"},
+            "motion": {"version": 1, "mode": "auto"},
+        })
+        ok(
+            (not mp_legacy["present"] and not mp_legacy["active"])
+            and len(err_m) == 1
+            and (not mp_bad_val["active"])
+            and (mp_win["active"] and mp_win["motif"] == "window-rule")
+            and (not mp_long_tba["active"]),
+            "v4.0 모션 규칙: 미지정 행사 정적 보존 · 외부 URL 차단 · 미지원값 static 복구 · 긴 미확정 행사 정지형 자동 선택",
+        )
+
+        # (7.1.G-1) 실측과 업체 정보가 없는 상태: 무대 2안(A/B), 입구·복도 열림, 발주 가능 파일 0개
+        sig_site = tmp / "v41_signage_default"
+        shutil.copytree(ROOT / "sites" / "example-2027", sig_site)
+        sig_out_1 = tmp / "v41_signage_out_1"
+        rep1 = MS.build_signage_suite(sig_site, sig_out_1)
+        has_stage_ab = any(it["role"] == "stage" and it.get("stage_alternative_b") for it in rep1["items"])
+        has_ent = any(it["role"] == "entrance" for it in rep1["items"])
+        has_cor = any(it["role"] == "corridor" for it in rep1["items"])
+        ok(
+            has_stage_ab and has_ent and has_cor
+            and rep1["production_ready_count"] == 0
+            and not (sig_out_1 / "production").exists(),
+            "7.1.G-1 실측·업체 정보 부재 시: 무대 2안(A·B)·입구·복도 교정본 생성 및 발주 가능 파일 0개 잠금",
+        )
+
+        # (7.1.G-2) 600cm와 6m 각각 입력 -> 모두 6000mm 저장; 0·음수·단위 없는 모호한 치수 교정 안내
+        p_600cm = SP.parse_length_to_mm("600cm")
+        p_6m = SP.parse_length_to_mm("6m")
+        p_zero = SP.parse_length_to_mm("0cm")
+        p_neg = SP.parse_length_to_mm("-90cm")
+        p_unitless = SP.parse_length_to_mm("600")
+        ok(
+            p_600cm["ok"] and p_600cm["mm"] == 6000.0 and "600 cm" in p_600cm["display"]
+            and p_6m["ok"] and p_6m["mm"] == 6000.0 and "6 m" in p_6m["display"]
+            and (not p_zero["ok"]) and (not p_neg["ok"]) and (not p_unitless["ok"]),
+            "7.1.G-2 단위 변환: 600cm·6m → 6000mm(원 단위 병기), 0·음수·단위 누락 모호값 차단 및 교정 안내",
+        )
+
+        # (7.1.G-3) 6000×900에서 4500×600으로 변경: 강제 비율 변형 없이 재조판, 제목·기관명 모두 유지
+        d_base = json.loads((sig_site / "conference.json").read_text(encoding="utf-8"))
+        lr_6000 = MS.layout_signage_item(d_base, {"id": "stage-01", "role": "stage", "sizeMm": [6000, 900]})
+        lr_4500 = MS.layout_signage_item(d_base, {"id": "stage-01", "role": "stage", "sizeMm": [4500, 600]})
+        svg_4500 = MS.render_signage_svg(lr_4500, mode="PROOF")
+        t_main_check = EE.resolve_shared_identity(d_base)["title"]["main_ko"]
+        host_check = EE.tx(d_base.get("host"), "ko") or EE.tx(d_base.get("organizer"), "ko")
+        ok(
+            lr_4500["size_mm"] == [4500.0, 600.0]
+            and "preserveAspectRatio=\"none\"" not in svg_4500
+            and t_main_check in svg_4500
+            and (not host_check or host_check in svg_4500)
+            and lr_4500["typography_metrics"]["title_printed_cap_height_mm"] < lr_6000["typography_metrics"]["title_printed_cap_height_mm"],
+            "7.1.G-3 6000×900→4500×600 변경: 비율 강제 찌그러짐 없이 물리 mm 기준 재조판 및 제목·기관명 유지",
+        )
+
+        # (7.1.G-4) 영문명이 긴 행사, 로고 8개와 사진 누락: 글자 압축·로고 왜곡 없음, 분리 보류 이유 표시
+        d_8logos = copy.deepcopy(d_base)
+        d_8logos["hero"] = {"image": ""}
+        d_8logos["title"] = {
+            "ko": "국제 산술기하학 및 보형표현론 합동 학술대회 2027",
+            "en": "International Joint Congress on Arithmetic Algebraic Geometry, Automorphic Representations, and L-Functions 2027",
+        }
+        d_8logos["sponsors"] = [{"name": {"ko": f"후원기관{i}", "en": f"Sponsor {i}"}, "logo": ""} for i in range(1, 9)]
+        lr_8logos = MS.layout_signage_item(d_8logos, {"id": "stage-8logo", "role": "stage", "sizeMm": [6000, 900]})
+        svg_8logos = MS.render_signage_svg(lr_8logos, mode="PROOF")
+        ok(
+            lr_8logos["separate_sponsor_board_proposed"]
+            and "textLength=" not in svg_8logos
+            and any("별도 후원 기관 안내판" in b for b in lr_8logos["readiness"]["blockers"])
+            and not lr_8logos["readiness"]["can_produce_order_files"],
+            "7.1.G-4 장문 영문명·로고 8개·사진 누락: 글자 가로 압축·로고 왜곡 없이 별도 후원 안내판 분리 제안 및 보류",
+        )
+
+        # (7.1.G-5) 2048px 전폭 사진, 최소 100ppi 시험 조건 -> 약 8.7ppi 경고 및 벡터 대안 전환 재검사
+        ppi_full_stage = SP.compute_signage_effective_ppi(2048, 1366, [0, 0, 1, 1], 6000.0, 900.0, min_required_ppi=100.0)
+        lr_photo_fail = MS.layout_signage_item(d_base, {
+            "id": "stage-lowppi", "role": "stage", "sizeMm": [6000, 900],
+            "vendor": {"minEffectivePpi": 100},
+            "photoPlacement": {"origPx": [2048, 1366], "widthMm": 6000, "heightMm": 900, "allowVectorFallback": False},
+        })
+        lr_photo_vec = MS.layout_signage_item(d_base, {
+            "id": "stage-vec-fb", "role": "stage", "sizeMm": [6000, 900],
+            "vendor": {"minEffectivePpi": 100},
+            "photoPlacement": {"origPx": [2048, 1366], "widthMm": 6000, "heightMm": 900, "allowVectorFallback": True},
+        })
+        ok(
+            8.6 <= ppi_full_stage["effective_ppi"] <= 8.8
+            and (not ppi_full_stage["ok"])
+            and ppi_full_stage["needed_px_w_for_min_ppi"] == 23623
+            and len(lr_photo_fail["readiness"]["technical_errors"]) >= 1
+            and len(lr_photo_vec["readiness"]["technical_errors"]) == 0,
+            f"7.1.G-5 2048px 6000mm 전폭 배치 시 {ppi_full_stage['effective_ppi']} PPI(<100 PPI, 필요 {ppi_full_stage['needed_px_w_for_min_ppi']}px) 검출 및 벡터 대안 전환 통과",
+        )
+
+        # (7.1.G-6) 하단 가림과 오른쪽 아일릿 금지 영역 충돌 경고 및 재배치
+        hazard_item = {
+            "id": "stage-hazard", "role": "stage", "variant": "B", "sizeMm": [6000, 900],
+            "occlusionMm": [{"id": "high-podium", "label": "높은 가림물", "critical": True, "rect": [0, 420, 6000, 480]}],
+            "vendor": {"finishingForbidMm": [0, 1100, 0, 0]},
+        }
+        lr_unmoved = MS.layout_signage_item(d_base, hazard_item, auto_relocate=False)
+        lr_relocated = MS.layout_signage_item(d_base, hazard_item, auto_relocate=True)
+        ok(
+            len(lr_unmoved["collisions"]) >= 1
+            and len(lr_relocated["collisions"]) == 0,
+            "7.1.G-6 하단 가림·우측 아일릿 금지 영역 충돌 좌표 검출 및 비가림 안전 영역 자동 재배치 통과",
+        )
+
+        # (7.1.G-7) 복도 앞·뒷면 중 한 면의 화살표가 미확정 -> 해당 면 발주 보류, 방향 추정 금지
+        lr_back_null = MS.layout_signage_item(d_base, {
+            "id": "corridor-01-back", "role": "corridor", "face": "back", "direction": None, "sizeMm": [600, 1800],
+        })
+        svg_back_null = MS.render_signage_svg(lr_back_null, mode="PROOF")
+        ok(
+            not lr_back_null["readiness"]["can_produce_order_files"]
+            and any("진행 방향 화살표가 미확정" in b for b in lr_back_null["readiness"]["blockers"])
+            and "진행 방향 현장 확인 대기" in svg_back_null
+            and all(g[0] not in svg_back_null for g in SP.DIRECTION_GLYPHS.values()),
+            "7.1.G-7 복도 배너 미확정 뒷면 화살표 추정 금지 및 발주 보류 확인",
+        )
+
+        # (7.1.G-8) 예시 강의실 101호를 201호로 변경(별도 사본) -> 전 매체 동시 갱신 + 승인 무효화 + 인쇄 완료분 변경 알림 + 운영 원본 불변
+        d_room_101 = copy.deepcopy(d_base)
+        d_room_101["venue"]["room"] = {"ko": "129동(상산수리과학관) 101호", "en": "Room 101, Building 129"}
+        id_101 = EE.resolve_shared_identity(d_room_101)
+        item_printed = {
+            "id": "entrance-room", "role": "entrance", "sizeMm": [4000, 900], "sizeSource": "measured",
+            "occlusionChecked": True, "alreadyPrinted": True,
+            "vendor": {"scaleDenominator": 10, "bleedMm": 30, "safeInsetMm": 80, "finishing": "열재단", "minEffectivePpi": 100, "colorProfile": "CMYK-JapanColor2001Coated", "format": "PDF"},
+            "approval": {"content": True, "rights": True, "venue": True, "proof": True},
+        }
+        item_printed["approval"]["approvedHash"] = SP.compute_item_spec_hash(id_101["identity_hash"], item_printed)
+
+        d_room_201 = copy.deepcopy(d_room_101)
+        d_room_201["venue"]["room"] = {"ko": "129동(상산수리과학관) 201호", "en": "Room 201, Building 129"}
+        web_201 = EE.build_editorial_web_html(d_room_201)
+        poster_201 = EE.build_editorial_poster_html(d_room_201)
+        og_201 = EE.build_editorial_og_html(d_room_201)
+        motion_201_svg = MMP.build_motion_poster_svg_keyframe(d_room_201, t_sec=6.0)
+        lr_ent_201 = MS.layout_signage_item(d_room_201, item_printed)
+        svg_ent_201 = MS.render_signage_svg(lr_ent_201, mode="PROOF")
+        lr_cor_201 = MS.layout_signage_item(d_room_201, {"id": "cor-201", "role": "corridor", "purpose": "lecture_hall", "direction": "right", "sizeMm": [600, 1800]})
+        svg_cor_201 = MS.render_signage_svg(lr_cor_201, mode="PROOF")
+        orig_json_unchanged = "201호" not in (ROOT / "sites" / "example-2027" / "conference.json").read_text(encoding="utf-8")
+        ok(
+            all("201호" in out_s and "101호" not in out_s for out_s in (web_201, poster_201, og_201, motion_201_svg, svg_ent_201, svg_cor_201))
+            and lr_ent_201["readiness"]["approval_invalidated"]
+            and "재출력 확인 필요" in lr_ent_201["readiness"]["reprint_alert"]
+            and not lr_ent_201["readiness"]["can_produce_order_files"]
+            and orig_json_unchanged,
+            "7.1.G-8 & 0.8-12 강의실 101호→201호 변경: 웹·포스터·OG·모션·입구·복도 전 매체 일관 갱신 + 기존 승인 자동 무효화 + 기인쇄본 재출력 경고",
+        )
+
+        # (7.1.G-9 & 10) 축척 1:10 + 가상 도련 각 30mm (600×90mm 완성선, 606×96mm 도련 포함) + 가상 승인 데이터로 발주 파일 생성 및 철회 차단
+        boxes_1to10 = SP.compute_scaled_document_boxes([6000, 900], scale_denominator=10, bleed_mm=30)
+        virt_site = tmp / "v41_virtual_approved_site"
+        shutil.copytree(ROOT / "sites" / "example-2027", virt_site)
+        vd = json.loads((virt_site / "conference.json").read_text(encoding="utf-8"))
+        v_ident = EE.resolve_shared_identity(vd)
+        v_stage_item = {
+            "id": "stage-01",
+            "role": "stage",
+            "variant": "A",
+            "sizeMm": [6000, 900],
+            "sizeSource": "measured",
+            "copies": 1,
+            "face": "front",
+            "occlusionMm": [],
+            "occlusionChecked": True,
+            "vendor": {
+                "scaleDenominator": 10,
+                "bleedMm": [30, 30, 30, 30],
+                "safeInsetMm": [80, 180, 90, 180],
+                "finishing": "사방 봉제 마감",
+                "minEffectivePpi": 100,
+                "colorProfile": "CMYK-FOGRA39",
+                "format": "PDF",
+            },
+            "approval": {"content": True, "rights": True, "venue": True, "proof": True},
+        }
+        v_stage_item["approval"]["approvedHash"] = SP.compute_item_spec_hash(v_ident["identity_hash"], v_stage_item)
+        vd["signage"] = {"items": [v_stage_item]}
+        (virt_site / "conference.json").write_text(json.dumps(vd, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        virt_out = tmp / "v41_virtual_prod_out"
+        v_rep = MS.build_signage_suite(virt_site, virt_out, revision=3, include_stage_alt_b=False)
+        prod_pdf_p = virt_out / "production" / "stage-01_front_6000x900mm_scale-1-10_r03_PRODUCTION.pdf"
+        prod_svg_p = virt_out / "production" / "stage-01_front_6000x900mm_scale-1-10_r03_PRODUCTION.svg"
+        order_md_p = virt_out / "production" / "VENDOR_ORDER_SHEET.md"
+        clean_prod_svg = prod_svg_p.is_file() and ("검토용" not in prod_svg_p.read_text(encoding="utf-8")) and ("발주 금지" not in prod_svg_p.read_text(encoding="utf-8"))
+        had_prod_files_before_revoke = clean_prod_svg and order_md_p.is_file()
+        pdf_box_ok = True
+        if v_rep["items"][0]["production_pdf_audit"] and v_rep["items"][0]["production_pdf_audit"]["status"] == "verified":
+            aud = v_rep["items"][0]["production_pdf_audit"]
+            pdf_box_ok = prod_pdf_p.is_file() and aud["ok"] and aud["mediabox_mm"] == [606.0, 96.0] and aud["trimbox_mm"] == [600.0, 90.0]
+
+        vd["signage"]["items"][0]["approval"]["proof"] = False
+        (virt_site / "conference.json").write_text(json.dumps(vd, ensure_ascii=False, indent=2), encoding="utf-8")
+        v_rep_revoked = MS.build_signage_suite(virt_site, virt_out, revision=3, include_stage_alt_b=False)
+        cloned_sig = SP.reset_signage_approvals_for_clone(vd["signage"])
+        ok(
+            boxes_1to10["doc_trim_mm"] == [600.0, 90.0]
+            and boxes_1to10["doc_media_mm"] == [606.0, 96.0]
+            and v_rep["production_ready_count"] == 1
+            and had_prod_files_before_revoke
+            and pdf_box_ok
+            and v_rep_revoked["production_ready_count"] == 0
+            and not (virt_out / "production").exists()
+            and cloned_sig["items"][0]["sizeSource"] == "example"
+            and not any(cloned_sig["items"][0]["approval"].get(k) for k in ("content", "rights", "venue", "proof")),
+            "7.1.G-9 & 10 축척 1:10+도련 30mm(TrimBox 600×90 / MediaBox 606×96mm) PDF 실검증 + 가상 승인 발주 생성·승인 철회 시 차단·차년도 복제 승인 초기화 통과",
+        )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

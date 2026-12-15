@@ -1,5 +1,5 @@
 {
-  "version": "553652e82b16",
+  "version": "eb962eb18a91",
   "files": [
     "scripts/build.py",
     "scripts/validate.py",
@@ -15,6 +15,9 @@
     "scripts/preflight.py",
     "scripts/ics_export.py",
     "scripts/make_poster.py",
+    "scripts/make_motion_poster.py",
+    "scripts/signage_preflight.py",
+    "scripts/make_signage.py",
     "scripts/make_abstract_book.py",
     "scripts/make_registration_script.py",
     "scripts/export_open_design.py",

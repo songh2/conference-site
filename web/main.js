@@ -170,7 +170,7 @@ const FULL_TO_WIZ = {
   start: 'wiz-basic', basic: 'wiz-basic', people: 'wiz-basic', registration: 'wiz-basic', more: 'wiz-basic',
   program: 'wiz-schedule', speakers: 'wiz-schedule',
   design: 'wiz-theme',
-  poster: 'wiz-finish', export: 'wiz-finish', deploy: 'wiz-finish', json: 'wiz-finish',
+  poster: 'wiz-finish', signage: 'wiz-finish', export: 'wiz-finish', deploy: 'wiz-finish', json: 'wiz-finish',
 };
 
 // ---------------------------------------------------------------- 시작
@@ -923,6 +923,42 @@ function renderUnifiedDesignPicker(isFullMode) {
         h('button', { type: 'button', class: 'btn-sm ghost', text: '지면: 차가운 회백색', onclick: () => { state.data.web_style = 'editorial'; ensureEditorialDesignObj().paper_tone = 'cool-ash'; saveNow(); renderTab(); refreshPreview(); } }),
       ]),
     ]),
+    (() => {
+      const mObj = (d.motion && typeof d.motion === 'object') ? d.motion : null;
+      const curMode = mObj ? (mObj.mode || 'auto') : 'auto';
+      const setMotionMode = (modeVal) => {
+        pushDesignUndo('화면 움직임 설정 변경');
+        if (!state.data.motion || typeof state.data.motion !== 'object') {
+          state.data.motion = { version: 1, mode: modeVal, motif: 'auto', introMs: 900, scrollTarget: 'program', mobile: 'short', fallback: 'static' };
+        } else {
+          state.data.motion.mode = modeVal;
+        }
+        saveNow(); renderTab(); refreshPreview(); refreshCheck();
+      };
+      return h('div', { style: 'margin-top:10px;padding-top:10px;border-top:1px solid #e5e7eb' }, [
+        h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap' }, [
+          h('b', { style: 'font-size:0.86rem', text: '첫 화면 연결 움직임 (방문자 OS 움직임 감소 설정 항상 우선)' }),
+          h('div', { class: 'row', style: 'gap:6px' }, [
+            h('button', { type: 'button', class: 'btn-sm' + (curMode === 'auto' ? '' : ' ghost'), text: '자동 (권장)', onclick: () => setMotionMode('auto') }),
+            h('button', { type: 'button', class: 'btn-sm' + (curMode === 'off' ? '' : ' ghost'), text: '움직임 없음 (정지본 비교)', onclick: () => setMotionMode('off') }),
+            h('button', { type: 'button', class: 'btn-sm' + (curMode === 'custom' ? '' : ' ghost'), text: '직접 조정', onclick: () => setMotionMode('custom') }),
+            h('button', { type: 'button', class: 'btn-sm ghost', text: '다시 보기 ↻', onclick: () => refreshPreview() }),
+          ]),
+        ]),
+        curMode === 'custom' ? h('details', { class: 'f-group f-collapse', style: 'margin-top:8px' }, [
+          h('summary', { class: 'f-collapse-sum' }, [
+            h('span', { class: 'f-collapse-title', text: '움직임 세부 조정 (연출 모티프 · 도입 시간 0~1200ms)' }),
+            h('span', { class: 'f-collapse-hint', text: '펼치기' }),
+          ]),
+          h('div', { class: 'f-collapse-body row', style: 'gap:8px;flex-wrap:wrap;padding-top:8px' }, [
+            h('button', { type: 'button', class: 'btn-sm ghost', text: '창 간격 → 시간표 기준선', onclick: () => { state.data.motion.motif = 'window-rule'; saveNow(); refreshPreview(); } }),
+            h('button', { type: 'button', class: 'btn-sm ghost', text: '정문 하단 사선 정돈', onclick: () => { state.data.motion.motif = 'gate-diagonal'; saveNow(); refreshPreview(); } }),
+            h('button', { type: 'button', class: 'btn-sm ghost', text: '도입 900ms', onclick: () => { state.data.motion.introMs = 900; saveNow(); refreshPreview(); } }),
+            h('button', { type: 'button', class: 'btn-sm ghost', text: '도입 생략(스크롤 선만)', onclick: () => { state.data.motion.introMs = 0; saveNow(); refreshPreview(); } }),
+          ]),
+        ]) : null,
+      ]);
+    })(),
   ]);
   wrap.appendChild(edBox);
 
@@ -1812,6 +1848,14 @@ const CUSTOM = {
     }
     wrap.appendChild(posterSec);
 
+    wrap.appendChild(h('details', { class: 'f-group f-collapse', open: true }, [
+      h('summary', { class: 'f-collapse-sum' }, [
+        h('span', { class: 'f-collapse-title', text: '현장 인쇄물 바로 만들기 (강연장 무대 현수막 A·B 비교 · 건물 입구 환영형 · 복도 세로 배너)' }),
+        h('span', { class: 'badge ok', text: '교정본·사전검증' }),
+      ]),
+      h('div', { class: 'f-collapse-body' }, [CUSTOM.signage()]),
+    ]));
+
     const spkTab = TABS.find((t) => t.id === 'speakers');
     const abField = spkTab && spkTab.fields ? spkTab.fields.find((f) => f.key === 'abstract_book') : null;
     const bookBody = h('div', { class: 'f-collapse-body' }, [CUSTOM.speakers()]);
@@ -1895,6 +1939,175 @@ const CUSTOM = {
         h('a', { href: REPO, target: '_blank', rel: 'noopener', text: '저장소' }),
       ]),
     ]));
+    return box;
+  },
+
+  signage() {
+    const box = h('div', { class: 'custom box', id: 'signage-studio-box' });
+    box.appendChild(h('h3', { text: '현장 인쇄물 제작 스튜디오 (무대 현수막 · 입구 환영 현수막 · 복도 안내 배너)' }));
+    box.appendChild(h('p', { class: 'f-help', text: '포스터를 가로로 늘리지 않고 홈페이지·A2 포스터와 동일한 서체·색상·창/사선 벡터 모티프로 매체별 비율에 맞춰 새로 조판합니다. 실측값이나 업체 규격서를 아직 몰라도 예시 규격으로 즉시 검토용 교정본을 만들 수 있으며, 미확정 항목이 남아 있는 동안 실발주 파일 생성은 안전하게 잠깁니다.' }));
+
+    const roleSel = selectEl([
+      ['stage', '① 강연장 무대 뒤 가로 현수막 (예시 6000×900 mm · 무대안 A/B 비교)'],
+      ['entrance', '② 건물 입구 환영 현수막 (예시 4000×900 mm · 행사명 + 호실/등록처)'],
+      ['corridor_reg', '③ 복도 세로 안내 배너 — 등록처 안내 (예시 600×1800 mm)'],
+      ['corridor_hall', '④ 복도 세로 안내 배너 — 강연장 호실 안내 (예시 600×1800 mm)'],
+    ], 'stage');
+    const sizeKnownSel = selectEl([
+      ['unknown', '모름 (시험용 예시 치수로 교정본 먼저 만들기)'],
+      ['custom', '실측 치수 직접 입력 (mm · cm · m 자동 환산)'],
+    ], 'unknown');
+    const wIn = h('input', { type: 'text', class: 'f-input', value: '600cm', placeholder: '가로 (예: 6000mm, 600cm, 6m)' });
+    const hIn = h('input', { type: 'text', class: 'f-input', value: '90cm', placeholder: '세로 (예: 900mm, 90cm, 0.9m)' });
+    const copiesIn = h('input', { type: 'number', class: 'f-input', value: '1', min: '1', max: '50', style: 'max-width:90px' });
+    const faceSel = selectEl([
+      ['front', '한 면 (단면 인쇄)'],
+      ['both_manual', '양면 (앞·뒷면 화살표 자동 반전 금지 · 면별 개별 확인)'],
+    ], 'front');
+    const vendorKnownSel = selectEl([
+      ['unknown', '모름 (제작 업체 사양 문의 전 · 발주 잠금)'],
+      ['known', '제작사 규격서 있음 (축척 · 도련 · 여백 확인)'],
+    ], 'unknown');
+    const variantSel = selectEl([
+      ['A', '무대안 A (권장) — 제목 중심형 (단체사진 중앙 크롭 시 행사명+연도 보존)'],
+      ['B', '무대안 B — 비대칭형 (좌측 제목 축 + 우측 연도·창 모티프 군집)'],
+    ], 'A');
+    const dirSel = selectEl([
+      ['right', '→ 오른쪽 (예시)'],
+      ['straight', '↑ 직진 (예시)'],
+      ['left', '← 왼쪽 (예시)'],
+      ['up-right', '↗ 오른쪽 앞 / 계단'],
+      ['unknown', '미확정 (현장 동선 확인 대기 — 방향 추정 금지)'],
+    ], 'right');
+    const guideChk = h('input', { type: 'checkbox' });
+    const sitePhotoIn = h('input', { type: 'file', accept: 'image/*', class: 'f-input' });
+
+    const customSizeRow = h('div', { class: 'row', style: 'gap:10px;margin-top:8px;display:none' }, [
+      h('label', { class: 'f-label', style: 'flex:1' }, ['완성 가로 폭 (단위 포함)', wIn]),
+      h('label', { class: 'f-label', style: 'flex:1' }, ['완성 세로 높이 (단위 포함)', hIn]),
+    ]);
+    sizeKnownSel.addEventListener('change', () => {
+      customSizeRow.style.display = sizeKnownSel.value === 'custom' ? 'flex' : 'none';
+    });
+    roleSel.addEventListener('change', () => {
+      const rv = roleSel.value;
+      if (rv === 'stage') { wIn.value = '600cm'; hIn.value = '90cm'; }
+      else if (rv === 'entrance') { wIn.value = '400cm'; hIn.value = '90cm'; }
+      else { wIn.value = '60cm'; hIn.value = '180cm'; }
+    });
+
+    const outBox = h('div', { style: 'margin-top:14px' });
+    let lastSvg = '';
+    let lastFilename = 'stage-01_PROOF.svg';
+
+    const buildProof = async () => {
+      if (!E.isReady()) return toast('파이썬 엔진 준비 후 바로 실행됩니다.');
+      const rv = roleSel.value;
+      const role = rv.startsWith('corridor') ? 'corridor' : rv;
+      const purpose = rv === 'corridor_reg' ? 'registration' : 'lecture_hall';
+      const defDims = role === 'stage' ? ['6000mm', '900mm'] : (role === 'entrance' ? ['4000mm', '900mm'] : ['600mm', '1800mm']);
+      const useW = sizeKnownSel.value === 'custom' ? wIn.value.trim() : defDims[0];
+      const useH = sizeKnownSel.value === 'custom' ? hIn.value.trim() : defDims[1];
+      try {
+        const res = await E.callJson(
+          'signage_preview',
+          JSON.stringify(state.data),
+          role,
+          variantSel.value,
+          useW,
+          useH,
+          purpose,
+          dirSel.value,
+          guideChk.checked
+        );
+        lastSvg = res.svg;
+        lastFilename = `${role}-${variantSel.value}_${Math.round(res.size_mm[0])}x${Math.round(res.size_mm[1])}mm_PROOF.svg`;
+        outBox.innerHTML = '';
+
+        const rd = res.readiness || {};
+        outBox.appendChild(h('div', { class: 'msg warn', style: 'margin-bottom:10px' }, [
+          h('b', { text: `현재 상태: ${rd.stage} — 교정본(검토용 · 발주 금지) | 환산 크기: ${(res.size_displays || []).join(' × ')} | 원고 축척 ${res.boxes.scale_label} (문서 ${res.boxes.doc_trim_mm[0]}×${res.boxes.doc_trim_mm[1]}mm)` }),
+          ...(rd.blockers || []).map((bTxt) => h('div', { style: 'color:#991b1b;font-weight:600;margin-top:4px', text: '• 차단: ' + bTxt })),
+          ...(rd.pending_checks || []).slice(0, 4).map((pTxt) => h('div', { style: 'margin-top:3px;font-size:0.84rem', text: '• 확인 대기: ' + pTxt })),
+        ]));
+
+        const svgWrap = h('div', { style: 'background:#e7e5df;padding:12px;border:1px solid #cbd5e1;overflow-x:auto' });
+        svgWrap.innerHTML = res.svg;
+        const svgEl = svgWrap.querySelector('svg');
+        if (svgEl) { svgEl.style.width = '100%'; svgEl.style.height = 'auto'; svgEl.style.maxHeight = role === 'corridor' ? '560px' : '240px'; }
+        outBox.appendChild(svgWrap);
+
+        if (res.stage_ab_mockup_svg) {
+          const mockDet = h('details', { style: 'margin-top:10px', open: true }, [
+            h('summary', { style: 'font-weight:700;cursor:pointer', text: '동일 무대 A안 vs B안 설치·연단·단체사진(4:5 중앙 크롭) 가림 비교 모형 보기' }),
+          ]);
+          const mockDiv = h('div', { style: 'margin-top:8px;border:1px solid #cbd5e1;background:#f4f2ec;padding:8px' });
+          mockDiv.innerHTML = res.stage_ab_mockup_svg;
+          const mSvg = mockDiv.querySelector('svg');
+          if (mSvg) { mSvg.style.width = '100%'; mSvg.style.height = 'auto'; }
+          mockDet.appendChild(mockDiv);
+          outBox.appendChild(mockDet);
+        }
+
+        outBox.appendChild(h('div', { class: 'row', style: 'margin-top:10px;gap:8px;flex-wrap:wrap' }, [
+          h('button', {
+            type: 'button', class: 'btn-sm', text: '교정본 벡터 SVG 내려받기',
+            onclick: () => {
+              const blob = new Blob([lastSvg], { type: 'image/svg+xml;charset=utf-8' });
+              const u = URL.createObjectURL(blob);
+              const aEl = document.createElement('a');
+              aEl.href = u; aEl.download = lastFilename; aEl.click();
+              setTimeout(() => URL.revokeObjectURL(u), 2000);
+            },
+          }),
+          h('button', {
+            type: 'button', class: 'btn-sm ghost', text: '새 창에서 교정본 인쇄/PDF 확인',
+            onclick: () => {
+              const w = window.open('', '_blank');
+              if (!w) return toast('팝업 차단을 해제해 주세요.', 'bad');
+              w.document.write(`<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>${lastFilename}</title><style>@page{margin:8mm;}body{margin:0;background:#f4f2ec;font-family:sans-serif;padding:16px;}svg{width:100%;height:auto;box-shadow:0 2px 12px rgba(0,0,0,.12);}</style></head><body>${lastSvg}</body></html>`);
+              w.document.close();
+            },
+          }),
+          h('button', {
+            type: 'button', class: 'btn-sm ghost', text: '제작 업체 문의 문안 복사',
+            onclick: async () => {
+              await navigator.clipboard.writeText(res.vendor_inquiry_ko || '');
+              toast('업체 제작 사양 확인용 문의 문안을 복사했습니다.');
+            },
+          }),
+        ]));
+      } catch (err) {
+        toast(err.message || String(err), 'bad');
+      }
+    };
+
+    box.appendChild(h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px' }, [
+      h('label', { class: 'f-label' }, ['1. 설치 장소 및 매체', roleSel]),
+      h('label', { class: 'f-label' }, ['2. 완성 폭·높이 실측 여부', sizeKnownSel]),
+      h('label', { class: 'f-label' }, ['3. 수량', copiesIn]),
+      h('label', { class: 'f-label' }, ['4. 인쇄 면 (단면 / 양면)', faceSel]),
+      h('label', { class: 'f-label' }, ['5. 제작사 규격서 유무', vendorKnownSel]),
+      h('label', { class: 'f-label' }, ['6. 현장 사진 선택 (합성 검토용 · 비공개)', sitePhotoIn]),
+    ]));
+    box.appendChild(customSizeRow);
+
+    box.appendChild(h('details', { class: 'f-group f-collapse', style: 'margin-top:10px' }, [
+      h('summary', { class: 'f-collapse-sum' }, [
+        h('span', { class: 'f-collapse-title', text: '시안 변형 · 복도 화살표 방향 · 치수/가림 안내선 표시 (필요할 때 펼치기)' }),
+        h('span', { class: 'f-collapse-hint', text: '선택' }),
+      ]),
+      h('div', { class: 'f-collapse-body row', style: 'gap:12px;flex-wrap:wrap;padding-top:8px;align-items:flex-end' }, [
+        h('label', { class: 'f-label' }, ['무대 시안 선택', variantSel]),
+        h('label', { class: 'f-label' }, ['복도 진행 방향', dirSel]),
+        h('label', { style: 'display:inline-flex;align-items:center;gap:6px;font-size:0.86rem;cursor:pointer;padding-bottom:8px' }, [guideChk, '안전영역·후가공·현장 가림 안내선 표시']),
+      ]),
+    ]));
+
+    box.appendChild(h('div', { class: 'row', style: 'margin-top:12px;gap:8px' }, [
+      h('button', { type: 'button', class: 'btn', text: '교정본 만들기 · 사전검증 실행', onclick: buildProof }),
+    ]));
+    box.appendChild(outBox);
     return box;
   },
 

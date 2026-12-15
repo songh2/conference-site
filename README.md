@@ -118,3 +118,17 @@ python3 scripts/selftest.py
 
 ## 라이선스와 면책
 MIT — `LICENSE`. 자유롭게 수정·재배포할 수 있습니다. 이 소프트웨어는 있는 그대로 제공되며, 개인정보 처리·상표 사용·호스팅 서비스 약관의 준수는 사용자 책임입니다. 기여는 `CONTRIBUTING.md`.
+
+## conference-site 4.1 현장 인쇄물 및 홍보 모션 포스터 확장
+
+- **공통 디자인 정체성(`editorial_engine.resolve_shared_identity`)**: 홈페이지·A2 포스터·6초 GIF/MP4·강연장 무대 현수막·건물 입구 환영 현수막·복도 세로 안내 배너가 서체·연도 비례·강조색·원근 창/정문 사선 벡터 모티프·로고 여백·변경 감지 해시를 단일 원본에서 참조합니다. 포스터를 가로로 늘려 현수막을 만들지 않습니다.
+- **현장 인쇄물 생성 및 사전검증(`scripts/make_signage.py`, `scripts/signage_preflight.py`)**:
+  ```sh
+  python3 scripts/make_signage.py sites/example-2027 --out dist/example-2027-onsite-signage
+  ```
+  실측·업체 규격·복도 화살표 방향·4종 승인이 미완료인 동안에는 `PROOF`(교정본 · 발주 금지)와 가상 설치/가림 모형만 생성하고 `PRODUCTION` 발주 원고를 잠급니다. 공개 GitHub Pages 배포 폴더(`--deploy`)에는 내부 교정본과 인쇄 원본을 넣지 않습니다.
+- **6초 홍보용 모션 포스터(`scripts/make_motion_poster.py`)**:
+  ```sh
+  python3 scripts/make_motion_poster.py sites/example-2027 --out dist/example-2027-motion --lang ko --photo-mode typographic
+  ```
+  `1080×1350` 24fps 무음 MP4(144프레임)와 `600×750` 이메일용 3MB 이내 1회 재생(마지막 프레임 정지) GIF를 동일 조판 좌표에서 생성합니다.

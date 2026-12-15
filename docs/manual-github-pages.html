@@ -281,5 +281,24 @@
 <li>등록 주소에 편집용(<code>/edit</code>) 관리자 링크가 아닌 응답자용 공개 주소가 들어갔는가?</li>
 <li>데스크톱(<code>1440px</code>)과 휴대폰(<code>390px</code>)에서 행사명·사전행사/본행사 시각·강의실·주소 복사·한영 전환이 정상 동작하는가?</li>
 <li>A2 포스터 PDF의 QR 코드를 실제 카메라로 읽었을 때 <code>site_url</code>과 일치하며 사람이 읽을 주소가 함께 적혀 있는가?</li>
-</ul></main></body>
+</ul>
+<section id="ch12" style="margin-top:2.5rem;padding-top:1.5rem;border-top:2px solid #141619;">
+  <h2>12. 화면 움직임 제어 · 6초 홍보 포스터 · 현장 인쇄물(현수막·배너) 운영 (v4.1)</h2>
+  <p>홈페이지·A2 포스터와 동일한 디자인 정체성(서체·강조색·창/사선 벡터 모티프)을 이어받아 첫 화면 연결 움직임, 이메일용 6초 GIF·MP4, 강연장 무대 현수막·건물 입구 환영 현수막·복도 세로 배너를 일관되게 제작하고 관리합니다.</p>
+  <h3>12-1. 화면 효과 끄기, 공개본 정지본 복구, 사진 교체 후 재검수 및 GIF 용량 줄이기</h3>
+  <ul>
+    <li><strong>효과 끄기 / 정지본 복구</strong>: 웹 편집기 <strong>3. 샘플 디자인 선택 → 첫 화면 연결 움직임 → 움직임 없음 (정지본 비교)</strong> 선택 후 배포용 ZIP을 다시 받거나 <code>conference.json</code>의 <code>motion.mode</code>를 <code>"off"</code>로 저장합니다. 방문자 브라우저의 <strong>움직임 끄기</strong> 버튼 및 OS <code>동작 줄이기</code> 설정은 항상 최우선 적용됩니다.</li>
+    <li><strong>사진·장소 교체 후 재검수 및 GIF 용량</strong>: 일정이나 호실이 바뀌면 웹·포스터·6초 GIF/MP4·현장 현수막을 모두 다시 출력해 0초 첫 프레임부터 6초 마지막 프레임까지 이전 정보가 남지 않았는지 확인합니다. 이메일용 GIF(600×750, 1회 재생 후 마지막 프레임 정지)가 3MB를 넘을 경우 <code>--photo-mode typographic</code> 또는 정지 PNG + 영상 링크로 대체합니다.</li>
+  </ul>
+  <h3>12-2. 현장 인쇄물 교정본 확인 · 승인 자동 무효화 · 구버전 회수</h3>
+  <ul>
+    <li><strong>메뉴 위치</strong>: 웹 편집기 <strong>4. 결과물·배포 → 현장 인쇄물 바로 만들기</strong> (또는 전체 편집 <strong>⑩ 현장 인쇄물</strong> 탭), CLI <code>python3 scripts/make_signage.py sites/example-2027 --out dist/example-2027-onsite-signage</code></li>
+    <li><strong>단위 및 교정 규칙</strong>: <code>600cm</code>, <code>6m</code> 입력은 내부 <code>6000mm</code>로 자동 환산되어 원 단위와 함께 표시됩니다. 실측·업체 규격·방향·4종 승인이 모두 충족되기 전에는 <code>교정본 · 검토용 · 발주 금지 (PROOF)</code>만 출력되며 발주 폴더는 생성되지 않습니다.</li>
+    <li><strong>변경 시 구버전 회수 및 차년도 복제</strong>: 강의실(<code>101호</code>→<code>201호</code>)·치수·로고·방향 변경 시 기존 승인이 즉시 무효화되고 구버전은 발주 목록에서 제외됩니다. 이미 인쇄된 품목은 재출력 여부를 별도 확인해야 하며, 다음 해 행사 복제 시 실측·방향·게시 허가·업체 승인 상태는 자동 승계되지 않습니다.</li>
+  </ul>
+  <h3>12-3. 제작 업체 사양 확인용 문의 문안</h3>
+  <blockquote style="background:#f6f4ef;border-left:4px solid #9e5610;padding:12px 16px;margin:12px 0;">학회 현수막 제작을 준비하고 있습니다. 첨부 예정인 설치 위치별 완성 크기와 수량을 기준으로 권장 소재, 후가공 방식, 실제 인쇄 가능 영역, 사방 여백과 도련, 원고 축척, 최소 해상도와 선 굵기, 색상 프로파일, 글꼴 처리, 파일 형식, 교정 방법을 알려 주십시오. 가능하면 해당 규격의 원고 틀도 부탁드립니다. 현재는 제작 사양 확인 단계이며 발주 확정은 별도로 안내드리겠습니다.</blockquote>
+</section>
+
+</main></body>
 </html>

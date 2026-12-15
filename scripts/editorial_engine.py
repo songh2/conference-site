@@ -511,6 +511,317 @@ def validate_editorial_design(ed, errors, warnings):
         errors.append(f"editorial_design.accent 는 #RRGGBB 형식이어야 합니다 → {acc!r}")
 
 
+MOTION_MODES = ("auto", "off", "custom")
+MOTION_MOTIFS = ("auto", "none", "window-rule", "gate-diagonal", "dome-luminance", "series-step", "ledger-rule")
+MOTION_SCROLL_TARGETS = ("program", "speakers", "registration", "venue")
+MOTION_MOBILES = ("short", "off", "match")
+MOTION_FALLBACKS = ("static",)
+
+
+def build_window_perspective_vector_spec(side="left", count=5):
+    """7.1.C: B02(해 질 녘 원근에 따라 간격이 좁아지는 건물 창)에서 추출한 공통 벡터 모티프 정의.
+    웹·모션 포스터·무대 현수막·입구 현수막·복도 배너가 동일한 수학적 비례 원본을 공유한다.
+    바깥쪽에서 안쪽으로 폭과 간격이 사영 비례(1.0 -> 0.42)로 좁아지며, 12m 원거리에서 회색 얼룩이 되지 않도록 5개 면만 사용한다."""
+    panes = []
+    ratios = [1.00, 0.80, 0.64, 0.51, 0.41][:max(2, min(6, int(count)))]
+    cursor = 0.0
+    raw = []
+    for idx, r in enumerate(ratios):
+        w = r
+        gap = r * 0.72
+        raw.append((idx, cursor, w))
+        cursor += w + gap
+    total = max(0.001, cursor - (ratios[-1] * 0.72))
+    # 안쪽에서 두 번째 창 하나에만 강조색(따뜻한 창빛)을 부여
+    lit_idx = min(len(raw) - 1, max(0, len(raw) - 2))
+    for idx, x0, w in raw:
+        nx = x0 / total
+        nw = w / total
+        if side == "right":
+            nx = 1.0 - (nx + nw)
+        panes.append({
+            "index": idx,
+            "x_norm": round(nx, 4),
+            "w_norm": round(nw, 4),
+            "is_lit": (idx == lit_idx),
+        })
+    return panes
+
+
+def resolve_shared_identity(data):
+    """7.1.C: 웹·A2 포스터·GIF·MP4·현장 현수막/배너가 단일 출처로 공유하는 행사 디자인 정체성 레코드.
+    승인된 한·영 제목 조합, 서체와 굵기, 숫자 모양, 배경·본문·강조색(화면용 및 무대 조명 보정 인쇄용),
+    대표 모티프 벡터 원본, 로고 순서·여백, 사진 이용 범위, 버전 및 변경 감지 해시를 반환한다."""
+    d = data or {}
+    plan = resolve_editorial_plan(d)
+    pal = plan["palette"]
+    comp = plan["composition"]
+    t_ko = tx(d.get("title"), "ko")
+    t_en = tx(d.get("title"), "en")
+    main_ko, yr_ko = split_title_and_year(t_ko)
+    main_en, yr_en = split_title_and_year(t_en)
+
+    # 대표 벡터 모티프 계열 도출
+    if comp == "threshold-nocturne":
+        motif_family = "gate-diagonal"
+    elif comp == "split-panorama" and plan["bottom_anchored_photo"]:
+        motif_family = "dome-horizon"
+    elif comp == "band-architecture":
+        motif_family = "window-perspective"
+    else:
+        ed = d.get("editorial_design") if isinstance(d.get("editorial_design"), dict) else {}
+        if str(ed.get("motif_family") or "") in ("window-perspective", "gate-diagonal", "dome-horizon", "ledger-spine"):
+            motif_family = str(ed["motif_family"])
+        elif plan.get("asset_id") == "B02":
+            motif_family = "window-perspective"
+        else:
+            motif_family = "ledger-spine"
+
+    is_dark_family = (motif_family == "gate-diagonal")
+    print_stage_bg = "#0E131D" if is_dark_family else "#F8F6F1"
+    print_stage_ink = "#F7F4EC" if is_dark_family else "#141619"
+    print_accent = "#D98A2B" if is_dark_family else "#9E5610"
+    print_color_note = (
+        "야간 정문 계열: 무대 조명 반사에서도 암부 묻힘을 막기 위해 바탕 명도를 #080C13→#0E131D로 +4% 보정하고 명조 획 굵기를 Bold(700)로 고정"
+        if is_dark_family else
+        "따뜻한 종이 계열: 강연장 무대 상부 조명과 원단 반사를 고려해 바탕을 #F6F4EF→#F8F6F1(미색 원단 기준)로 보정하고 창빛 강조색(#9E5610)은 창 1곳·기준선 1곳에만 제한"
+    )
+
+    sponsors = []
+    for idx, sp in enumerate(d.get("sponsors") or []):
+        if isinstance(sp, dict) and (tx(sp.get("name"), "ko") or tx(sp.get("name"), "en")):
+            sponsors.append({
+                "order": idx + 1,
+                "name_ko": tx(sp.get("name"), "ko"),
+                "name_en": tx(sp.get("name"), "en"),
+                "logo": str(sp.get("logo") or "").strip(),
+                "clearspace_ratio": 0.25,
+            })
+
+    gov = PP.inspect_photo_governance(d, for_public_deploy=True)
+    hero_img = plan["hero_image"]
+    rights_map = {}
+    for kn in ("photo_rights", "_asset_rights"):
+        if isinstance(d.get(kn), dict):
+            rights_map.update(d[kn])
+    hr = rights_map.get(hero_img) if isinstance(rights_map.get(hero_img), dict) else {}
+    allowed_media = hr.get("allowed_media") if isinstance(hr.get("allowed_media"), list) else ["local_preview"]
+    photo_status = str(hr.get("status") or ("none" if not hero_img else "review_pending"))
+
+    hash_payload = json.dumps({
+        "title_ko": t_ko,
+        "title_en": t_en,
+        "dates": d.get("dates"),
+        "venue_name": (d.get("venue") or {}).get("name"),
+        "venue_room": (d.get("venue") or {}).get("room"),
+        "host": d.get("host"),
+        "organizer": d.get("organizer"),
+        "sponsors": sponsors,
+        "motif_family": motif_family,
+        "title_font": plan["title_font"],
+        "accent": plan["accent"],
+    }, ensure_ascii=False, sort_keys=True)
+    identity_hash = hashlib.sha256(hash_payload.encode("utf-8")).hexdigest()[:16]
+
+    return {
+        "version": "4.1",
+        "identity_hash": identity_hash,
+        "composition": comp,
+        "body_mode": plan["body_mode"],
+        "motif_family": motif_family,
+        "title": {
+            "ko": t_ko,
+            "en": t_en,
+            "main_ko": main_ko,
+            "year": yr_ko or yr_en,
+            "main_en": main_en,
+            "has_confirmed_en": bool(t_en and t_en != t_ko),
+        },
+        "typography": {
+            "title_font": plan["title_font"],
+            "title_weight": 700,
+            "body_font": "sans",
+            "numeral_style": "tabular-nums",
+            "protected_tokens_ko": ["정수론", "학회", "101호", "201호", "상산수리과학관", "서울대학교", "사전등록", "강연장", "등록처"],
+        },
+        "colors": {
+            "screen_bg": pal["bg"],
+            "screen_surface": pal["surface"],
+            "screen_ink": pal["ink"],
+            "screen_muted": pal["muted"],
+            "screen_rule": pal["rule"],
+            "screen_rule_strong": pal["rule_strong"],
+            "accent": plan["accent"],
+            "print_stage_bg": print_stage_bg,
+            "print_stage_ink": print_stage_ink,
+            "print_accent": print_accent,
+            "print_color_note": print_color_note,
+        },
+        "vector_motif": {
+            "family": motif_family,
+            "left_panes": build_window_perspective_vector_spec("left", 5),
+            "right_panes": build_window_perspective_vector_spec("right", 5),
+            "diagonal_angle_deg": 14.0,
+        },
+        "logos": sponsors,
+        "photo_scope": {
+            "hero_image": hero_img,
+            "asset_id": plan["asset_id"],
+            "status": photo_status,
+            "allowed_media": allowed_media,
+            "large_print_allowed": ("large_print" in allowed_media and photo_status == "approved"),
+            "public_web_allowed": (hero_img not in gov.get("excluded_public_refs", [])) if hero_img else False,
+        },
+    }
+
+
+def validate_motion_config(motion, errors, warnings):
+    """0.7절: motion 스키마 검증. 미지원 값·유효하지 않은 대상은 정지 상태로 복구하고 편집기 경고만 남긴다.
+    임의 스크립트·스타일·외부 URL 주입은 오류로 차단한다."""
+    if motion in (None, ""):
+        return
+    if not isinstance(motion, dict):
+        warnings.append("motion 설정은 객체({...})여야 하므로 정지 상태(static)로 복구합니다")
+        return
+    raw_dump = json.dumps(motion, ensure_ascii=False)
+    if re.search(r"(<script|javascript:|https?://|expression\(|url\()", raw_dump, flags=re.I):
+        errors.append("motion 설정에는 외부 주소(http/https), 스크립트, 인라인 스타일 함수를 넣을 수 없습니다")
+        return
+    mode = motion.get("mode")
+    if mode not in (None, "") and mode not in MOTION_MODES:
+        warnings.append(f"motion.mode={mode!r} 는 지원하지 않아 정지(static)로 복구합니다 (허용: {', '.join(MOTION_MODES)})")
+    motif = motion.get("motif")
+    if motif not in (None, "") and motif not in MOTION_MOTIFS:
+        warnings.append(f"motion.motif={motif!r} 는 지원하지 않아 정지(static)로 복구합니다")
+    st = motion.get("scrollTarget")
+    if st not in (None, "") and st not in MOTION_SCROLL_TARGETS:
+        warnings.append(f"motion.scrollTarget={st!r} 대상이 유효하지 않아 정지(static)로 복구합니다")
+    mob = motion.get("mobile")
+    if mob not in (None, "") and mob not in MOTION_MOBILES:
+        warnings.append(f"motion.mobile={mob!r} 는 지원하지 않아 short 기본값으로 복구합니다")
+    intro = motion.get("introMs")
+    if intro is not None:
+        if not isinstance(intro, (int, float)) or intro < 0 or intro > 2000:
+            warnings.append("motion.introMs 는 0~1200ms 범위를 권장하며 범위를 벗어나면 안전 기본값(900ms)으로 복구합니다")
+
+
+def resolve_motion_plan(data, plan=None):
+    """0.3·0.7절: 기존 데이터에 motion 이 없으면 기존 정적 출력을 보존한다.
+    명시된 motion 설정이 있을 때 장면·제목 길이·회차 구조에 맞춰 모티프를 도출하고,
+    미지원 값이나 설명 불가능한 조합은 안전하게 static 으로 복구한다."""
+    d = data or {}
+    if plan is None:
+        plan = resolve_editorial_plan(d)
+    raw = d.get("motion")
+    if not isinstance(raw, dict):
+        return {
+            "present": False,
+            "active": False,
+            "mode": "off",
+            "motif": "none",
+            "intro_ms": 0,
+            "scroll_target": "program",
+            "mobile": "off",
+            "fallback": "static",
+            "warnings": [],
+        }
+
+    raw_dump = json.dumps(raw, ensure_ascii=False)
+    if re.search(r"(<script|javascript:|https?://|expression\(|url\()", raw_dump, flags=re.I):
+        return {
+            "present": True, "active": False, "mode": "off", "motif": "none",
+            "intro_ms": 0, "scroll_target": "program", "mobile": "off", "fallback": "static",
+            "warnings": ["외부 주소/스크립트가 감지되어 정지 상태로 복구했습니다."],
+        }
+
+    warns = []
+    mode = str(raw.get("mode") or "auto").strip()
+    if mode not in MOTION_MODES:
+        warns.append(f"미지원 mode({mode}) → static 복구")
+        return {
+            "present": True, "active": False, "mode": "off", "motif": "none",
+            "intro_ms": 0, "scroll_target": "program", "mobile": "off", "fallback": "static",
+            "warnings": warns,
+        }
+    if mode == "off":
+        return {
+            "present": True, "active": False, "mode": "off", "motif": "none",
+            "intro_ms": 0, "scroll_target": "program", "mobile": "off", "fallback": "static",
+            "warnings": warns,
+        }
+
+    scroll_target = str(raw.get("scrollTarget") or "program").strip()
+    if scroll_target not in MOTION_SCROLL_TARGETS:
+        warns.append(f"유효하지 않은 scrollTarget({scroll_target}) → static 복구")
+        return {
+            "present": True, "active": False, "mode": "off", "motif": "none",
+            "intro_ms": 0, "scroll_target": "program", "mobile": "off", "fallback": "static",
+            "warnings": warns,
+        }
+
+    req_motif = str(raw.get("motif") or "auto").strip()
+    if req_motif not in MOTION_MOTIFS:
+        warns.append(f"미지원 motif({req_motif}) → static 복구")
+        return {
+            "present": True, "active": False, "mode": "off", "motif": "none",
+            "intro_ms": 0, "scroll_target": scroll_target, "mobile": "off", "fallback": "static",
+            "warnings": warns,
+        }
+
+    reg_state = _detect_registration_state(d)
+    program = [p for p in (d.get("program") or []) if isinstance(p, dict) and (p.get("items") or [])]
+
+    # 0.7절 자동 선택 규칙:
+    # - 긴 미확정 행사는 정지형
+    # - 4회 연속 강연(series-axis)은 회차 이동에만(series-step)
+    # - 천문학 관측 돔(하단 피사체 보존 야경)은 하늘·돔 명암 정돈만(dome-luminance)
+    # - 안 Ⅰ(band-architecture)은 창 기준선→시간표(window-rule)
+    # - 안 Ⅱ(threshold-nocturne)은 정문 하단 사선 정돈(gate-diagonal)
+    if mode == "auto" or req_motif == "auto":
+        if plan["is_long_title"] and (reg_state["code"] == "tba" or not program):
+            motif = "none"
+        elif plan["composition"] == "split-panorama" and plan["bottom_anchored_photo"]:
+            motif = "dome-luminance"
+        elif plan["body_mode"] == "series-axis":
+            motif = "series-step"
+        elif plan["composition"] == "threshold-nocturne":
+            motif = "gate-diagonal"
+        elif plan["composition"] == "band-architecture":
+            motif = "window-rule"
+        elif plan["composition"] == "monograph-ledger":
+            motif = "none" if plan["is_long_title"] else "ledger-rule"
+        else:
+            motif = "none"
+    else:
+        motif = req_motif
+
+    active = motif != "none"
+    intro_raw = raw.get("introMs", 900 if motif != "gate-diagonal" else 800)
+    try:
+        intro_ms = int(intro_raw)
+    except (TypeError, ValueError):
+        intro_ms = 900
+    if intro_ms < 0 or intro_ms > 1200:
+        intro_ms = max(0, min(1200, intro_ms))
+
+    mobile_mode = str(raw.get("mobile") or "short").strip()
+    if mobile_mode not in MOTION_MOBILES:
+        mobile_mode = "short"
+
+    return {
+        "present": True,
+        "active": active,
+        "mode": mode,
+        "motif": motif,
+        "intro_ms": intro_ms if active else 0,
+        "scroll_target": scroll_target,
+        "mobile": mobile_mode,
+        "fallback": "static",
+        "warnings": warns,
+    }
+
+
+
 # --- HTML 조각 빌더 ---
 
 def _render_picture_html(data, plan, lang="ko", cls="ed-hero-media", sizes="100vw"):
@@ -692,33 +1003,61 @@ def _render_masthead_html(data, plan, reg_state, lang="ko", dark_mode=False):
     t_obj = (data or {}).get("title") or {}
     brand_obj = st if (isinstance(st, dict) and (st.get("ko") or st.get("en"))) else t_obj
     speakers = [s for s in ((data or {}).get("speakers") or []) if isinstance(s, dict) and tx(s.get("name"), "ko")]
+    program = [p for p in ((data or {}).get("program") or []) if isinstance(p, dict)]
+    venue = (data or {}).get("venue") or {}
+    has_venue = bool(tx(venue.get("name"), "ko") or tx(venue.get("room"), "ko") or tx(venue.get("address"), "ko") or (venue.get("routes") or []))
+    has_reg = bool((data or {}).get("registration") or (data or {}).get("registration_url") or reg_state.get("code") != "not_required")
 
-    nav_items = [
-        ("#program", {"ko": "프로그램", "en": "Program"}),
-    ]
+    # 0.4절: 공개 데이터가 실제로 존재하는 장만 탐색에 포함 (여섯 점 고정 복제 금지)
+    nav_items = []
+    if program:
+        nav_items.append(("#program", "program", {"ko": "프로그램", "en": "Program"}))
     if speakers:
-        nav_items.append(("#speakers", {"ko": "연사", "en": "Speakers"}))
-    nav_items.append(("#registration", {"ko": "등록", "en": "Registration"}))
-    nav_items.append(("#venue", {"ko": "오시는 길", "en": "Venue"}))
+        nav_items.append(("#speakers", "speakers", {"ko": "연사", "en": "Speakers"}))
+    if has_reg:
+        nav_items.append(("#registration", "registration", {"ko": "등록", "en": "Registration"}))
+    if has_venue:
+        nav_items.append(("#venue", "venue", {"ko": "오시는 길", "en": "Venue"}))
 
     links_html = "".join(
-        f'<a href="{href}" class="ed-nav-link">{render_bi(lbl, lang)}</a>'
-        for href, lbl in nav_items
+        f'<a href="{href}" class="ed-nav-link" data-sec-link="{sec_id}">{render_bi(lbl, lang)}</a>'
+        for href, sec_id, lbl in nav_items
     )
     ko_active = "is-active" if lang == "ko" else ""
     en_active = "is-active" if lang == "en" else ""
     cls = "ed-masthead is-dark" if dark_mode else "ed-masthead"
 
+    motion_plan = resolve_motion_plan(data, plan)
+    motion_btn_html = ""
+    if motion_plan["present"]:
+        motion_btn_html = (
+            f'<button type="button" class="ed-motion-toggle" id="ed-motion-toggle" '
+            f'aria-pressed="false" data-label-off-ko="움직임 끄기" data-label-off-en="Motion off" '
+            f'data-label-on-ko="움직임 켜기" data-label-on-en="Motion on">'
+            f'{esc("움직임 끄기" if lang == "ko" else "Motion off")}</button>'
+        )
+
+    first_sec_lbl = nav_items[0][2] if nav_items else {"ko": "표지", "en": "Top"}
+
     return f"""
     <header class="{cls}" id="top">
       <div class="ed-grid-wrap ed-masthead-inner">
         <a href="#top" class="ed-brand">{render_bi(brand_obj, lang)}</a>
-        <nav class="ed-nav" aria-label="주요 메뉴">
-          {links_html}
-          <div class="ed-lang-switch" role="group" aria-label="언어 선택 / Language">
-            <button type="button" class="ed-lang-btn {ko_active}" data-set-lang="ko" aria-pressed="{'true' if lang == 'ko' else 'false'}">한국어</button>
-            <span class="ed-lang-sep" aria-hidden="true">/</span>
-            <button type="button" class="ed-lang-btn {en_active}" data-set-lang="en" aria-pressed="{'true' if lang == 'en' else 'false'}">EN</button>
+        <div class="ed-mobile-bar">
+          <span class="ed-current-sec" id="ed-current-sec" aria-live="polite">{render_bi(first_sec_lbl, lang)}</span>
+          <button type="button" class="ed-nav-toggle" id="ed-nav-toggle" aria-expanded="false" aria-controls="ed-primary-nav">
+            {render_bi({"ko": "메뉴", "en": "Menu"}, lang)}
+          </button>
+        </div>
+        <nav class="ed-nav" id="ed-primary-nav" aria-label="주요 메뉴">
+          <div class="ed-nav-links">{links_html}</div>
+          <div class="ed-nav-tools">
+            {motion_btn_html}
+            <div class="ed-lang-switch" role="group" aria-label="언어 선택 / Language">
+              <button type="button" class="ed-lang-btn {ko_active}" data-set-lang="ko" aria-pressed="{'true' if lang == 'ko' else 'false'}">한국어</button>
+              <span class="ed-lang-sep" aria-hidden="true">/</span>
+              <button type="button" class="ed-lang-btn {en_active}" data-set-lang="en" aria-pressed="{'true' if lang == 'en' else 'false'}">EN</button>
+            </div>
           </div>
         </nav>
       </div>
@@ -793,9 +1132,17 @@ def _render_cover_html(data, plan, reg_state, lang="ko"):
               <div class="ed-meta-cta">{cta_html}</div>
             </div>
           </div>
-          <figure class="ed-fullbleed-band" style="--band-h:{plan['photo_height_px']}px;">
-            <div class="ed-band-frame">{pic_html}</div>
-            <div class="ed-grid-wrap ed-caption-wrap">{cap_html}</div>
+          <figure class="ed-fullbleed-band" id="ed-motion-anchor-band" style="--band-h:{plan['photo_height_px']}px;">
+            <div class="ed-band-frame">
+              <div class="ed-band-media-settle">{pic_html}</div>
+            </div>
+            <div class="ed-grid-wrap ed-caption-wrap">
+              <div class="ed-window-datum-rail" aria-hidden="true">
+                <span class="ed-motion-intro-tick"></span>
+                <span class="ed-motion-scroll-rule"></span>
+              </div>
+              {cap_html}
+            </div>
           </figure>
         </section>"""
 
@@ -815,9 +1162,11 @@ def _render_cover_html(data, plan, reg_state, lang="ko"):
               </div>
             </div>
           </div>
-          <figure class="ed-nocturne-stage">
+          <figure class="ed-nocturne-stage" id="ed-motion-anchor-gate">
             {pic_html}
+            <div class="ed-nocturne-diagonal-veil" aria-hidden="true"></div>
           </figure>
+          <div class="ed-nocturne-datum-bridge" aria-hidden="true"><span class="ed-motion-scroll-rule"></span></div>
           <div class="ed-nocturne-threshold">
             <div class="ed-grid-wrap ed-threshold-inner">
               <div class="ed-threshold-facts">
@@ -915,6 +1264,10 @@ def _render_cover_html(data, plan, reg_state, lang="ko"):
           <div class="ed-monograph-index" aria-label="일자별 구성 요약">
             {ledger_html}
           </div>
+        </div>
+        <div class="ed-window-datum-rail is-ledger" id="ed-motion-anchor-ledger" aria-hidden="true">
+          <span class="ed-motion-intro-tick"></span>
+          <span class="ed-motion-scroll-rule"></span>
         </div>
       </div>
     </section>"""
@@ -1726,7 +2079,7 @@ def _build_editorial_css(plan):
       background: var(--ed-ink); color: var(--ed-bg); padding: 8px 14px; text-decoration: none;
     }}
     .ed-skip:focus {{ left: 16px; }}
-    .ed-kw {{ display: inline-block; }}
+    .ed-kw {{ display: inline-block; white-space: nowrap; }}
     .ed-untranslated {{
       display: inline-block; font-size: 0.72em; font-weight: 500;
       color: var(--ed-subtle); border: 1px solid var(--ed-rule);
@@ -1769,6 +2122,124 @@ def _build_editorial_css(plan):
       padding: 6px 0;
     }}
     .ed-nav-link:hover {{ opacity: 1; text-decoration: underline; }}
+    .ed-nav-link[aria-current="location"] {{
+      opacity: 1; font-weight: 700;
+      text-decoration: underline; text-decoration-thickness: 2px;
+      text-underline-offset: 6px; text-decoration-color: var(--ed-accent);
+    }}
+    .ed-nav-links {{ display: flex; align-items: center; flex-wrap: wrap; gap: 16px 22px; }}
+    .ed-nav-tools {{ display: inline-flex; align-items: center; gap: 10px; }}
+    .ed-mobile-bar {{ display: none; align-items: center; gap: 10px; margin-left: auto; }}
+    .ed-current-sec {{ font-size: 0.84rem; font-weight: 600; color: var(--ed-muted); }}
+    .ed-masthead.is-dark .ed-current-sec {{ color: rgba(244, 241, 232, 0.78); }}
+    .ed-nav-toggle {{
+      background: transparent; border: 1px solid currentColor; color: inherit;
+      font: inherit; font-size: 0.83rem; font-weight: 600;
+      min-height: 34px; padding: 4px 11px; cursor: pointer;
+    }}
+    .ed-motion-toggle {{
+      background: transparent; border: 1px solid var(--ed-rule); color: inherit;
+      font: inherit; font-size: 0.8rem; padding: 4px 9px; cursor: pointer; opacity: 0.82;
+      white-space: nowrap;
+    }}
+    .ed-motion-toggle:hover {{ opacity: 1; border-color: currentColor; }}
+    .ed-motion-toggle[aria-pressed="true"] {{ opacity: 1; font-weight: 650; border-color: var(--ed-accent); }}
+    html.ed-compact-nav .ed-mobile-bar {{ display: inline-flex; }}
+    html.ed-compact-nav .ed-nav {{
+      width: 100%; flex-direction: column; align-items: stretch;
+      gap: 10px; padding: 10px 0 6px; border-top: 1px solid var(--ed-rule);
+    }}
+    html.ed-compact-nav .ed-nav[hidden] {{ display: none !important; }}
+    html.ed-compact-nav .ed-nav-links {{ flex-direction: column; align-items: flex-start; gap: 6px; }}
+    html.ed-compact-nav .ed-nav-tools {{ justify-content: space-between; padding-top: 6px; border-top: 1px solid rgba(128,128,128,0.16); }}
+
+    /* v4.0/4.1 절제된 장면-시간표 연결 모션 레이어 (기본 상태는 항상 100% 가독 완성본, opacity:0 초기화 금지) */
+    .ed-band-media-settle {{ width: 100%; height: 100%; }}
+    html[data-motion-active="1"][data-motion-intro="1"] .ed-band-media-settle {{
+      animation: edBandContrastSettle var(--ed-intro-ms, 900ms) cubic-bezier(0.22, 1, 0.36, 1) 1;
+    }}
+    @keyframes edBandContrastSettle {{
+      0% {{ filter: contrast(0.94) brightness(0.985); }}
+      100% {{ filter: contrast(1) brightness(1); }}
+    }}
+    .ed-window-datum-rail {{
+      position: relative;
+      height: 14px;
+      margin-top: 6px;
+      pointer-events: none;
+      overflow: hidden;
+    }}
+    .ed-window-datum-rail .ed-motion-intro-tick {{
+      position: absolute;
+      left: var(--ed-time-col, 152px);
+      top: 0;
+      width: 1px;
+      height: 10px;
+      background: var(--ed-rule-strong);
+      transform-origin: top center;
+    }}
+    html[data-motion-active="1"][data-motion-intro="1"] .ed-window-datum-rail .ed-motion-intro-tick {{
+      animation: edTickDrop var(--ed-intro-ms, 900ms) cubic-bezier(0.22, 1, 0.36, 1) 1;
+    }}
+    @keyframes edTickDrop {{
+      0% {{ transform: scaleY(0.35); opacity: 0.45; }}
+      100% {{ transform: scaleY(1); opacity: 1; }}
+    }}
+    .ed-window-datum-rail .ed-motion-scroll-rule {{
+      position: absolute;
+      left: var(--ed-time-col, 152px);
+      right: 0;
+      bottom: 2px;
+      height: 2px;
+      background: linear-gradient(90deg, var(--ed-accent) 0%, var(--ed-rule-strong) 42%, var(--ed-rule) 100%);
+      transform-origin: left center;
+      transform: scaleX(var(--ed-scroll-p-scale, 1));
+      will-change: transform;
+    }}
+    .ed-window-datum-rail.is-ledger .ed-motion-intro-tick,
+    .ed-window-datum-rail.is-ledger .ed-motion-scroll-rule {{
+      left: 0;
+    }}
+    .ed-nocturne-diagonal-veil {{
+      position: absolute; left: 0; right: 0; bottom: 0; height: 24%;
+      pointer-events: none;
+      background: linear-gradient(166deg, rgba(6, 9, 15, 0) 42%, rgba(6, 9, 15, 0.34) 100%);
+      opacity: 0;
+    }}
+    html[data-motion-active="1"][data-motion-intro="1"] .ed-nocturne-diagonal-veil {{
+      animation: edGateDiagonalLift var(--ed-intro-ms, 800ms) ease-out 1;
+    }}
+    @keyframes edGateDiagonalLift {{
+      0% {{ opacity: 0.85; }}
+      100% {{ opacity: 0; }}
+    }}
+    .ed-nocturne-datum-bridge {{
+      position: relative; z-index: 3; height: 3px; width: 100%;
+      pointer-events: none; overflow: hidden;
+    }}
+    .ed-nocturne-datum-bridge .ed-motion-scroll-rule {{
+      display: block; height: 2px; width: 100%;
+      background: linear-gradient(90deg, #D98A2B 0%, rgba(244,241,232,0.45) 60%, transparent 100%);
+      transform-origin: left center;
+      transform: scaleX(var(--ed-scroll-p-scale, 1));
+    }}
+    html[data-motion-active="1"][data-motion-motif="dome-luminance"][data-motion-intro="1"] .ed-split-picture img {{
+      animation: edDomeSettle var(--ed-intro-ms, 900ms) ease-out 1;
+    }}
+    @keyframes edDomeSettle {{
+      0% {{ filter: brightness(0.92) contrast(0.96); }}
+      100% {{ filter: brightness(1) contrast(1); }}
+    }}
+    html[data-motion-off="1"] .ed-band-media-settle,
+    html[data-motion-off="1"] .ed-motion-intro-tick,
+    html[data-motion-off="1"] .ed-nocturne-diagonal-veil,
+    html[data-motion-off="1"] .ed-split-picture img {{
+      animation: none !important;
+      filter: none !important;
+    }}
+    html[data-motion-off="1"] .ed-motion-scroll-rule {{
+      transform: scaleX(1) !important;
+    }}
     .ed-lang-switch {{
       display: inline-flex; align-items: center; gap: 4px;
       padding-left: 12px; border-left: 1px solid var(--ed-rule);
@@ -2325,9 +2796,10 @@ def _build_editorial_css(plan):
     @media (max-width: 760px) {{
       :root {{ --ed-margin: 20px; }}
       .ed-masthead-inner {{ flex-wrap: wrap; gap: 6px 12px; }}
-      .ed-nav {{ width: 100%; justify-content: space-between; gap: 8px 10px; border-top: 1px solid rgba(128,128,128,0.18); padding-top: 6px; }}
-      .ed-nav-link {{ font-size: 0.85rem; }}
+      .ed-nav-link {{ font-size: 0.9rem; min-height: 36px; display: inline-flex; align-items: center; }}
       .ed-lang-switch {{ padding-left: 8px; }}
+      .ed-window-datum-rail .ed-motion-intro-tick,
+      .ed-window-datum-rail .ed-motion-scroll-rule {{ left: 0; }}
 
       /* 모바일 H1: '정기 정수론 학회'와 '2027'의 행을 자연스럽게 분리하고 단어 끝 1글자 고립 방지 */
       .ed-cover-band {{ padding-top: 22px; }}
@@ -2378,10 +2850,17 @@ def _build_editorial_css(plan):
         grid-template-columns: 1fr;
       }}
     }}
+    @media (max-height: 460px) {{
+      .ed-masthead {{ position: relative; }}
+      .ed-band-frame {{ height: 180px; }}
+    }}
     @media (prefers-reduced-motion: reduce) {{
       *, *::before, *::after {{ scroll-behavior: auto !important; transition: none !important; animation: none !important; }}
+      .ed-motion-scroll-rule {{ transform: scaleX(1) !important; }}
     }}
     @media print {{
+      .ed-window-datum-rail, .ed-nocturne-diagonal-veil, .ed-nocturne-datum-bridge {{ animation: none !important; opacity: 1 !important; }}
+      .ed-motion-scroll-rule {{ transform: scaleX(1) !important; }}
       .ed-masthead, .ed-actions, .ed-copy-inline, .ed-copy-btn, .ed-day-tabs, .ed-return-talk-btn, .ed-permalink-btn {{ display: none !important; }}
       html.js-ready .ed-day-panel {{ display: block !important; margin-bottom: 20px; }}
       body {{ background: #FFFFFF; color: #000000; }}
@@ -2706,6 +3185,252 @@ def _build_editorial_js():
     if (window.location.hash) revealTargetHash(window.location.hash);
   });
   syncFromLocation();
+
+  // --- v4.0/4.1 반응형 탐색(접힘 메뉴 Esc·초점 복원·현재 장 표시) 및 장면-시간표 연결 모션 컨트롤러 ---
+  if (typeof window.__edMotionDestroy === 'function') {
+    try { window.__edMotionDestroy(); } catch (e) {}
+  }
+
+  var cleanupFns = [];
+  function onEvt(target, type, fn, opts) {
+    if (!target || !target.addEventListener) return;
+    target.addEventListener(type, fn, opts || false);
+    cleanupFns.push(function () {
+      try { target.removeEventListener(type, fn, opts || false); } catch (e) {}
+    });
+  }
+
+  // 1) 접힘 메뉴(좁은 화면 <=767px 또는 중간 폭 넘침 시) + Esc 초점 복귀 + 숨은 메뉴 Tab 제외(hidden)
+  var navToggle = document.getElementById('ed-nav-toggle');
+  var primaryNav = document.getElementById('ed-primary-nav');
+  var mastheadInner = document.querySelector('.ed-masthead-inner');
+  var navOpen = false;
+
+  function setCompactNavState(isCompact) {
+    root.classList.toggle('ed-compact-nav', isCompact);
+    if (!primaryNav || !navToggle) return;
+    if (!isCompact) {
+      navOpen = false;
+      primaryNav.hidden = false;
+      navToggle.setAttribute('aria-expanded', 'false');
+    } else {
+      primaryNav.hidden = !navOpen;
+      navToggle.setAttribute('aria-expanded', navOpen ? 'true' : 'false');
+    }
+  }
+
+  function evaluateNavFit() {
+    var vw = window.innerWidth || 1280;
+    if (vw <= 767) {
+      setCompactNavState(true);
+      return;
+    }
+    if (vw >= 1200) {
+      setCompactNavState(false);
+      return;
+    }
+    // 768~1199px: 실제 줄바꿈/넘침이 먼저 발생하면 일찍 접는다
+    setCompactNavState(false);
+    if (mastheadInner && mastheadInner.scrollWidth > mastheadInner.clientWidth + 4) {
+      setCompactNavState(true);
+    }
+  }
+
+  if (navToggle && primaryNav) {
+    onEvt(navToggle, 'click', function () {
+      navOpen = !navOpen;
+      primaryNav.hidden = !navOpen;
+      navToggle.setAttribute('aria-expanded', navOpen ? 'true' : 'false');
+    });
+    onEvt(document, 'keydown', function (ev) {
+      if (ev.key === 'Escape' && navOpen && root.classList.contains('ed-compact-nav')) {
+        navOpen = false;
+        primaryNav.hidden = true;
+        navToggle.setAttribute('aria-expanded', 'false');
+        navToggle.focus();
+      }
+    });
+    onEvt(primaryNav, 'click', function (ev) {
+      var a = ev.target.closest('a[href^="#"]');
+      if (a && navOpen && root.classList.contains('ed-compact-nav')) {
+        navOpen = false;
+        primaryNav.hidden = true;
+        navToggle.setAttribute('aria-expanded', 'false');
+      }
+    });
+  }
+  evaluateNavFit();
+
+  // 2) 현재 장(aria-current="location") 표시 갱신 (일반 스크롤은 history 기록을 늘리지 않음)
+  var secLinks = Array.prototype.slice.call(document.querySelectorAll('.ed-nav-link[data-sec-link]'));
+  var curSecLabel = document.getElementById('ed-current-sec');
+  function updateActiveSection() {
+    if (!secLinks.length) return;
+    var bestLink = secLinks[0];
+    var threshold = 112;
+    for (var i = 0; i < secLinks.length; i++) {
+      var sid = secLinks[i].getAttribute('data-sec-link');
+      var secEl = document.getElementById(sid);
+      if (secEl) {
+        var r = secEl.getBoundingClientRect();
+        if (r.top <= threshold) bestLink = secLinks[i];
+      }
+    }
+    secLinks.forEach(function (lnk) {
+      if (lnk === bestLink) {
+        lnk.setAttribute('aria-current', 'location');
+      } else {
+        lnk.removeAttribute('aria-current');
+      }
+    });
+    if (curSecLabel && bestLink) {
+      curSecLabel.textContent = (bestLink.textContent || '').trim();
+    }
+  }
+  updateActiveSection();
+
+  // 3) 모션 계획 및 움직임 감소/끄기 제어 (0.3, 0.5, 0.7, 0.8절)
+  var motionPlan = (siteData && siteData._motion_resolved) || null;
+  var motionToggleBtn = document.getElementById('ed-motion-toggle');
+  var mqlReduced = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  var userMotionOff = false;
+  try { userMotionOff = sessionStorage.getItem('ed_motion_off') === '1'; } catch (e) { userMotionOff = false; }
+
+  var rafId = 0;
+  var introTimer = 0;
+
+  function isMotionSuppressed() {
+    if (!motionPlan || !motionPlan.active) return true;
+    if (mqlReduced && mqlReduced.matches) return true;
+    if (userMotionOff) return true;
+    return false;
+  }
+
+  function syncMotionToggleUi() {
+    var suppressed = isMotionSuppressed();
+    root.setAttribute('data-motion-off', suppressed ? '1' : '0');
+    root.setAttribute('data-motion-active', suppressed ? '0' : '1');
+    if (motionToggleBtn) {
+      var osForced = !!(mqlReduced && mqlReduced.matches);
+      var offState = userMotionOff || osForced;
+      motionToggleBtn.setAttribute('aria-pressed', offState ? 'true' : 'false');
+      var key = offState ? ('data-label-on-' + curLang) : ('data-label-off-' + curLang);
+      motionToggleBtn.textContent = motionToggleBtn.getAttribute(key) || (offState ? '움직임 켜기' : '움직임 끄기');
+      motionToggleBtn.disabled = osForced;
+    }
+    if (suppressed) {
+      cancelIntroNow();
+      root.style.setProperty('--ed-scroll-p', '1');
+      root.style.setProperty('--ed-scroll-p-scale', '1');
+    }
+  }
+
+  function cancelIntroNow() {
+    if (introTimer) { clearTimeout(introTimer); introTimer = 0; }
+    root.removeAttribute('data-motion-intro');
+  }
+
+  // 안 Ⅰ 연속 진행률 계산: p = clamp((0.90H - y) / (0.35H), 0, 1)
+  // 위치 측정은 움직이지 않는 부모(anchorEl)에서 하고 자식 장식(.ed-motion-scroll-rule)만 transform 한다.
+  var anchorEl = document.getElementById('ed-motion-anchor-band')
+    || document.getElementById('ed-motion-anchor-gate')
+    || document.getElementById('ed-motion-anchor-ledger');
+
+  function computeScrollProgress() {
+    rafId = 0;
+    updateActiveSection();
+    if (isMotionSuppressed() || !anchorEl) {
+      root.style.setProperty('--ed-scroll-p', '1');
+      root.style.setProperty('--ed-scroll-p-scale', '1');
+      return;
+    }
+    var H = window.innerHeight || 900;
+    var rect = anchorEl.getBoundingClientRect();
+    var y = rect.bottom;
+    var denom = Math.max(1, 0.35 * H);
+    var p = (0.90 * H - y) / denom;
+    if (p < 0) p = 0;
+    if (p > 1) p = 1;
+    var isShortMobile = (window.innerWidth || 1280) <= 767 && motionPlan.mobile === 'short';
+    var minScale = isShortMobile ? 0.42 : 0.16;
+    var scaleVal = minScale + (1 - minScale) * p;
+    root.style.setProperty('--ed-scroll-p', p.toFixed(4));
+    root.style.setProperty('--ed-scroll-p-scale', scaleVal.toFixed(4));
+  }
+
+  function scheduleTick() {
+    if (document.hidden) return;
+    if (!rafId) rafId = window.requestAnimationFrame(computeScrollProgress);
+  }
+
+  if (motionToggleBtn) {
+    onEvt(motionToggleBtn, 'click', function () {
+      if (mqlReduced && mqlReduced.matches) return;
+      userMotionOff = !userMotionOff;
+      try { sessionStorage.setItem('ed_motion_off', userMotionOff ? '1' : '0'); } catch (e) {}
+      syncMotionToggleUi();
+      computeScrollProgress();
+    });
+  }
+
+  if (mqlReduced) {
+    var onMqlChange = function () { syncMotionToggleUi(); computeScrollProgress(); };
+    if (mqlReduced.addEventListener) {
+      mqlReduced.addEventListener('change', onMqlChange);
+      cleanupFns.push(function () { try { mqlReduced.removeEventListener('change', onMqlChange); } catch (e) {} });
+    }
+  }
+
+  // 도입 연출(0~introMs): #program 이나 세션 해시로 진입했거나 이미 본 탭이면 생략, 스크롤·클릭·키 입력 즉시 종료
+  var hasDirectHash = !!(window.location.hash && window.location.hash.length > 1 && window.location.hash !== '#top');
+  var seenIntro = false;
+  try { seenIntro = sessionStorage.getItem('ed_seen_intro_' + (siteData.slug || 'site')) === '1'; } catch (e) { seenIntro = false; }
+
+  syncMotionToggleUi();
+  if (!isMotionSuppressed() && !hasDirectHash && !seenIntro && motionPlan && motionPlan.intro_ms > 0) {
+    try { sessionStorage.setItem('ed_seen_intro_' + (siteData.slug || 'site'), '1'); } catch (e) {}
+    root.style.setProperty('--ed-intro-ms', String(motionPlan.intro_ms) + 'ms');
+    root.setAttribute('data-motion-intro', '1');
+    introTimer = window.setTimeout(cancelIntroNow, motionPlan.intro_ms + 40);
+  }
+
+  onEvt(window, 'scroll', function () {
+    if (root.hasAttribute('data-motion-intro') && window.scrollY > 4) cancelIntroNow();
+    scheduleTick();
+  }, { passive: true });
+  onEvt(window, 'resize', function () {
+    evaluateNavFit();
+    scheduleTick();
+  }, { passive: true });
+  onEvt(document, 'visibilitychange', function () {
+    if (document.hidden) {
+      cancelIntroNow();
+      if (rafId) { window.cancelAnimationFrame(rafId); rafId = 0; }
+    } else {
+      scheduleTick();
+    }
+  });
+  onEvt(document, 'keydown', function (ev) {
+    if (ev.key === 'Tab' || ev.key === 'Enter' || ev.key === 'ArrowDown' || ev.key === 'PageDown') {
+      cancelIntroNow();
+    }
+  });
+  onEvt(window, 'beforeprint', function () {
+    cancelIntroNow();
+    root.style.setProperty('--ed-scroll-p', '1');
+    root.style.setProperty('--ed-scroll-p-scale', '1');
+  });
+
+  computeScrollProgress();
+
+  window.__edMotionDestroy = function () {
+    cancelIntroNow();
+    if (rafId) { window.cancelAnimationFrame(rafId); rafId = 0; }
+    while (cleanupFns.length) {
+      var fn = cleanupFns.pop();
+      try { fn(); } catch (e) {}
+    }
+  };
 })();
 """
 
@@ -2715,7 +3440,11 @@ def build_editorial_web_html(public_data, embedded_only=False, compare_preview=F
     d = public_data or {}
     lang = "en" if d.get("lang_default") == "en" else "ko"
     plan = resolve_editorial_plan(d)
+    motion_plan = resolve_motion_plan(d, plan)
     reg_state = _detect_registration_state(d)
+    d = copy.deepcopy(d)
+    if motion_plan["present"]:
+        d["_motion_resolved"] = motion_plan
 
     title_txt = tx(d.get("title"), lang) or d.get("slug") or "학술행사"
     date_txt = tx(_date_summary_obj(d), lang)
@@ -2752,7 +3481,7 @@ def build_editorial_web_html(public_data, embedded_only=False, compare_preview=F
     safe_json = json.dumps(d, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 
     return f"""<!DOCTYPE html>
-<html lang="{esc(lang)}" data-editorial-composition="{esc(plan['composition'])}" data-editorial-body="{esc(plan['body_mode'])}">
+<html lang="{esc(lang)}" data-editorial-composition="{esc(plan['composition'])}" data-editorial-body="{esc(plan['body_mode'])}" data-motion-motif="{esc(motion_plan['motif'])}" data-motion-active="{'1' if motion_plan['active'] else '0'}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -3082,6 +3811,31 @@ def build_editorial_poster_html(data, size="A2", lang="both", image_dims=None):
             f'<img src="{esc(hero_src)}" alt="{esc(photo_credit)}" style="object-position:{esc(obj_pos_poster)};">'
             f"</div>"
         )
+    else:
+        # 공개 배포용(사진 미포함) A2 포스터: 현수막·6초 모션 포스터와 동일한 원근 창 간격 벡터 모티프 띠로 시각 정체성을 일체화
+        vec_panes = []
+        for p_spec in build_window_perspective_vector_spec("right", 5):
+            tx_n = p_spec["x_norm"] + p_spec["w_norm"] * 0.5
+            px_v = 24.0 + (w_mm - 48.0) * p_spec["x_norm"]
+            pw_v = max(10.0, (w_mm - 48.0) * p_spec["w_norm"])
+            py0_v = 36.0 - 20.0 * tx_n
+            py1_v = 114.0 + 16.0 * tx_n
+            p_fill = accent if p_spec["is_lit"] else "#242A35"
+            p_op = "0.94" if p_spec["is_lit"] else "0.18"
+            mid_y = py0_v + (py1_v - py0_v) * 0.62
+            vec_panes.append(
+                f'<rect x="{px_v:.2f}" y="{py0_v:.2f}" width="{pw_v:.2f}" height="{py1_v - py0_v:.2f}" fill="{p_fill}" fill-opacity="{p_op}"/>'
+                f'<line x1="{px_v:.2f}" y1="{mid_y:.2f}" x2="{px_v + pw_v:.2f}" y2="{mid_y:.2f}" stroke="{pal["bg"]}" stroke-width="1.2"/>'
+            )
+        photo_section_html = (
+            f'<div class="horizon-photo" style="height:146mm;display:flex;align-items:center;justify-content:center;">'
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w_mm} 146" style="width:100%;height:100%;display:block;">'
+            f'<rect width="{w_mm}" height="146" fill="{pal["band_bg"]}"/>'
+            f'<line x1="24" y1="33" x2="{w_mm - 24}" y2="13" stroke="{pal["rule"]}" stroke-width="0.6"/>'
+            f'<line x1="24" y1="117" x2="{w_mm - 24}" y2="133" stroke="{pal["rule"]}" stroke-width="0.6"/>'
+            f'{"".join(vec_panes)}'
+            f"</svg></div>"
+        )
 
     return f"""<!DOCTYPE html>
 <html lang="{esc(p_lang)}">
@@ -3178,7 +3932,8 @@ def build_editorial_poster_html(data, size="A2", lang="both", image_dims=None):
   .org-col {{ font-size: 9.4pt; color: {pal['muted']}; line-height: 1.45; }}
   .org-col strong {{ display: block; color: {pal['ink']}; font-size: 10.6pt; }}
   .p-sponsors {{ display: flex; align-items: center; gap: 5mm; margin-top: 1.8mm; }}
-  .p-sp-item {{ display: inline-flex; align-items: center; gap: 2.2mm; font-size: 9pt; color: {pal['ink']}; }}
+  .p-sp-item {{ display: inline-flex; align-items: center; gap: 2.2mm; font-size: 9pt; color: {pal['ink']}; white-space: nowrap; }}
+  .ed-kw {{ display: inline-block; white-space: nowrap; }}
   .p-sp-item img {{ height: 6.8mm; width: auto; }}
   .proof-line {{ font-size: 7.5pt; color: {pal['subtle']}; margin-top: 1.4mm; font-variant-numeric: tabular-nums; }}
   .p-qr-card {{

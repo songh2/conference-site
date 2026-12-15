@@ -345,8 +345,9 @@ export const TABS = [
       },
     ],
   },
-  { id: 'export', title: '검사·내려받기', icon: '⑩', custom: 'export' },
-  { id: 'deploy', title: 'GitHub에 올리기', icon: '⑪', custom: 'deploy' },
+  { id: 'signage', title: '현장 인쇄물', icon: '⑩', custom: 'signage' },
+  { id: 'export', title: '검사·내려받기', icon: '⑪', custom: 'export' },
+  { id: 'deploy', title: 'GitHub에 올리기', icon: '⑫', custom: 'deploy' },
   { id: 'json', title: 'JSON 직접 편집', icon: '{ }', custom: 'json' },
 ];
 

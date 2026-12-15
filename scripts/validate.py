@@ -409,6 +409,11 @@ def validate(data):
             if not (poster.get("url") or su):
                 warnings.append("poster: 홈페이지 주소(site_url 또는 poster.url)가 없어 포스터에 QR 코드가 들어가지 않습니다")
 
+    from editorial_engine import validate_motion_config
+    from signage_preflight import validate_signage_config
+    validate_motion_config(data.get("motion"), errors, warnings)
+    validate_signage_config(data.get("signage"), errors, warnings)
+
     for todo in data.get("_todo") or []:
         warnings.append(f"[확인 필요] {todo}")
 

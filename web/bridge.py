@@ -38,6 +38,9 @@ import preflight as PF  # noqa: E402
 import scene_engine as SE  # noqa: E402
 import photo_pipeline as PP  # noqa: E402
 import editorial_engine as EE  # noqa: E402
+import make_motion_poster as MMP  # noqa: E402
+import signage_preflight as SP  # noqa: E402
+import make_signage as MS  # noqa: E402
 import commons_search as CS  # noqa: E402
 import nano_banana as NB  # noqa: E402
 
@@ -520,3 +523,39 @@ def editorial_plan(data_json):
         "governance_warnings": gov["warnings"],
         "excluded_public_refs": gov["excluded_public_refs"],
     }, ensure_ascii=False)
+
+
+
+def signage_preview(data_json, role="stage", variant="A", width_input="6000mm", height_input="900mm", purpose="lecture_hall", direction="right", show_guide=False):
+    """v4.1 현장 인쇄물(무대 현수막 A/B · 입구 환영형 · 복도 세로 배너) 실시간 벡터 SVG 및 사전검증 결과를 반환한다."""
+    raw = _loads(data_json)
+    res = MS.preview_signage_for_web_studio(
+        raw,
+        role=str(role or "stage"),
+        variant=str(variant or "A"),
+        width_input=str(width_input or "6000mm"),
+        height_input=str(height_input or "900mm"),
+        purpose=str(purpose or "lecture_hall"),
+        direction=direction,
+        show_guide=bool(show_guide),
+    )
+    return json.dumps(res, ensure_ascii=False)
+
+
+def motion_poster_preview(data_json, lang="ko"):
+    """v4.0/4.1 홍보용 6초 모션 포스터 타임라인 명세와 시작·중간·완성 SVG 키프레임을 반환한다."""
+    raw = _loads(data_json)
+    use_lang = "en" if lang == "en" else "ko"
+    spec = MMP.build_motion_poster_timeline(raw, lang=use_lang, photo_mode="typographic")
+    return json.dumps({
+        "timeline": spec,
+        "svg_start": MMP.build_motion_poster_svg_keyframe(raw, t_sec=0.0, lang=use_lang, photo_mode="typographic"),
+        "svg_mid": MMP.build_motion_poster_svg_keyframe(raw, t_sec=2.0, lang=use_lang, photo_mode="typographic"),
+        "svg_final": MMP.build_motion_poster_svg_keyframe(raw, t_sec=6.0, lang=use_lang, photo_mode="typographic"),
+    }, ensure_ascii=False)
+
+
+def shared_identity_info(data_json):
+    """공통 디자인 정체성 레코드(해시·모티프·서체·색상·로고·사진 공개 경계)를 반환한다."""
+    raw = _loads(data_json)
+    return json.dumps(EE.resolve_shared_identity(raw), ensure_ascii=False)
