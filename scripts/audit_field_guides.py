@@ -76,10 +76,12 @@ for (const [k, sg] of Object.entries(STUDIO_CONTROL_GUIDES)) {
 
 console.log(JSON.stringify(rows));
 """
+    import shutil
+    node_bin = shutil.which("node") or ("/opt/homebrew/bin/node" if Path("/opt/homebrew/bin/node").is_file() else "/usr/local/bin/node")
     tmp_mjs = REPO_ROOT / ".tmp_audit_guides.mjs"
     tmp_mjs.write_text(node_script, encoding="utf-8")
     try:
-        proc = subprocess.run(["node", str(tmp_mjs)], cwd=str(REPO_ROOT), capture_output=True, text=True, check=True)
+        proc = subprocess.run([node_bin, str(tmp_mjs)], cwd=str(REPO_ROOT), capture_output=True, text=True, check=True)
     finally:
         tmp_mjs.unlink(missing_ok=True)
     rows = json.loads(proc.stdout)
