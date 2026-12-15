@@ -460,9 +460,13 @@ def filter_data_for_public_deploy(raw_data, allow_pending_preview=False):
     am = out.get("artwork_manifest") if isinstance(out.get("artwork_manifest"), dict) else {}
     am_mode = str(ed.get("artwork_mode") or am.get("artwork_mode") or "").strip()
     am_state = str(am.get("lifecycle_state") or "").strip()
+    am_is_mock = bool(am.get("is_mock")) and not bool(am.get("_test_only_allow_mock_public"))
     am_unapproved = bool(
-        (am_mode in ("create_new", "import_custom") or am_state in ("candidate", "review_pending", "draft"))
-        and not bool(am.get("public_approved"))
+        am_is_mock
+        or (
+            (am_mode in ("create_new", "import_custom") or am_state in ("candidate", "review_pending", "draft"))
+            and not bool(am.get("public_approved"))
+        )
     )
 
     hero = out.get("hero")
@@ -477,7 +481,9 @@ def filter_data_for_public_deploy(raw_data, allow_pending_preview=False):
             out["editorial_design"]["active_fallback"] = "monograph-ledger"
             out["editorial_design"].pop("responsive_picture", None)
             out["editorial_design"].pop("asset_id", None)
-            if am_unapproved and not any("AI" in n or "후보" in n for n in notes):
+            if am_is_mock:
+                notes.append(f"[공개 배포 모의 생성물 제외] '{h_img}'는 실제 이미지가 아닌 모의 생성 시안이므로 공개 배포본에서 제외하고 활자 대체 표지를 적용했습니다.")
+            elif am_unapproved and not any("AI" in n or "후보" in n for n in notes):
                 notes.append(f"[공개 배포 원화 보류] '{h_img}'는 아직 공개 승인 전인 후보 시안이므로 공개 배포본에서 제외하고 활자 대체 표지를 적용했습니다.")
             elif not any(h_img in n for n in notes):
                 notes.append(f"[공개 배포 사진 보류] '{h_img}'의 공개 재게시 권리가 확정되지 않아 배포본에서 제외하고 활자 대체 표지를 적용했습니다.")

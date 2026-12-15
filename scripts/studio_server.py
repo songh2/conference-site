@@ -36,6 +36,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import nano_banana as NB  # noqa: E402
+import factchat_adapter as FCA  # noqa: E402
 
 ALLOWED_HOSTS_RE = re.compile(r"^(?:127\.0\.0\.1|localhost|studio\.localtest)(?::\d+)?$", re.I)
 EMAIL_LEAK_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
@@ -122,6 +123,7 @@ class StudioRuntimeState:
         self.rate_timestamps = []
         self.requests_by_id = {}   # request_id -> {"status": "in_flight"|"done"|"cancelled"|"error", "response": dict}
         self.cancelled_ids = set()
+        self.factchat = FCA.FactChatRuntimeManager(mock_png_builder=_make_editorial_mock_png)
 
         os.environ["CONF_SITE_ROOT"] = str(REPO_ROOT)
         os.environ["CONF_SITE_WORK"] = str(self.work_dir)
@@ -220,6 +222,8 @@ def make_handler(runtime: StudioRuntimeState):
                     "budget_limit_usd": round(runtime.budget_limit_usd, 4),
                     "spent_usd": round(runtime.spent_usd, 4),
                     "pricing_usd": NB.STANDARD_IMAGE_OUTPUT_USD,
+                    "default_image_provider": "factchat",
+                    "factchat": runtime.factchat.public_snapshot(),
                 })
 
             if parsed_path == "/api/local-gallery/bundle.zip":
@@ -234,6 +238,12 @@ def make_handler(runtime: StudioRuntimeState):
                 self.wfile.write(data)
                 return
 
+            rel_clean = parsed_path.lstrip("/")
+            parts = [p for p in rel_clean.split("/") if p]
+            if any(p == ".." or (p.startswith(".") and p != ".nojekyll") for p in parts):
+                return self._send_json(403, {"ok": False, "error": "비공개 설정 및 숨김 경로는 정적 파일로 제공하지 않습니다."})
+            if any("secret" in p.lower() or "keychain" in p.lower() or p.lower().endswith(".env") for p in parts):
+                return self._send_json(403, {"ok": False, "error": "비밀 설정 파일 접근이 차단되었습니다."})
             return super().do_GET()
 
         def do_POST(self):
@@ -252,6 +262,20 @@ def make_handler(runtime: StudioRuntimeState):
                 return self._handle_nano_generate()
             if parsed_path == "/api/nano-banana/cancel":
                 return self._handle_nano_cancel()
+            if parsed_path == "/api/factchat/connect":
+                return self._handle_factchat_connect()
+            if parsed_path == "/api/factchat/verify":
+                return self._handle_factchat_verify()
+            if parsed_path == "/api/factchat/disconnect":
+                return self._handle_factchat_disconnect()
+            if parsed_path == "/api/factchat/estimate":
+                return self._handle_factchat_estimate()
+            if parsed_path == "/api/factchat/generate":
+                return self._handle_factchat_generate()
+            if parsed_path == "/api/factchat/cancel":
+                return self._handle_factchat_cancel()
+            if parsed_path == "/api/factchat/unlock-settlement":
+                return self._handle_factchat_unlock_settlement()
             return self._send_json(404, {"ok": False, "error": "알 수 없는 API 경로입니다."})
 
         def _handle_bridge_asset(self):
@@ -329,6 +353,84 @@ def make_handler(runtime: StudioRuntimeState):
                 return self._send_json(200, {"ok": True, "kind": "str", "result": res})
             except Exception as e:
                 return self._send_json(400, {"ok": False, "error": str(e)})
+
+
+        def _handle_factchat_connect(self):
+            try:
+                body = self._read_json_body(MAX_NANO_BODY_BYTES)
+                snap = runtime.factchat.connect_key(
+                    api_key=body.get("api_key"),
+                    gateway_base=body.get("gateway_base") or "",
+                    persist_keychain=bool(body.get("persist_keychain")),
+                    share_text_consent=bool(body.get("share_text_consent")),
+                )
+                return self._send_json(200, {"ok": True, "factchat": snap})
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": FCA.redact_secret(str(e)), "factchat": runtime.factchat.public_snapshot()})
+
+        def _handle_factchat_verify(self):
+            try:
+                snap, msg_ko = runtime.factchat.verify_connection()
+                return self._send_json(200, {"ok": True, "factchat": snap, "message_ko": msg_ko})
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": FCA.redact_secret(str(e)), "factchat": runtime.factchat.public_snapshot()})
+
+        def _handle_factchat_disconnect(self):
+            try:
+                body = self._read_json_body(MAX_NANO_BODY_BYTES)
+            except Exception:
+                body = {"clear_keychain": True}
+            snap = runtime.factchat.disconnect(clear_keychain=bool(body.get("clear_keychain", True)))
+            return self._send_json(200, {"ok": True, "factchat": snap})
+
+        def _handle_factchat_estimate(self):
+            try:
+                body = self._read_json_body(MAX_NANO_BODY_BYTES)
+                est = runtime.factchat.estimate_credits(
+                    model_id=body.get("model") or "",
+                    number_of_images=body.get("number_of_images") or 1,
+                    aspect_ratio=body.get("aspect_ratio") or "",
+                    image_size=body.get("image_size") or "",
+                    quality=body.get("quality") or "",
+                    mode=body.get("mode") or "live",
+                )
+                return self._send_json(200, {"ok": True, "estimate": est, "factchat": runtime.factchat.public_snapshot()})
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": FCA.redact_secret(str(e)), "factchat": runtime.factchat.public_snapshot()})
+
+        def _handle_factchat_cancel(self):
+            try:
+                body = self._read_json_body(MAX_NANO_BODY_BYTES)
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": str(e)})
+            res = runtime.factchat.stop_result_application(body.get("request_id") or "")
+            res["factchat"] = runtime.factchat.public_snapshot()
+            return self._send_json(200, res)
+
+        def _handle_factchat_unlock_settlement(self):
+            try:
+                body = self._read_json_body(MAX_NANO_BODY_BYTES)
+            except Exception:
+                body = {}
+            snap = runtime.factchat.clear_pending_settlement(revert_reserved=bool(body.get("revert_reserved")))
+            return self._send_json(200, {"ok": True, "factchat": snap})
+
+        def _handle_factchat_generate(self):
+            try:
+                body = self._read_json_body(MAX_NANO_BODY_BYTES)
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": str(e)})
+            now = time.time()
+            with runtime.lock:
+                runtime.rate_timestamps = [t for t in runtime.rate_timestamps if now - t < 60.0]
+                if len(runtime.rate_timestamps) >= RATE_LIMIT_PER_MIN:
+                    return self._send_json(429, {"ok": False, "error": "분당 요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요."})
+                runtime.rate_timestamps.append(now)
+            forbidden = body.get("forbidden_names") if isinstance(body.get("forbidden_names"), list) else []
+            code, payload = runtime.factchat.generate_image(body, forbidden_names=forbidden)
+            if "factchat" not in payload or payload["factchat"] is None:
+                payload["factchat"] = runtime.factchat.public_snapshot()
+            return self._send_json(code, payload)
 
         def _handle_nano_cancel(self):
             try:
@@ -546,10 +648,18 @@ def main(argv=None):
 
     gzip = Path(args.gallery_zip).expanduser() if args.gallery_zip else find_default_gallery_zip()
     runtime = StudioRuntimeState(gallery_zip_path=gzip, budget_limit_usd=args.budget_usd)
-    srv = ThreadingLoopbackServer((args.bind, args.port), make_handler(runtime))
+    try:
+        srv = ThreadingLoopbackServer((args.bind, args.port), make_handler(runtime))
+    except OSError as exc:
+        runtime.cleanup()
+        raise SystemExit(
+            f"포트 {args.port} 를 열지 못했습니다({exc}). 이미 사용 중이면 `python3 scripts/studio_server.py --port 8766` 처럼 다른 포트를 지정해 실행하세요."
+        ) from exc
+    fc_snap = runtime.factchat.public_snapshot()
     print(f"OK    conference-site 실시간 디자인 스튜디오: http://127.0.0.1:{args.port}/")
     print(f"      로컬 갤러리 ZIP 연결: {'예 (' + runtime.gallery_zip_path.name + ')' if runtime.gallery_zip_path else '아니오 (브라우저에서 ZIP 직접 선택 가능)'}")
-    print(f"      GEMINI_API_KEY 설정 여부: {'설정됨 (승인 전 호출 0회)' if runtime.has_api_key() else '미설정 (모의 시험 및 프롬프트 내보내기 가능)'}")
+    print(f"      서울대 FactChat(기본): {'설정됨·미검증 (화면에서 [연결 확인] 실행 필요)' if fc_snap['configured'] else '미연결 (화면의 [안전하게 연결]에서 1회 마스킹 연결 가능)'}")
+    print(f"      Google Gemini 직접 연동(선택): {'설정됨 (승인 전 호출 0회)' if runtime.has_api_key() else '미설정 (FactChat 사용에 영향 없음)'}")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

@@ -604,6 +604,9 @@ export async function checkLocalServerGallery() {
       model: info.model || 'gemini-nano-banana-3',
       budgetLimitUsd: typeof info.budget_limit_usd === 'number' ? info.budget_limit_usd : 0,
       spentUsd: typeof info.spent_usd === 'number' ? info.spent_usd : 0,
+      defaultImageProvider: info.default_image_provider || 'factchat',
+      factchat: info.factchat || null,
+      rawPayload: info,
     };
   } catch (e) {
     return { connected: false };
@@ -773,30 +776,47 @@ export async function deleteGalleryItemPermanently(id) {
 
 // ---------- AI 생성 후보 보관함 (Nano Banana 3) ----------
 export async function saveAiCandidateRecord(cand) {
+  let cleanBytes = cand.bytes;
+  let cleanMime = cand.mime || 'image/png';
   let thumbBytes = cand.thumbBytes;
   let thumbMime = cand.thumbMime || 'image/webp';
-  if (!thumbBytes && cand.bytes) {
+  const isExtImport = cand.provider === 'external_import';
+  if (cand.bytes && (!thumbBytes || isExtImport)) {
     try {
-      const built = await buildCleanImageAndThumb(cand.bytes, cand.mime || 'image/png', { maxEdge: 0, thumbWidth: 360 });
-      thumbBytes = built.thumbBytes;
-      thumbMime = built.thumbMime;
-    } catch (e) { /* ignore */ }
+      const built = await buildCleanImageAndThumb(cand.bytes, cleanMime, {
+        maxEdge: isExtImport ? 2560 : 0,
+        thumbWidth: 360,
+      });
+      thumbBytes = thumbBytes || built.thumbBytes;
+      thumbMime = cand.thumbMime || built.thumbMime;
+      if (isExtImport && built.cleanBytes) {
+        cleanBytes = built.cleanBytes;
+        cleanMime = built.cleanMime || cleanMime;
+      }
+    } catch (e) { /* Node/비브라우저 폴백 시 원본 바이트 유지 */ }
   }
+  const provider = cand.provider || 'factchat';
+  const defaultModel = provider === 'gemini_direct'
+    ? 'gemini-nano-banana-3'
+    : (provider === 'external_import' ? 'external-imported-image' : 'factchat-image');
   const rec = Object.assign({
     id: cand.id || ('AI_' + Date.now()),
-    createdAt: new Date().toISOString(),
-    model: 'gemini-nano-banana-3',
-    resolution: '1K',
-    aspectRatio: '16:9',
-    directionId: 'engraved-plate',
+    provider,
+    eventSlug: String(cand.eventSlug || ''),
+    createdAt: cand.createdAt || new Date().toISOString(),
+    model: cand.model || defaultModel,
+    resolution: cand.resolution || '1K',
+    aspectRatio: cand.aspectRatio || '16:9',
+    directionId: cand.directionId || 'engraved-plate',
     prompt: '',
-    isMock: true,
-    costUsd: 0,
-    publicApproved: false,
+    isMock: Boolean(cand.isMock),
+    costUsd: Number(cand.costUsd || 0),
+    creditsCharged: typeof cand.creditsCharged === 'number' ? cand.creditsCharged : null,
+    publicApproved: Boolean(cand.publicApproved),
     altKo: '행사 주제 일러스트레이션 시안',
     altEn: 'Conference thematic illustration candidate',
-    mime: 'image/png',
-  }, cand, { thumbBytes, thumbMime });
+    mime: cleanMime,
+  }, cand, { bytes: cleanBytes, mime: cleanMime, thumbBytes, thumbMime });
   await dbPutOne('ai_candidates', rec, memCandidates);
   return rec;
 }

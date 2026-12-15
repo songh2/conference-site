@@ -2650,3 +2650,39 @@ body.preview-fullscreen .preview {
     content: '단계 ';
   }
 }
+
+/* Responsive overflow guard for FactChat & Hero Studio controls */
+.hero-studio-panel, .hero-ai-controls, .hero-ai-exec-box, .hero-ai-Connection, .readiness-panel, .readiness-card {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.hero-studio-panel select.f-input,
+.hero-studio-panel input.f-input,
+.hero-studio-panel textarea.f-input,
+.readiness-panel select.f-input,
+.readiness-panel input.f-input {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.readiness-steps-box {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.hero-studio-panel .seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  flex-shrink: 1;
+  max-width: 100%;
+  border-radius: 14px;
+}
+.hero-studio-panel .seg button {
+  flex: 1 1 auto;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.25;
+}
+
+.hero-ai-controls .row > .f-label { max-width: 100%; min-width: 0; }

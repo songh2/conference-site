@@ -1778,6 +1778,8 @@ function heroStudioHooks() {
     refreshPreview,
     refreshCheck,
     fastPatchPreviewStyle,
+    setDevice,
+    undoDesignChange,
     toast,
     onOpenFactchatReadiness: () => {
       if (!['wiz-basic', 'start'].includes(state.tab)) {

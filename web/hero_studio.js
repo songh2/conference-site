@@ -4,6 +4,7 @@
 import { h } from './form.js';
 import * as E from './engine.js';
 import * as GS from './gallery_store.js';
+import { applyServerFactchatSnapshot, FACTCHAT_STATUS_META, readinessUiState } from './readiness_panel.js';
 
 const PHOTO_COMPOSITIONS = [
   ['band-architecture', '수평 사진 띠', '밝은 제목 면 아래에 사진을 가로 전폭으로 펼칩니다'],
@@ -22,6 +23,11 @@ export const heroUiState = {
   serverInfo: { connected: false, localGalleryAvailable: false, hasGeminiApiKey: false, budgetLimitUsd: 0.5, spentUsd: 0 },
   selectToken: 0,           // 빠른 연속 클릭 시 역순 지연 응답 폐기용 단조 증가 토큰
   artificialDelayByPhotoId: {}, // 5차 자동 검증용 역순 지연 주입 훅
+  aiProvider: 'factchat',   // 'factchat' (서울대 기본) | 'gemini_direct' (선택 보존)
+  factchatModel: '',
+  factchatEstimate: null,   // { display_ko, credits, can_query }
+  aiConfirmedUnknownQuote: false,
+  preCandidateSnapshot: null, // '기존 사진' 비교·복귀용 직전 표지 기록
   aiDirections: null,
   selectedDirectionId: 'engraved-plate',
   aiPromptText: '',
@@ -118,6 +124,13 @@ export async function refreshGalleryRuntimeState() {
   heroUiState.galleryItems = items;
   heroUiState.aiCandidates = cands;
   heroUiState.serverInfo = srv;
+  if (srv && srv.rawPayload) {
+    applyServerFactchatSnapshot(srv.rawPayload);
+    const recM = readinessUiState.factchat.recommendedModel;
+    if (recM && !heroUiState.factchatModel) heroUiState.factchatModel = recM;
+  } else if (!srv || !srv.connected) {
+    applyServerFactchatSnapshot(null);
+  }
   heroUiState.galleryLoadedOnce = true;
 }
 
@@ -126,7 +139,7 @@ function inferCurrentHeroTab(data) {
   const ed = d.editorial_design || {};
   const heroImg = String((d.hero && d.hero.image) || '').trim();
   if (heroImg && ed.visual_mode === 'photo') {
-    if (String(ed._hero_source || '') === 'ai_candidate' || heroImg.includes('ai-candidate')) return 'ai-gen';
+    if (String(ed._hero_source || '') === 'ai_candidate' || heroImg.includes('ai-candidate') || heroImg.includes('factchat-hero') || heroImg.includes('imported-hero')) return 'ai-gen';
     if (String(ed.asset_id || '').startsWith('U_') || String(ed._hero_source || '') === 'user_upload') return 'upload';
     return 'gallery';
   }
@@ -211,10 +224,27 @@ export function applyPhotoToEventData(data, assetPath, itemMeta, pref, sourceKin
       en: `${itemMeta.sceneEn} (SNU brochure photo · public clearance required)`,
     };
   } else if (sourceKind === 'ai_candidate') {
-    data.hero.credit = {
-      ko: pref.isMock ? 'AI 생성 구도 모의 시안 ($0.00)' : 'gemini-nano-banana-3 생성 원화 (SynthID 포함)',
-      en: pref.isMock ? 'Mock AI composition preview' : 'Generated with gemini-nano-banana-3',
-    };
+    if (pref.credit_ko || pref.credit_en) {
+      data.hero.credit = {
+        ko: pref.credit_ko || pref.credit_en || '',
+        en: pref.credit_en || pref.credit_ko || '',
+      };
+    } else if (pref.provider === 'external_import') {
+      data.hero.credit = {
+        ko: '외부에서 제작해 가져온 행사 대표 이미지',
+        en: 'Imported custom conference artwork',
+      };
+    } else if (pref.provider === 'gemini_direct') {
+      data.hero.credit = {
+        ko: pref.isMock ? 'Google Gemini 직접 연동 모의 시안 ($0.00)' : `${pref.model || 'gemini-nano-banana-3'} 생성 원화 (SynthID 포함)`,
+        en: pref.isMock ? 'Mock Gemini direct preview' : `Generated with ${pref.model || 'gemini-nano-banana-3'}`,
+      };
+    } else {
+      data.hero.credit = {
+        ko: pref.isMock ? '서울대 FactChat 규격 모의 시안 (0 cr)' : `서울대 FactChat 생성 원화 (${pref.model || 'FactChat'})`,
+        en: pref.isMock ? 'Mock SNU FactChat composition preview' : `Generated via SNU FactChat (${pref.model || 'FactChat'})`,
+      };
+    }
   }
 
   if (!data.photo_rights || typeof data.photo_rights !== 'object') data.photo_rights = {};
@@ -352,6 +382,8 @@ export function renderHeroMediaSelectorPanel(hooks) {
     refreshPreview,
     refreshCheck,
     fastPatchPreviewStyle,
+    setDevice,
+    undoDesignChange,
     toast,
     onOpenFactchatReadiness,
   } = hooks;
@@ -933,39 +965,210 @@ export function renderHeroMediaSelectorPanel(hooks) {
   }
 
   // =========================================================================
-  // 탭 4: AI 그림 만들기 (gemini-nano-banana-3 · 무료 2방향 브리프 · 모의/실제 · 후보 보관함)
+  // 탭 4: AI 그림 만들기 (서울대 기본: FactChat 크레딧 연동 · 별도 선택지: Google Gemini 직접 연동 보존)
   // =========================================================================
   if (heroUiState.activeTab === 'ai-gen') {
     const srv = heroUiState.serverInfo;
-    const unitUsd = NANO_PRICING_USD[heroUiState.aiResolution] || 0.0336;
-    const remUsd = Math.max(0, (srv.budgetLimitUsd || 0.5) - (srv.spentUsd || 0));
+    const isFactchat = heroUiState.aiProvider !== 'gemini_direct';
+    const fc = readinessUiState.factchat;
+    const fcMeta = FACTCHAT_STATUS_META[fc.state] || FACTCHAT_STATUS_META.disconnected;
+    const currentEventSlug = String((d && d.slug) || '').trim();
 
-    root.appendChild(h('div', { class: 'hero-ai-Connection' }, [
-      typeof onOpenFactchatReadiness === 'function' ? h('div', { class: 'row', style: 'justify-content:flex-end;margin-bottom:6px' }, [
-        h('button', { type: 'button', class: 'mini', id: 'btn-jump-factchat-readiness', text: '스누챗·FactChat 키 준비 및 안전 연결 열기 →', onclick: () => onOpenFactchatReadiness() }),
-      ]) : null,
-      h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px' }, [
-        h('b', { text: `생성 모델: gemini-nano-banana-3 (해상도 ${heroUiState.aiResolution} · 1장 · 예상 출력 단가 $${unitUsd.toFixed(4)} · 잔여 예산 $${remUsd.toFixed(4)})` }),
-        h('span', {
-          class: 'badge ' + (srv.connected ? (srv.hasGeminiApiKey ? 'ok' : 'warn') : 'warn'),
-          text: srv.connected
-            ? (srv.hasGeminiApiKey ? '로컬 서버 연결됨 (API 키 준비됨 · 승인 전 $0)' : '로컬 서버 연결됨 (키 미설정 · 모의 시험 가능)')
-            : '정적 페이지 모드 (직접 생성 미연결)',
+    // 현재 행사 연사·담당자 실명 목록 추출 (기본 전송 차단용)
+    const collectForbiddenNames = () => {
+      const names = [];
+      for (const sp of (d.speakers || [])) {
+        if (!sp || typeof sp !== 'object') continue;
+        const nObj = sp.name;
+        const ko = typeof nObj === 'object' ? (nObj.ko || '') : String(nObj || '');
+        const en = typeof nObj === 'object' ? (nObj.en || '') : '';
+        if (ko.trim().length >= 2) names.push(ko.trim());
+        if (en.trim().length >= 3) names.push(en.trim());
+      }
+      for (const ct of (d.contact || [])) {
+        if (!ct || typeof ct !== 'object') continue;
+        const nObj = ct.name;
+        const ko = typeof nObj === 'object' ? (nObj.ko || '') : String(nObj || '');
+        if (ko.trim().length >= 2) names.push(ko.trim());
+      }
+      return Array.from(new Set(names));
+    };
+
+    // 공급자 선택 막대: 서울대 FactChat(기본) vs Google Gemini 직접 연동(보존)
+    root.appendChild(h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px' }, [
+      h('div', { class: 'seg', role: 'group', 'aria-label': '이미지 생성 서비스 선택' }, [
+        h('button', {
+          type: 'button',
+          id: 'btn-ai-provider-factchat',
+          'aria-pressed': isFactchat ? 'true' : 'false',
+          text: '서울대 FactChat (기본)',
+          onclick: () => {
+            heroUiState.aiProvider = 'factchat';
+            heroUiState.aiUserConfirmedPaid = false;
+            heroUiState.aiStatusMsg = '';
+            renderTab();
+          },
+        }),
+        h('button', {
+          type: 'button',
+          id: 'btn-ai-provider-gemini',
+          'aria-pressed': !isFactchat ? 'true' : 'false',
+          text: 'Google Gemini 직접 연동 (선택)',
+          onclick: () => {
+            heroUiState.aiProvider = 'gemini_direct';
+            heroUiState.aiUserConfirmedPaid = false;
+            heroUiState.aiStatusMsg = '';
+            renderTab();
+          },
         }),
       ]),
-      !srv.connected ? h('p', {
-        class: 'f-help',
-        style: 'margin:4px 0 0',
-        text: '정적 웹(GitHub Pages 등)에서는 API 키를 브라우저에 받지 않습니다. 직접 생성하려면 Mac 터미널에서 `python3 scripts/studio_server.py --port 8765` 로 실행하거나, 아래에서 무료 설명을 복사해 외부 생성 후 이미지를 가져오세요.',
+      typeof onOpenFactchatReadiness === 'function' ? h('button', {
+        type: 'button',
+        class: 'mini',
+        id: 'btn-jump-factchat-readiness',
+        text: '스누챗·FactChat 키 준비 및 안전 연결 열기 →',
+        onclick: () => onOpenFactchatReadiness(),
       }) : null,
-      h('p', {
-        class: 'f-help',
-        style: 'margin:4px 0 0',
-        text: '개인정보 보호: 행사명·공개 주제·비율·제목 여백 4가지만 사용하며, 연락처·연사 명단·비공개 초록·브로슈어 8장·업로드 사진은 절대 전송하지 않습니다.',
-      }),
     ]));
 
-    // 1단계: 공개 주제 + 비율 + 제목 여백 -> 무료 2개 구도 설명 생성 ($0.00)
+    // 외부(스누챗 웹 등) 생성 결과 가져오기 입력
+    const extImportIn = h('input', {
+      type: 'file',
+      id: 'input-import-external-ai-image',
+      accept: 'image/png,image/jpeg,image/webp',
+      class: 'hidden-file',
+      onchange: async (ev) => {
+        const f = ev.target.files && ev.target.files[0];
+        if (!f) return;
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        const nowIso = new Date().toISOString();
+        const rec = await GS.saveAiCandidateRecord({
+          id: 'AI_EXT_' + Date.now(),
+          provider: 'external_import',
+          eventSlug: currentEventSlug,
+          model: 'external-imported-image',
+          createdAt: nowIso,
+          directionId: heroUiState.selectedDirectionId,
+          resolution: '원본',
+          aspectRatio: heroUiState.aiAspectRatio,
+          prompt: heroUiState.aiPromptText || '스누챗·외부 도구에서 직접 만든 원화 가져오기',
+          isMock: false,
+          costUsd: 0,
+          creditsCharged: null,
+          publicApproved: false,
+          mime: f.type || 'image/png',
+          bytes,
+          provenanceKo: `스누챗·외부 도구에서 직접 제작해 가져온 로컬 이미지 (${nowIso.slice(0, 16).replace('T', ' ')} · 공개 승인 전)`,
+        });
+        await refreshGalleryRuntimeState();
+        renderTab();
+        toast(`가져온 이미지를 로컬 후보 보관함(${rec.id})에 저장했습니다. [이 그림 사용]을 눌러 오른쪽 홈페이지에 합성해 보세요.`);
+        ev.target.value = '';
+      },
+    });
+
+    // 공급자별 연결 상태 · 비용 단위 · 한도 안내 상자 (FactChat cr vs Google USD 엄격 분리)
+    if (isFactchat) {
+      const activeFcModel = heroUiState.factchatModel || fc.recommendedModel || (fc.imageModels[0] && fc.imageModels[0].id) || '';
+      if (activeFcModel && heroUiState.factchatModel !== activeFcModel && fc.imageModels.some((m) => m.id === activeFcModel)) {
+        heroUiState.factchatModel = activeFcModel;
+      }
+      const perCap = (srv.factchat && srv.factchat.per_call_credit_limit) || 25;
+      const sesCap = (srv.factchat && srv.factchat.session_credit_limit) || 120;
+      const spentCr = (srv.factchat && srv.factchat.spent_credits) || 0;
+      const pendingLock = srv.factchat && srv.factchat.pending_settlement;
+
+      root.appendChild(h('div', { class: 'hero-ai-Connection', id: 'factchat-hero-connection-box' }, [
+        h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px' }, [
+          h('b', {
+            text: `서울대 FactChat · 이미지 1장 기본 · 비용 단위: 크레딧(cr) · 잔액: ${fc.creditsNote || '확인 불가'} · 안전 상한: 1회 ${perCap} cr / 세션 ${spentCr}/${sesCap} cr`,
+          }),
+          h('span', {
+            class: 'badge ' + (srv.connected ? fcMeta.badgeClass : 'warn'),
+            id: 'hero-factchat-state-badge',
+            text: srv.connected ? `FactChat: ${fcMeta.label}` : '정적 페이지 (직접 생성 미연결)',
+          }),
+        ]),
+        !srv.connected ? h('div', { class: 'msg warn', id: 'factchat-static-fallback-box', style: 'margin:8px 0 4px' }, [
+          h('b', { text: '이미지 직접 생성은 로컬 스튜디오 또는 기관에서 승인한 연결 서버가 필요합니다' }),
+          h('p', { style: 'margin:4px 0 8px;font-size:12px', text: 'GitHub Pages 등 정적 페이지에서는 보안을 위해 API 키를 입력받거나 사용자 컴퓨터에 임의 연결하지 않습니다. 아래 세 가지 방법 중 하나를 선택하세요.' }),
+          h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, [
+            h('button', {
+              type: 'button',
+              class: 'btn-sm ghost',
+              id: 'btn-static-copy-local-how',
+              text: '로컬 실행 방법',
+              onclick: async () => {
+                await navigator.clipboard.writeText('python3 scripts/studio_server.py --port 8765');
+                toast('Mac 터미널 실행 명령(python3 scripts/studio_server.py --port 8765)을 복사했습니다. 실행 후 http://127.0.0.1:8765/ 를 여세요.');
+              },
+            }),
+            h('button', {
+              type: 'button',
+              class: 'btn-sm ghost',
+              id: 'btn-static-copy-prompt',
+              text: '생성 설명 복사',
+              onclick: async () => {
+                if (!heroUiState.aiPromptText) return toast('먼저 아래 [2. 무료 구도 방향 2종 제안받기]로 설명을 만든 뒤 복사하세요.', 'bad');
+                await navigator.clipboard.writeText(heroUiState.aiPromptText);
+                toast('개인정보가 제거된 생성 설명을 복사했습니다. 스누챗 웹 화면에 붙여 넣어 이미지를 만드세요.');
+              },
+            }),
+            h('button', {
+              type: 'button',
+              class: 'btn-sm',
+              id: 'btn-static-import-snuchat-img',
+              text: '스누챗에서 직접 만든 이미지 가져오기',
+              onclick: () => extImportIn.click(),
+            }),
+          ]),
+        ]) : null,
+        pendingLock ? h('div', { class: 'msg bad', id: 'factchat-pending-settlement-box', style: 'margin:8px 0 4px' }, [
+          h('b', { text: `[정산 미확인 잠금] ${pendingLock.reason}` }),
+          h('p', { style: 'margin:4px 0 6px;font-size:12px', text: '이중 차감을 막기 위해 자동 재시도가 차단되었습니다. 스누챗 사용 내역에서 크레딧 차감 여부를 먼저 확인한 뒤 잠금을 해제하세요.' }),
+          h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, [
+            h('button', {
+              type: 'button',
+              class: 'mini',
+              id: 'btn-factchat-unlock-settled',
+              text: '스누챗 내역 확인 완료 · 잠금 해제',
+              onclick: async () => {
+                await fetch('/api/factchat/unlock-settlement', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', 'X-Studio-Session': srv.sessionToken },
+                  body: JSON.stringify({ revert_reserved: false }),
+                });
+                await refreshGalleryRuntimeState();
+                renderTab();
+                toast('정산 미확인 잠금을 해제했습니다.');
+              },
+            }),
+          ]),
+        ]) : null,
+        h('p', {
+          class: 'f-help',
+          style: 'margin:4px 0 0',
+          text: '개인정보 보호: 행사 주제·색상·분위기·제목 여백만 바탕으로 구도를 제안하며, 연사 실명·전화번호·이메일·신청자 정보·비공개 초록·갤러리 원본 사진은 기본 전송하지 않습니다. 별도 Google AI 키가 없어도 FactChat 생성은 정상 동작합니다.',
+        }),
+      ]));
+    } else {
+      const unitUsd = NANO_PRICING_USD[heroUiState.aiResolution] || 0.0336;
+      const remUsd = Math.max(0, (srv.budgetLimitUsd || 0.5) - (srv.spentUsd || 0));
+      root.appendChild(h('div', { class: 'hero-ai-Connection' }, [
+        h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px' }, [
+          h('b', { text: `Google 직접 연동: gemini-nano-banana-3 (해상도 ${heroUiState.aiResolution} · 1장 · 예상 단가 $${unitUsd.toFixed(4)} · 잔여 예산 $${remUsd.toFixed(4)})` }),
+          h('span', {
+            class: 'badge ' + (srv.connected ? (srv.hasGeminiApiKey ? 'ok' : 'warn') : 'warn'),
+            text: srv.connected
+              ? (srv.hasGeminiApiKey ? 'GEMINI_API_KEY 준비됨 (승인 전 $0)' : 'GEMINI_API_KEY 미설정 (모의 시험 전용)')
+              : '정적 페이지 모드',
+          }),
+        ]),
+        h('p', { class: 'f-help', style: 'margin:4px 0 0', text: '주의: Google 직접 연동은 서버의 GEMINI_API_KEY만 사용하며 서울대 FactChat 키를 Google로 절대 전달하지 않습니다.' }),
+      ]));
+    }
+
+    // 1단계: 공개 주제 + 모델·비율·제목 여백 설정 (지원하지 않는 설정은 숨김)
     const defaultTopic = heroUiState.aiPublicTopic
       || String((d.subtitle && (d.subtitle.ko || d.subtitle.en)) || (d.title && (d.title.ko || d.title.en)) || '').trim();
     const topicInput = h('input', {
@@ -977,22 +1180,56 @@ export function renderHeroMediaSelectorPanel(hooks) {
       oninput: (ev) => { heroUiState.aiPublicTopic = ev.target.value; },
     });
 
+    const fcModelOptions = fc.imageModels.length
+      ? fc.imageModels.map((m) => [
+          m.id,
+          m.id + (m.id === fc.recommendedModel ? (/nano-banana-3/i.test(m.id) ? ' (Nano Banana 3 확인 · 우선 추천)' : ' (계정 허용 추천)') : ''),
+        ])
+      : [['', srv.connected ? '연결 확인 후 허용 이미지 모델 표시' : '로컬 연결 후 조회 가능']];
+
     root.appendChild(h('div', { class: 'hero-ai-controls' }, [
-      h('label', { class: 'f-label' }, ['1. 공개 가능한 행사 주제 키워드 (연락처·비공개 메모 입력 금지)', topicInput]),
+      h('label', { class: 'f-label' }, ['1. 공개 가능한 행사 주제 키워드 (연사명·연락처·비공개 메모 입력 금지)', topicInput]),
       h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;margin-top:6px' }, [
-        h('label', { class: 'f-label', style: 'margin:0' }, [
-          '비율 ',
+        isFactchat ? h('label', { class: 'f-label', style: 'margin:0;width:100%;max-width:100%;min-width:0' }, [
+          '허용 이미지 모델',
           h('select', {
             class: 'f-input',
-            style: 'width:auto;display:inline-block;margin-left:4px',
-            onchange: (ev) => { heroUiState.aiAspectRatio = ev.target.value; renderTab(); },
-          }, ['16:9', '4:3', '3:2'].map((ar) => h('option', { value: ar, selected: heroUiState.aiAspectRatio === ar ? 'selected' : null, text: ar }))),
+            id: 'factchat-image-model-select',
+            style: 'width:100%;max-width:100%;min-width:0;display:block;margin-top:4px',
+            disabled: fc.imageModels.length === 0 ? true : null,
+            onchange: (ev) => {
+              heroUiState.factchatModel = ev.target.value;
+              heroUiState.factchatEstimate = null;
+              renderTab();
+            },
+          }, fcModelOptions.map(([val, lbl]) => h('option', {
+            value: val,
+            selected: (heroUiState.factchatModel || fc.recommendedModel) === val ? 'selected' : null,
+            text: lbl,
+          }))),
+        ]) : null,
+        h('label', { class: 'f-label', style: 'margin:0' }, [
+          '가로세로 비율 ',
+          h('select', {
+            class: 'f-input',
+            id: 'ai-aspect-ratio-select',
+            style: 'width:auto;max-width:100%;min-width:0;display:inline-block;margin-left:4px',
+            onchange: (ev) => {
+              heroUiState.aiAspectRatio = ev.target.value;
+              heroUiState.factchatEstimate = null;
+              renderTab();
+            },
+          }, (isFactchat ? ['16:9', '4:3', '1:1'] : ['16:9', '4:3', '3:2']).map((ar) => h('option', {
+            value: ar,
+            selected: heroUiState.aiAspectRatio === ar ? 'selected' : null,
+            text: ar,
+          }))),
         ]),
         h('label', { class: 'f-label', style: 'margin:0' }, [
           '제목 보호 여백 ',
           h('select', {
             class: 'f-input',
-            style: 'width:auto;display:inline-block;margin-left:4px',
+            style: 'width:auto;max-width:100%;min-width:0;display:inline-block;margin-left:4px',
             onchange: (ev) => { heroUiState.aiSafeZone = ev.target.value; renderTab(); },
           }, [
             ['top-left', '좌상단 여백'],
@@ -1000,23 +1237,23 @@ export function renderHeroMediaSelectorPanel(hooks) {
             ['upper-sky', '상단 가로 여백'],
           ].map(([v, l]) => h('option', { value: v, selected: heroUiState.aiSafeZone === v ? 'selected' : null, text: l }))),
         ]),
-        h('label', { class: 'f-label', style: 'margin:0' }, [
+        !isFactchat ? h('label', { class: 'f-label', style: 'margin:0' }, [
           '해상도 ',
           h('select', {
             class: 'f-input',
-            style: 'width:auto;display:inline-block;margin-left:4px',
+            style: 'width:auto;max-width:100%;min-width:0;display:inline-block;margin-left:4px',
             onchange: (ev) => { heroUiState.aiResolution = ev.target.value; renderTab(); },
           }, ['1K', '2K', '4K', '8K'].map((rz) => h('option', {
             value: rz,
             selected: heroUiState.aiResolution === rz ? 'selected' : null,
             text: `${rz} ($${NANO_PRICING_USD[rz].toFixed(4)})`,
           }))),
-        ]),
+        ]) : h('span', { class: 'f-help', style: 'align-self:center;margin:0', text: '생성 매수: 기본 1장' }),
         h('button', {
           type: 'button',
           class: 'btn-sm',
           id: 'btn-ai-propose-two',
-          text: '2. 무료 구도 방향 2종 제안받기 ($0.00)',
+          text: isFactchat ? '2. 무료 구도 방향 2종 제안받기 (0 cr)' : '2. 무료 구도 방향 2종 제안받기 ($0.00)',
           onclick: async () => {
             if (!E.isReady()) return toast('엔진 준비 후 바로 실행됩니다.');
             const res = await E.callJson(
@@ -1060,130 +1297,258 @@ export function renderHeroMediaSelectorPanel(hooks) {
       ));
     }
 
-    // 3단계: 생성 설명 직접 수정
+    // 3단계: 생성 설명 직접 읽고 수정
     const promptBox = h('textarea', {
       class: 'f-input f-mono',
       id: 'ai-prompt-textarea',
       rows: 3,
       value: heroUiState.aiPromptText,
-      placeholder: '위 [무료 구도 방향 2종 제안받기]를 누르거나 공개 주제 기반 원화 설명을 직접 입력하세요.',
+      placeholder: '위 [무료 구도 방향 2종 제안받기]를 누르거나 공개 주제 기반 원화 설명을 직접 읽고 다듬으세요.',
       oninput: (ev) => { heroUiState.aiPromptText = ev.target.value; },
     });
     promptBox.value = heroUiState.aiPromptText;
-    root.appendChild(h('label', { class: 'f-label', style: 'margin-top:8px' }, ['3. 그림 설명 직접 다듬기 (연사명·이메일·사진 첨부 금지)', promptBox]));
+    root.appendChild(h('label', { class: 'f-label', style: 'margin-top:8px' }, [
+      '3. 요청 본문 직접 읽고 수정하기 (연사 실명·전화번호·이메일·비공개 초록·갤러리 원본 전송 금지)',
+      promptBox,
+    ]));
 
-    // 외부 생성 결과 가져오기 입력
-    const extImportIn = h('input', {
-      type: 'file',
-      accept: 'image/png,image/jpeg,image/webp',
-      class: 'hidden-file',
-      onchange: async (ev) => {
-        const f = ev.target.files && ev.target.files[0];
-        if (!f) return;
-        const bytes = new Uint8Array(await f.arrayBuffer());
-        const rec = await GS.saveAiCandidateRecord({
-          id: 'AI_EXT_' + Date.now(),
-          directionId: heroUiState.selectedDirectionId,
-          resolution: heroUiState.aiResolution,
-          aspectRatio: heroUiState.aiAspectRatio,
-          prompt: heroUiState.aiPromptText || '외부 생성 원화 가져오기',
-          isMock: false,
-          costUsd: 0,
-          publicApproved: false,
-          mime: f.type || 'image/png',
-          bytes,
-          provenanceKo: '외부 생성 후 직접 가져온 후보 시안 (공개 승인 전)',
-        });
-        await refreshGalleryRuntimeState();
-        renderTab();
-        toast(`가져온 원화를 후보 보관함(${rec.id})에 추가했습니다. [이 그림 사용]을 눌러 오른쪽 홈페이지에 합성해 보세요.`);
-        ev.target.value = '';
-      },
-    });
+    // 후보를 현재 행사 표지에 채택하고 로컬 파일로 영구 연결하는 함수
+    const adoptAiCandidateToHero = async (cand) => {
+      const fullCand = cand.bytes ? cand : await GS.getAiCandidate(cand.id);
+      if (!fullCand || !fullCand.bytes) return;
+      const curSlugNow = String((st.data && st.data.slug) || '').trim();
+      if (fullCand.eventSlug && curSlugNow && fullCand.eventSlug !== curSlugNow) {
+        toast(`이 후보(${fullCand.id})는 '${fullCand.eventSlug}' 행사 전용으로 보관되어 현재 행사('${curSlugNow}')에는 자동 반영하지 않습니다.`, 'bad');
+        return;
+      }
+      if (!heroUiState.preCandidateSnapshot && st.data && st.data.hero && st.data.hero.image && !String(st.data.hero.image).includes('ai-candidate-') && !String(st.data.hero.image).includes('factchat-hero-')) {
+        heroUiState.preCandidateSnapshot = {
+          hero: JSON.parse(JSON.stringify(st.data.hero)),
+          editorial_design: JSON.parse(JSON.stringify(st.data.editorial_design || {})),
+          photo_rights: JSON.parse(JSON.stringify(st.data.photo_rights || {})),
+          artwork_manifest: st.data.artwork_manifest ? JSON.parse(JSON.stringify(st.data.artwork_manifest)) : null,
+        };
+      }
+      ++heroUiState.selectToken;
+      const ext = fullCand.mime === 'image/jpeg' ? 'jpg' : (fullCand.mime === 'image/webp' ? 'webp' : 'png');
+      const prefix = fullCand.provider === 'factchat' ? 'factchat-hero' : (fullCand.provider === 'external_import' ? 'imported-hero' : 'ai-candidate');
+      const assetPath = `assets/${prefix}-${fullCand.id.toLowerCase()}.${ext}`;
+      pushDesignUndo(`대표 그림 후보 적용 (${fullCand.id})`);
+      await E.putAsset(assetPath, fullCand.bytes, fullCand.mime || 'image/png', `${fullCand.id}.${ext}`);
 
-    // 생성 요청 실행기 (중복 요청 방지 + 지연 도착 시 현재 다른 선택 덮어쓰기 방지!)
+      const creditKo = fullCand.provider === 'external_import'
+        ? '스누챗·외부 도구에서 직접 제작해 가져온 대표 이미지'
+        : (fullCand.provider === 'gemini_direct'
+          ? (fullCand.isMock ? 'Google Gemini 직접 연동 모의 시안 ($0.00)' : `${fullCand.model} 생성 원화 (SynthID 포함)`)
+          : (fullCand.isMock ? '서울대 FactChat 규격 모의 시안 (0 cr)' : `서울대 FactChat 생성 원화 (${fullCand.model})`));
+      const creditEn = fullCand.provider === 'external_import'
+        ? 'Custom imported conference hero artwork'
+        : (fullCand.provider === 'gemini_direct'
+          ? (fullCand.isMock ? 'Mock Gemini direct preview' : `Generated with ${fullCand.model}`)
+          : (fullCand.isMock ? 'Mock SNU FactChat preview' : `Generated via SNU FactChat (${fullCand.model})`));
+
+      const pref = Object.assign(GS.defaultPhotoPrefFor(fullCand.id), {
+        provider: fullCand.provider || 'factchat',
+        model: fullCand.model || '',
+        isMock: Boolean(fullCand.isMock),
+        event_web_approved: Boolean(fullCand.publicApproved),
+        credit_ko: creditKo,
+        credit_en: creditEn,
+        alt_ko: fullCand.altKo || '행사 주제 일러스트레이션 시안',
+        alt_en: fullCand.altEn || 'Conference thematic illustration candidate',
+      });
+      applyPhotoToEventData(st.data, assetPath, {
+        id: fullCand.id,
+        width: 1280,
+        height: 720,
+        sceneKo: fullCand.altKo || '행사 주제 대표 원화 후보',
+        sceneEn: fullCand.altEn || 'Conference thematic artwork candidate',
+        darkUpperSky: false,
+      }, pref, 'ai_candidate');
+      st.data.artwork_manifest = {
+        artwork_mode: fullCand.provider === 'external_import' ? 'import_custom' : 'create_new',
+        lifecycle_state: fullCand.publicApproved ? 'approved' : 'candidate',
+        public_approved: Boolean(fullCand.publicApproved),
+        design_approval_status: 'pending',
+        provider: fullCand.provider || 'factchat',
+        model: fullCand.model || '',
+        created_at: fullCand.createdAt || new Date().toISOString(),
+        is_mock: Boolean(fullCand.isMock),
+        synthid: Boolean(fullCand.provider === 'gemini_direct' && !fullCand.isMock),
+      };
+      if (fullCand.isMock && fullCand.publicApproved && typeof window !== 'undefined' && window.__CONF_TEST_ALLOW_MOCK_APPROVAL === true) {
+        st.data.artwork_manifest._test_only_allow_mock_public = true;
+      }
+      commitChange(true);
+    };
+
+    // 생성 요청 실행기 (공급자 분리 + 중복 차단 + 정산 미확인 잠금 + 늦은 응답 원래 행사 격리)
     const runAiGeneration = async (execMode, autoAdopt = true) => {
       const prompt = String(heroUiState.aiPromptText || '').trim();
       if (!prompt) return toast('먼저 [무료 구도 방향 2종 제안받기]를 누르거나 생성 설명을 입력해 주세요.', 'bad');
 
-      const dedupSignature = `${execMode}:${heroUiState.selectedDirectionId}:${heroUiState.aiResolution}:${heroUiState.aiAspectRatio}:${prompt}`;
+      const forbiddenNames = collectForbiddenNames();
+      for (const fnm of forbiddenNames) {
+        if (fnm && prompt.includes(fnm)) {
+          return toast(`개인정보 보호: 생성 설명에 연사·담당자 실명('${fnm}')이 포함되어 전송을 차단했습니다. 이름 대신 학술 주제어로 수정해 주세요.`, 'bad');
+        }
+      }
+      if (/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(prompt) || /01[016789][-\s.]?\d{3,4}[-\s.]?\d{4}/.test(prompt)) {
+        return toast('개인정보 보호: 생성 설명에 이메일 또는 전화번호가 포함되어 전송을 차단했습니다.', 'bad');
+      }
+
+      const provTag = isFactchat ? 'fc' : 'nb3';
+      const selectedFcModel = heroUiState.factchatModel || fc.recommendedModel || (fc.imageModels[0] && fc.imageModels[0].id) || '';
+      const modelKey = isFactchat ? (selectedFcModel || 'factchat-mock-image') : heroUiState.aiResolution;
+      const dedupSignature = `${provTag}:${execMode}:${heroUiState.selectedDirectionId}:${modelKey}:${heroUiState.aiAspectRatio}:${prompt}`;
+
       let reqId;
       if (execMode === 'mock_duplicate' && heroUiState.aiLastRequestId) {
         reqId = heroUiState.aiLastRequestId;
-      } else if (heroUiState.aiInFlightReqId && heroUiState.aiLastRequestKey === dedupSignature) {
-        toast('동일한 생성 요청이 이미 진행 중입니다 (중복 호출 차단됨).');
+      } else if (heroUiState.aiInFlightReqId) {
+        toast('이미 생성 요청이 진행 중입니다(중복 클릭 차단됨).');
         return;
       } else {
-        reqId = `nb3-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        reqId = `${provTag}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
         heroUiState.aiLastRequestKey = dedupSignature;
         heroUiState.aiLastRequestId = reqId;
       }
 
-      // 요청 시작 시점의 선택 토큰과 행사 슬러그를 기록: 응답 도착 전에 사용자가 다른 사진/행사를 고르면 덮어쓰지 않음!
       const tokenAtLaunch = heroUiState.selectToken;
-      const slugAtLaunch = String((st.data && st.data.slug) || '');
+      const slugAtLaunch = String((st.data && st.data.slug) || '').trim();
       heroUiState.aiInFlightReqId = reqId;
-      heroUiState.aiStatusMsg = '생성 요청 처리 중… (중복 클릭 방지 활성)';
+      heroUiState.aiStatusMsg = isFactchat
+        ? 'FactChat 이미지 생성 요청 처리 중… (중복 클릭 및 자동 재시도 차단 활성)'
+        : 'Google Gemini 이미지 생성 요청 처리 중…';
       renderTab();
 
       try {
         let respData;
-        if (srv.connected && srv.sessionToken) {
-          const r = await fetch('/api/nano-banana/generate', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Studio-Session': srv.sessionToken },
-            body: JSON.stringify({
+        if (isFactchat) {
+          if (srv.connected && srv.sessionToken) {
+            const r = await fetch('/api/factchat/generate', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'X-Studio-Session': srv.sessionToken },
+              body: JSON.stringify({
+                request_id: reqId,
+                event_slug: slugAtLaunch,
+                mode: execMode,
+                model: execMode === 'live' ? selectedFcModel : (selectedFcModel || 'factchat-mock-image'),
+                prompt,
+                direction_id: heroUiState.selectedDirectionId,
+                aspect_ratio: heroUiState.aiAspectRatio,
+                user_confirmed_cost: Boolean(heroUiState.aiUserConfirmedPaid),
+                user_confirmed_unknown_quote: Boolean(heroUiState.aiConfirmedUnknownQuote),
+                forbidden_names: forbiddenNames,
+                delay_ms: (execMode === 'mock_delay' || execMode === 'mock_async_poll') ? 1100 : 0,
+              }),
+            });
+            respData = await r.json();
+            if (respData && respData.factchat) {
+              applyServerFactchatSnapshot({ ok: true, session_token: srv.sessionToken, factchat: respData.factchat });
+              if (heroUiState.serverInfo) heroUiState.serverInfo.factchat = respData.factchat;
+            }
+            if (!r.ok || !respData.ok) {
+              throw new Error(respData.error || `FactChat 생성 실패 (${r.status})`);
+            }
+          } else {
+            if (execMode === 'live') {
+              throw new Error('이미지 직접 생성은 로컬 스튜디오 또는 기관에서 승인한 연결 서버가 필요합니다.');
+            }
+            if (execMode === 'mock_delay' || execMode === 'mock_async_poll') await new Promise((r) => setTimeout(r, 1100));
+            if (heroUiState.aiInFlightReqId !== reqId) return;
+            if (execMode === 'mock_error' || execMode.startsWith('mock_auth') || execMode.startsWith('mock_no_') || execMode.startsWith('mock_quota') || execMode.startsWith('mock_ambiguous')) {
+              throw new Error(`[정적 모의 시험: ${execMode}] 현재 화면과 원고는 그대로 유지됩니다.`);
+            }
+            const dUrl = makeOfflineMockArtworkDataUrl(prompt, heroUiState.selectedDirectionId);
+            const nowIso = new Date().toISOString();
+            respData = {
+              ok: true,
+              provider: 'factchat',
               request_id: reqId,
-              mode: execMode,
-              prompt,
-              direction_id: heroUiState.selectedDirectionId,
-              resolution: heroUiState.aiResolution,
+              event_slug: slugAtLaunch,
+              model: 'factchat-mock-image',
+              is_mock: true,
+              deduplicated: execMode === 'mock_duplicate',
               aspect_ratio: heroUiState.aiAspectRatio,
-              user_confirmed_cost: Boolean(heroUiState.aiUserConfirmedPaid),
-              delay_ms: execMode === 'mock_delay' ? 1100 : 0,
-            }),
-          });
-          respData = await r.json();
-          if (!r.ok || !respData.ok) {
-            throw new Error(respData.error || `생성 실패 (${r.status})`);
+              direction_id: heroUiState.selectedDirectionId,
+              credits_charged: 0,
+              created_at: nowIso,
+              mime: 'image/png',
+              bytes: dataUrlToUint8(dUrl),
+              provenance_ko: `정적 모드 FactChat 규격 모의 시안 (0 cr · 실제 외부 호출 아님 · ${nowIso})`,
+            };
           }
         } else {
-          // 정적 페이지 오프라인 모의 시험 폴백 (실제 유료 호출은 정적 페이지에서 차단)
-          if (execMode === 'live') {
-            throw new Error('정적 페이지에서는 유료 API를 직접 호출할 수 없습니다. 로컬에서 studio_server.py 를 실행해 주세요.');
+          // Google Gemini 직접 연동 보존 경로
+          if (srv.connected && srv.sessionToken) {
+            const r = await fetch('/api/nano-banana/generate', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'X-Studio-Session': srv.sessionToken },
+              body: JSON.stringify({
+                request_id: reqId,
+                mode: execMode,
+                prompt,
+                direction_id: heroUiState.selectedDirectionId,
+                resolution: heroUiState.aiResolution,
+                aspect_ratio: heroUiState.aiAspectRatio,
+                user_confirmed_cost: Boolean(heroUiState.aiUserConfirmedPaid),
+                delay_ms: execMode === 'mock_delay' ? 1100 : 0,
+              }),
+            });
+            respData = await r.json();
+            if (!r.ok || !respData.ok) {
+              throw new Error(respData.error || `생성 실패 (${r.status})`);
+            }
+            respData.provider = 'gemini_direct';
+          } else {
+            if (execMode === 'live') {
+              throw new Error('정적 페이지에서는 유료 API를 직접 호출할 수 없습니다. 로컬에서 studio_server.py 를 실행해 주세요.');
+            }
+            if (execMode === 'mock_delay') await new Promise((r) => setTimeout(r, 1100));
+            if (heroUiState.aiInFlightReqId !== reqId) return;
+            if (execMode === 'mock_error') throw new Error('[모의 실패 시험] 서버 일시 오류(502) — 직전 화면이 유지됩니다.');
+            if (execMode === 'mock_budget_exceeded') throw new Error('예산 한도 초과 차단 시험 통과 ($0.00).');
+            const dUrl = makeOfflineMockArtworkDataUrl(prompt, heroUiState.selectedDirectionId);
+            respData = {
+              ok: true,
+              provider: 'gemini_direct',
+              request_id: reqId,
+              model: 'gemini-nano-banana-3',
+              is_mock: true,
+              deduplicated: execMode === 'mock_duplicate',
+              resolution: heroUiState.aiResolution,
+              aspect_ratio: heroUiState.aiAspectRatio,
+              direction_id: heroUiState.selectedDirectionId,
+              billed_usd: 0,
+              mime: 'image/png',
+              bytes: dataUrlToUint8(dUrl),
+              provenance_ko: '정적 모드 Google 직접 연동 모의 시안 ($0.00 · 실제 호출 아님)',
+            };
           }
-          if (execMode === 'mock_delay') await new Promise((r) => setTimeout(r, 1100));
-          if (heroUiState.aiInFlightReqId !== reqId) return; // 취소됨
-          if (execMode === 'mock_error') throw new Error('[모의 실패 시험] 서버 일시 오류(502) — 직전 화면이 유지됩니다.');
-          if (execMode === 'mock_budget_exceeded') throw new Error('예산 한도 초과 차단 시험 통과 ($0.00).');
-          const dUrl = makeOfflineMockArtworkDataUrl(prompt, heroUiState.selectedDirectionId);
-          respData = {
-            ok: true,
-            request_id: reqId,
-            model: 'gemini-nano-banana-3',
-            is_mock: true,
-            deduplicated: execMode === 'mock_duplicate',
-            resolution: heroUiState.aiResolution,
-            aspect_ratio: heroUiState.aiAspectRatio,
-            direction_id: heroUiState.selectedDirectionId,
-            billed_usd: 0,
-            mime: 'image/png',
-            bytes: dataUrlToUint8(dUrl),
-            provenance_ko: '정적 모드 모의 시안 ($0.00 · 실제 유료 호출 아님)',
-          };
+        }
+
+        if (heroUiState.aiInFlightReqId !== reqId) {
+          // 사용자가 대기 중 '결과 반영 중지'를 누른 경우: 현재 화면에 절대 덮어쓰지 않음!
+          return;
         }
 
         const imgBytes = respData.bytes || base64ToUint8(respData.image_b64);
-        const candId = 'AI_' + reqId.replace(/[^A-Za-z0-9]/g, '').slice(-10).toUpperCase();
+        const candId = (isFactchat ? 'FC_' : 'NB_') + reqId.replace(/[^A-Za-z0-9]/g, '').slice(-10).toUpperCase();
         const savedCand = await GS.saveAiCandidateRecord({
           id: candId,
+          provider: isFactchat ? 'factchat' : 'gemini_direct',
+          eventSlug: slugAtLaunch,
           requestId: reqId,
+          model: respData.model || (isFactchat ? 'factchat-image' : 'gemini-nano-banana-3'),
+          createdAt: respData.created_at || new Date().toISOString(),
           directionId: respData.direction_id || heroUiState.selectedDirectionId,
-          resolution: respData.resolution || heroUiState.aiResolution,
+          resolution: respData.resolution || respData.image_size || '기본',
           aspectRatio: respData.aspect_ratio || heroUiState.aiAspectRatio,
           prompt,
           isMock: Boolean(respData.is_mock),
           costUsd: Number(respData.billed_usd || 0),
+          creditsCharged: typeof respData.credits_charged === 'number' ? respData.credits_charged : null,
           publicApproved: false,
           mime: respData.mime || 'image/png',
           bytes: imgBytes,
@@ -1193,168 +1558,370 @@ export function renderHeroMediaSelectorPanel(hooks) {
         heroUiState.aiInFlightReqId = '';
         await refreshGalleryRuntimeState();
 
-        const userSwitchedMeanwhile = (heroUiState.selectToken !== tokenAtLaunch)
-          || (String((st.data && st.data.slug) || '') !== slugAtLaunch);
+        const curSlugNow = String((st.data && st.data.slug) || '').trim();
+        const switchedEvent = slugAtLaunch !== curSlugNow;
+        const switchedPhoto = heroUiState.selectToken !== tokenAtLaunch;
 
         if (respData.deduplicated) {
-          heroUiState.aiStatusMsg = `중복 요청 방지 작동: 기존 후보(${savedCand.id})를 재사용했으며 추가 비용은 $0.00 입니다.`;
-        } else if (userSwitchedMeanwhile || !autoAdopt) {
-          heroUiState.aiStatusMsg = `지연 도착 후보(${savedCand.id})를 후보 보관함에만 안전하게 저장했습니다 (현재 선택한 사진·행사를 덮어쓰지 않음).`;
+          heroUiState.aiStatusMsg = `중복 요청 차단 작동: 기존 후보(${savedCand.id})를 재사용했으며 추가 차감은 없습니다.`;
+          renderTab();
+          return;
+        }
+        if (switchedEvent) {
+          heroUiState.aiStatusMsg = `생성 중 다른 행사('${curSlugNow || '새 행사'}')로 이동하셔서, 늦게 도착한 후보(${savedCand.id})는 원래 행사('${slugAtLaunch || '이전 행사'}') 후보 보관함에만 격리 저장했습니다(현재 행사 표지·ZIP·저장소에 반영 안 함).`;
           toast(heroUiState.aiStatusMsg);
           renderTab();
           return;
-        } else {
-          heroUiState.aiStatusMsg = `${respData.is_mock ? '[모의 생성 $0.00]' : '[실제 생성]'} 후보(${savedCand.id})를 오른쪽 홈페이지에 합성했습니다.`;
+        }
+        if (switchedPhoto || !autoAdopt) {
+          heroUiState.aiStatusMsg = `생성 중 다른 표지를 선택하셔서 늦은 후보(${savedCand.id})는 후보 보관함에만 안전하게 저장했습니다.`;
+          toast(heroUiState.aiStatusMsg);
+          renderTab();
+          return;
         }
 
-        if (!userSwitchedMeanwhile && autoAdopt) {
-          await adoptAiCandidateToHero(savedCand);
-        } else {
-          renderTab();
-        }
+        heroUiState.aiStatusMsg = `${respData.is_mock ? (isFactchat ? '[FactChat 모의 0 cr]' : '[모의 $0.00]') : '[실제 생성 완료]'} 후보(${savedCand.id})를 로컬에 저장하고 오른쪽 홈페이지와 합성했습니다.`;
+        await adoptAiCandidateToHero(savedCand);
       } catch (err) {
+        if (heroUiState.aiInFlightReqId !== reqId) {
+          // 이미 사용자가 '결과 반영 중지'를 눌러 폴링을 멈춘 경우 중지 안내 문구를 그대로 유지한다
+          return;
+        }
         heroUiState.aiInFlightReqId = '';
-        heroUiState.aiStatusMsg = '오류 복구됨 (직전 화면 유지): ' + err.message;
+        heroUiState.aiStatusMsg = '오류 복구됨 (직전 화면·원고 유지): ' + err.message;
         renderTab();
         toast(err.message, 'bad');
       }
     };
 
-    const adoptAiCandidateToHero = async (cand) => {
-      const fullCand = cand.bytes ? cand : await GS.getAiCandidate(cand.id);
-      if (!fullCand || !fullCand.bytes) return;
-      ++heroUiState.selectToken;
-      const assetPath = `assets/ai-candidate-${fullCand.id.toLowerCase()}.png`;
-      pushDesignUndo(`AI 후보 적용 (${fullCand.id})`);
-      await E.putAsset(assetPath, fullCand.bytes, fullCand.mime || 'image/png', `${fullCand.id}.png`);
-      const pref = Object.assign(GS.defaultPhotoPrefFor(fullCand.id), {
-        isMock: fullCand.isMock,
-        event_web_approved: Boolean(fullCand.publicApproved),
-        alt_ko: fullCand.altKo || '행사 주제 일러스트레이션 시안',
-        alt_en: fullCand.altEn || 'Conference thematic illustration candidate',
-      });
-      applyPhotoToEventData(st.data, assetPath, {
-        id: fullCand.id,
-        width: 1280,
-        height: 720,
-        sceneKo: fullCand.altKo || '행사 주제 AI 원화 후보',
-        sceneEn: fullCand.altEn || 'AI thematic artwork candidate',
-        darkUpperSky: false,
-      }, pref, 'ai_candidate');
-      st.data.artwork_manifest = {
-        artwork_mode: 'create_new',
-        lifecycle_state: fullCand.publicApproved ? 'approved' : 'candidate',
-        public_approved: Boolean(fullCand.publicApproved),
-        design_approval_status: 'pending',
-        model: 'gemini-nano-banana-3',
-        is_mock: Boolean(fullCand.isMock),
-      };
-      commitChange(true);
-    };
+    // 4단계: 예상 사용량 확인(FactChat) → 생성 버튼 1회 클릭 → 진행/결과 반영 중지 → 복사/가져오기
+    if (isFactchat) {
+      const selectedFcModel = heroUiState.factchatModel || fc.recommendedModel || (fc.imageModels[0] && fc.imageModels[0].id) || '';
+      const estInfo = heroUiState.factchatEstimate;
+      const quoteUnknown = estInfo && !estInfo.can_query;
+      const canLiveFactchat = Boolean(
+        srv.connected
+        && (fc.state === 'image_supported' || fc.state === 'generation_succeeded')
+        && selectedFcModel
+        && !(srv.factchat && srv.factchat.pending_settlement)
+        && heroUiState.aiUserConfirmedPaid
+        && (!quoteUnknown || heroUiState.aiConfirmedUnknownQuote)
+        && !heroUiState.aiInFlightReqId
+      );
 
-    // 4단계: 모의 시험 / 실제 생성 / 취소 / 복사·가져오기 조작 막대
-    root.appendChild(h('div', { class: 'hero-ai-exec-box' }, [
-      h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;align-items:center' }, [
-        h('select', {
-          class: 'f-input',
-          id: 'ai-mock-scenario-select',
-          style: 'width:auto',
-          onchange: (ev) => { heroUiState.aiMockScenario = ev.target.value; },
-        }, [
-          ['mock_success', '모의 시험: 정상 생성 ($0.00)'],
-          ['mock_delay', '모의 시험: 지연 응답 (1.1초 · 전환 격리 시험)'],
-          ['mock_duplicate', '모의 시험: 중복 요청 차단 ($0.00)'],
-          ['mock_error', '모의 시험: 서버 오류 복구'],
-          ['mock_budget_exceeded', '모의 시험: 예산 한도 초과 차단'],
-        ].map(([v, l]) => h('option', { value: v, selected: heroUiState.aiMockScenario === v ? 'selected' : null, text: l }))),
-        h('button', {
-          type: 'button',
-          class: 'btn-sm',
-          id: 'btn-ai-run-mock',
-          disabled: Boolean(heroUiState.aiInFlightReqId),
-          text: '모의 후보 생성 ($0.00)',
-          onclick: () => runAiGeneration(heroUiState.aiMockScenario, true),
-        }),
-        heroUiState.aiInFlightReqId ? h('button', {
-          type: 'button',
-          class: 'btn-sm ghost',
-          id: 'btn-ai-cancel',
-          text: '요청 취소',
-          onclick: async () => {
-            const rid = heroUiState.aiInFlightReqId;
-            heroUiState.aiInFlightReqId = '';
-            if (srv.connected && srv.sessionToken) {
-              const r = await fetch('/api/nano-banana/cancel', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-Studio-Session': srv.sessionToken },
-                body: JSON.stringify({ request_id: rid }),
-              }).then((x) => x.json()).catch(() => ({}));
-              heroUiState.aiStatusMsg = r.cost_warning_ko || '요청을 취소했습니다. 이미 접수된 유료 요청은 비용이 발생할 수 있습니다.';
-            } else {
-              heroUiState.aiStatusMsg = '요청 대기를 취소했습니다. (실제 유료 API 요청의 경우 이미 접수된 건은 비용이 발생할 수 있습니다.)';
-            }
-            renderTab();
-            toast(heroUiState.aiStatusMsg);
-          },
-        }) : null,
-        h('button', {
-          type: 'button',
-          class: 'btn-sm ghost',
-          text: '설명 복사',
-          onclick: async () => {
-            if (!heroUiState.aiPromptText) return toast('복사할 생성 설명이 없습니다.', 'bad');
-            await navigator.clipboard.writeText(heroUiState.aiPromptText);
-            toast('개인정보가 제외된 원화 설명을 클립보드에 복사했습니다.');
-          },
-        }),
-        h('button', {
-          type: 'button',
-          class: 'btn-sm ghost',
-          text: '외부 결과 가져오기',
-          onclick: () => extImportIn.click(),
-        }),
-        extImportIn,
-      ]),
-      h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;padding-top:8px;border-top:1px dashed #cbd5e1' }, [
-        h('label', { class: 'starter-mod-chip', style: 'cursor:pointer' }, [
-          h('input', {
-            type: 'checkbox',
-            checked: heroUiState.aiUserConfirmedPaid ? 'checked' : null,
-            onchange: (ev) => { heroUiState.aiUserConfirmedPaid = Boolean(ev.target.checked); renderTab(); },
+      root.appendChild(h('div', { class: 'hero-ai-exec-box', id: 'factchat-exec-box' }, [
+        h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;align-items:center' }, [
+          h('button', {
+            type: 'button',
+            class: 'btn-sm ghost',
+            id: 'btn-factchat-estimate',
+            disabled: (!srv.connected || !selectedFcModel || Boolean(heroUiState.aiInFlightReqId)) ? true : null,
+            text: '예상 사용량 확인 (0 cr)',
+            onclick: async () => {
+              try {
+                const r = await fetch('/api/factchat/estimate', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', 'X-Studio-Session': srv.sessionToken },
+                  body: JSON.stringify({
+                    mode: 'live',
+                    model: selectedFcModel,
+                    number_of_images: 1,
+                    aspect_ratio: heroUiState.aiAspectRatio,
+                  }),
+                });
+                const j = await r.json();
+                heroUiState.factchatEstimate = j.estimate || { can_query: false, display_ko: '확인 불가' };
+                renderTab();
+              } catch (err) {
+                heroUiState.factchatEstimate = { can_query: false, display_ko: '확인 불가' };
+                renderTab();
+              }
+            },
           }),
-          h('span', { text: `유료 호출 승인 확인 (예상 $${unitUsd.toFixed(4)} · 공개 주제만 전송)` }),
+          h('span', {
+            class: 'f-help',
+            id: 'factchat-estimate-label',
+            style: 'margin:0;font-weight:600;color:var(--ink)',
+            text: `예상 차감량: ${estInfo ? estInfo.display_ko : (fc.state === 'image_supported' || fc.state === 'generation_succeeded' ? '[예상 사용량 확인]을 눌러 조회하세요' : '확인 불가 (연결 확인 전)')}`,
+          }),
         ]),
-        h('button', {
-          type: 'button',
-          class: 'btn-sm ghost',
-          id: 'btn-ai-run-live',
-          disabled: !(srv.connected && srv.hasGeminiApiKey && heroUiState.aiUserConfirmedPaid && !heroUiState.aiInFlightReqId),
-          text: `gemini-nano-banana-3 실제 생성 ($${unitUsd.toFixed(4)})`,
-          onclick: () => runAiGeneration('live', true),
-        }),
-      ]),
-      heroUiState.aiStatusMsg ? h('div', { class: 'f-help', id: 'ai-status-msg', style: 'margin-top:6px;color:#0f172a;font-weight:600', text: heroUiState.aiStatusMsg }) : null,
-    ]));
+        h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px' }, [
+          h('select', {
+            class: 'f-input',
+            id: 'ai-mock-scenario-select',
+            style: 'width:100%;max-width:100%;min-width:0',
+            onchange: (ev) => { heroUiState.aiMockScenario = ev.target.value; },
+          }, [
+            ['mock_success', '규격 모의 시험: 정상 생성 (0 cr)'],
+            ['mock_async_poll', '규격 모의 시험: 지연 작업(operation_id) 응답 (1.1초)'],
+            ['mock_delay', '규격 모의 시험: 지연 응답 · 행사 전환 격리 (1.1초)'],
+            ['mock_duplicate', '규격 모의 시험: 중복 클릭 차단 (0 cr)'],
+            ['mock_auth_401', '규격 모의 시험: 잘못된·만료된 키 (401)'],
+            ['mock_no_image_perm_403', '규격 모의 시험: 인증 성공·이미지 권한 없음 (403)'],
+            ['mock_quota_429', '규격 모의 시험: 잔액·한도 부족 (429)'],
+            ['mock_ambiguous_timeout', '규격 모의 시험: 정산 미확인 잠금 (자동 재시도 차단)'],
+            ['mock_error', '규격 모의 시험: 서버 일시 오류 복구 (502)'],
+          ].map(([v, l]) => h('option', { value: v, selected: heroUiState.aiMockScenario === v ? 'selected' : null, text: l }))),
+          h('button', {
+            type: 'button',
+            class: 'btn-sm',
+            id: 'btn-ai-run-mock',
+            disabled: Boolean(heroUiState.aiInFlightReqId),
+            text: 'FactChat 모의 후보 생성 (0 cr)',
+            onclick: () => runAiGeneration(heroUiState.aiMockScenario, true),
+          }),
+          heroUiState.aiInFlightReqId ? h('button', {
+            type: 'button',
+            class: 'btn-sm ghost',
+            id: 'btn-ai-cancel',
+            text: '결과 반영 중지',
+            onclick: async () => {
+              const rid = heroUiState.aiInFlightReqId;
+              heroUiState.aiInFlightReqId = '';
+              if (srv.connected && srv.sessionToken) {
+                const r = await fetch('/api/factchat/cancel', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', 'X-Studio-Session': srv.sessionToken },
+                  body: JSON.stringify({ request_id: rid }),
+                }).then((x) => x.json()).catch(() => ({}));
+                heroUiState.aiStatusMsg = r.cost_warning_ko || '결과 반영을 중지했습니다. 이미 게이트웨이에 접수된 작업은 크레딧이 차감될 수 있습니다.';
+              } else {
+                heroUiState.aiStatusMsg = '결과 반영을 중지했습니다. (실제 호출 시 이미 처리된 크레딧이 있을 수 있습니다.)';
+              }
+              renderTab();
+              toast(heroUiState.aiStatusMsg);
+            },
+          }) : null,
+          h('button', {
+            type: 'button',
+            class: 'btn-sm ghost',
+            id: 'btn-copy-ai-prompt',
+            text: '생성 설명 복사',
+            onclick: async () => {
+              if (!heroUiState.aiPromptText) return toast('복사할 생성 설명이 없습니다.', 'bad');
+              await navigator.clipboard.writeText(heroUiState.aiPromptText);
+              toast('개인정보가 제외된 원화 설명을 복사했습니다.');
+            },
+          }),
+          h('button', {
+            type: 'button',
+            class: 'btn-sm ghost',
+            id: 'btn-import-external-ai',
+            text: '스누챗에서 직접 만든 이미지 가져오기',
+            onclick: () => extImportIn.click(),
+          }),
+          extImportIn,
+        ]),
+        h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;padding-top:8px;border-top:1px dashed #cbd5e1' }, [
+          h('label', { class: 'starter-mod-chip', style: 'cursor:pointer' }, [
+            h('input', {
+              type: 'checkbox',
+              id: 'chk-factchat-confirm-paid',
+              checked: heroUiState.aiUserConfirmedPaid ? 'checked' : null,
+              onchange: (ev) => { heroUiState.aiUserConfirmedPaid = Boolean(ev.target.checked); renderTab(); },
+            }),
+            h('span', { text: 'FactChat 크레딧 차감 및 공개 주제 전송 동의 (1장 생성)' }),
+          ]),
+          quoteUnknown ? h('label', { class: 'starter-mod-chip', style: 'cursor:pointer' }, [
+            h('input', {
+              type: 'checkbox',
+              id: 'chk-factchat-confirm-unknown-quote',
+              checked: heroUiState.aiConfirmedUnknownQuote ? 'checked' : null,
+              onchange: (ev) => { heroUiState.aiConfirmedUnknownQuote = Boolean(ev.target.checked); renderTab(); },
+            }),
+            h('span', { text: '예상량 확인 불가 모델 — 기관 크레딧 정책 확인 후 1회 호출 동의' }),
+          ]) : null,
+          h('button', {
+            type: 'button',
+            class: 'btn-sm ghost',
+            id: 'btn-ai-run-live',
+            disabled: !canLiveFactchat,
+            text: selectedFcModel ? `서울대 FactChat 실제 생성 (${selectedFcModel})` : '서울대 FactChat 실제 생성 ([연결 확인] 후 활성화)',
+            onclick: () => runAiGeneration('live', true),
+          }),
+        ]),
+        heroUiState.aiStatusMsg ? h('div', { class: 'f-help', id: 'ai-status-msg', style: 'margin-top:6px;color:#0f172a;font-weight:600', text: heroUiState.aiStatusMsg }) : null,
+      ]));
+    } else {
+      // Google Gemini 직접 연동 실행 막대 (별도 선택지 보존)
+      const unitUsd = NANO_PRICING_USD[heroUiState.aiResolution] || 0.0336;
+      root.appendChild(h('div', { class: 'hero-ai-exec-box' }, [
+        h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;align-items:center' }, [
+          h('select', {
+            class: 'f-input',
+            id: 'ai-mock-scenario-select',
+            style: 'width:100%;max-width:100%;min-width:0',
+            onchange: (ev) => { heroUiState.aiMockScenario = ev.target.value; },
+          }, [
+            ['mock_success', '모의 시험: 정상 생성 ($0.00)'],
+            ['mock_delay', '모의 시험: 지연 응답 (1.1초 · 전환 격리 시험)'],
+            ['mock_duplicate', '모의 시험: 중복 요청 차단 ($0.00)'],
+            ['mock_error', '모의 시험: 서버 오류 복구'],
+            ['mock_budget_exceeded', '모의 시험: 예산 한도 초과 차단'],
+          ].map(([v, l]) => h('option', { value: v, selected: heroUiState.aiMockScenario === v ? 'selected' : null, text: l }))),
+          h('button', {
+            type: 'button',
+            class: 'btn-sm',
+            id: 'btn-ai-run-mock',
+            disabled: Boolean(heroUiState.aiInFlightReqId),
+            text: '모의 후보 생성 ($0.00)',
+            onclick: () => runAiGeneration(heroUiState.aiMockScenario, true),
+          }),
+          heroUiState.aiInFlightReqId ? h('button', {
+            type: 'button',
+            class: 'btn-sm ghost',
+            id: 'btn-ai-cancel',
+            text: '요청 취소',
+            onclick: async () => {
+              const rid = heroUiState.aiInFlightReqId;
+              heroUiState.aiInFlightReqId = '';
+              if (srv.connected && srv.sessionToken) {
+                const r = await fetch('/api/nano-banana/cancel', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', 'X-Studio-Session': srv.sessionToken },
+                  body: JSON.stringify({ request_id: rid }),
+                }).then((x) => x.json()).catch(() => ({}));
+                heroUiState.aiStatusMsg = r.cost_warning_ko || '요청을 취소했습니다. 이미 접수된 유료 요청은 비용이 발생할 수 있습니다.';
+              } else {
+                heroUiState.aiStatusMsg = '요청 대기를 취소했습니다.';
+              }
+              renderTab();
+              toast(heroUiState.aiStatusMsg);
+            },
+          }) : null,
+          h('button', {
+            type: 'button',
+            class: 'btn-sm ghost',
+            text: '생성 설명 복사',
+            onclick: async () => {
+              if (!heroUiState.aiPromptText) return toast('복사할 생성 설명이 없습니다.', 'bad');
+              await navigator.clipboard.writeText(heroUiState.aiPromptText);
+              toast('개인정보가 제외된 원화 설명을 복사했습니다.');
+            },
+          }),
+          h('button', {
+            type: 'button',
+            class: 'btn-sm ghost',
+            text: '외부 결과 가져오기',
+            onclick: () => extImportIn.click(),
+          }),
+          extImportIn,
+        ]),
+        h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;padding-top:8px;border-top:1px dashed #cbd5e1' }, [
+          h('label', { class: 'starter-mod-chip', style: 'cursor:pointer' }, [
+            h('input', {
+              type: 'checkbox',
+              checked: heroUiState.aiUserConfirmedPaid ? 'checked' : null,
+              onchange: (ev) => { heroUiState.aiUserConfirmedPaid = Boolean(ev.target.checked); renderTab(); },
+            }),
+            h('span', { text: `Google 유료 호출 승인 확인 (예상 $${unitUsd.toFixed(4)} · 공개 주제만 전송)` }),
+          ]),
+          h('button', {
+            type: 'button',
+            class: 'btn-sm ghost',
+            id: 'btn-ai-run-live',
+            disabled: !(srv.connected && srv.hasGeminiApiKey && heroUiState.aiUserConfirmedPaid && !heroUiState.aiInFlightReqId),
+            text: `gemini-nano-banana-3 실제 생성 ($${unitUsd.toFixed(4)})`,
+            onclick: () => runAiGeneration('live', true),
+          }),
+        ]),
+        heroUiState.aiStatusMsg ? h('div', { class: 'f-help', id: 'ai-status-msg', style: 'margin-top:6px;color:#0f172a;font-weight:600', text: heroUiState.aiStatusMsg }) : null,
+      ]));
+    }
 
-    // 5단계: 후보 보관함 (이전 후보 · 수정 후보 · 현재 선택 오가며 비교 + '이 그림 사용' vs '공개 승인' 분리)
-    if (heroUiState.aiCandidates.length > 0) {
+    // 5단계: 현재 행사 전용 후보 보관함 및 비교 막대 ('기존 사진 / 생성 후보 / 휴대폰 보기 / 이 그림 사용 / 되돌리기' + '공개 승인')
+    const eventCandidates = heroUiState.aiCandidates.filter((c) => !c.eventSlug || !currentEventSlug || c.eventSlug === currentEventSlug);
+    const otherEventCount = heroUiState.aiCandidates.length - eventCandidates.length;
+
+    if (eventCandidates.length > 0 || otherEventCount > 0) {
+      root.appendChild(h('div', { class: 'hero-ai-compare-bar', style: 'margin-top:10px;padding:8px 10px;border-radius:8px;background:var(--surface-soft);border:1px solid var(--line-soft)' }, [
+        h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px' }, [
+          h('b', { style: 'font-size:12.5px', text: `현재 행사(${currentEventSlug || '작성 중'}) 후보 보관함 (${eventCandidates.length}건 · 로컬 저장됨)` }),
+          h('div', { class: 'row', style: 'gap:4px;flex-wrap:wrap' }, [
+            heroUiState.preCandidateSnapshot ? h('button', {
+              type: 'button',
+              class: 'mini',
+              id: 'btn-compare-prior-photo',
+              text: '기존 사진',
+              onclick: () => {
+                const snap = heroUiState.preCandidateSnapshot;
+                if (!snap) return;
+                pushDesignUndo('후보 비교 전 기존 사진 복귀');
+                st.data.hero = JSON.parse(JSON.stringify(snap.hero));
+                st.data.editorial_design = JSON.parse(JSON.stringify(snap.editorial_design));
+                st.data.photo_rights = JSON.parse(JSON.stringify(snap.photo_rights));
+                if (snap.artwork_manifest) st.data.artwork_manifest = JSON.parse(JSON.stringify(snap.artwork_manifest));
+                else delete st.data.artwork_manifest;
+                commitChange(true);
+                toast('생성 후보 적용 전의 기존 사진으로 전환했습니다.');
+              },
+            }) : null,
+            eventCandidates[0] ? h('button', {
+              type: 'button',
+              class: 'mini',
+              id: 'btn-compare-latest-cand',
+              text: '생성 후보',
+              onclick: () => adoptAiCandidateToHero(eventCandidates[0]),
+            }) : null,
+            typeof setDevice === 'function' ? h('button', {
+              type: 'button',
+              class: 'mini' + (st.device === 'mobile' ? ' is-on' : ''),
+              id: 'btn-candidate-mobile-view',
+              text: st.device === 'mobile' ? 'PC 화면 보기' : '휴대폰 보기',
+              onclick: () => {
+                setDevice(st.device === 'mobile' ? 'pc' : 'mobile');
+                renderTab();
+              },
+            }) : null,
+            typeof undoDesignChange === 'function' ? h('button', {
+              type: 'button',
+              class: 'mini',
+              id: 'btn-candidate-undo',
+              text: '되돌리기',
+              onclick: () => undoDesignChange(),
+            }) : null,
+          ]),
+        ]),
+        otherEventCount > 0 ? h('div', {
+          class: 'f-help',
+          id: 'other-event-isolated-note',
+          style: 'margin-top:4px',
+          text: `다른 행사에서 요청·보관된 후보 ${otherEventCount}건은 행사 간 혼입을 막기 위해 해당 행사에서만 표시됩니다.`,
+        }) : null,
+      ]));
+    }
+
+    if (eventCandidates.length > 0) {
       const tray = h('div', { class: 'hero-gallery-grid', style: 'margin-top:10px' });
-      heroUiState.aiCandidates.forEach((cand) => {
+      eventCandidates.forEach((cand) => {
         const isCurrent = isPhotoActive && curAssetId === cand.id;
         const imgEl = h('img', { alt: cand.altKo || '' });
         if (cand.thumbBytes || cand.bytes) {
           const blob = new Blob([cand.thumbBytes || cand.bytes], { type: cand.thumbMime || cand.mime || 'image/png' });
           imgEl.src = URL.createObjectURL(blob);
         }
+        const provLabel = cand.provider === 'external_import'
+          ? '스누챗·외부 가져오기'
+          : (cand.provider === 'gemini_direct'
+            ? (cand.isMock ? 'Gemini 모의($0)' : `Gemini · ${cand.model}`)
+            : (cand.isMock ? 'FactChat 모의(0 cr)' : `FactChat · ${cand.model}`));
+        const chargeMeta = cand.provider === 'factchat' && !cand.isMock
+          ? (typeof cand.creditsCharged === 'number' ? ` · ${cand.creditsCharged} cr` : ' · 차감량 확인 불가')
+          : '';
+
         tray.appendChild(h('div', { class: 'hero-photo-card' + (isCurrent ? ' is-selected' : ''), 'data-ai-cand-id': cand.id }, [
           h('div', { class: 'hero-photo-thumb', onclick: () => adoptAiCandidateToHero(cand) }, [
             imgEl,
-            h('span', { class: 'hero-photo-id', text: cand.isMock ? `${cand.id} · 모의($0)` : `${cand.id} · 실제` }),
+            h('span', { class: 'hero-photo-id', text: `${cand.id} · ${provLabel}` }),
             isCurrent ? h('span', { class: 'hero-photo-check', text: '✓ 시안 적용 중' }) : null,
           ]),
           h('div', { class: 'hero-photo-body' }, [
-            h('b', { class: 'hero-photo-title', text: `${cand.directionId === 'architectural-material' ? '방향 B 조형' : '방향 A 도판'} (${cand.resolution})` }),
-            h('div', { class: 'hero-photo-meta', text: cand.publicApproved ? '공개 배포 승인됨' : '후보 상태 (공개본에서는 제외)' }),
+            h('b', { class: 'hero-photo-title', text: `${cand.directionId === 'architectural-material' ? '방향 B 조형' : '방향 A 도판'} (${cand.aspectRatio || '16:9'})` }),
+            h('div', {
+              class: 'hero-photo-meta',
+              text: `${cand.publicApproved ? '공개 배포 승인됨' : '후보 상태 (공개본·ZIP 자동 제외)'}${chargeMeta}`,
+            }),
+            cand.provenanceKo ? h('div', { class: 'hero-photo-note', text: cand.provenanceKo }) : null,
             h('div', { class: 'hero-photo-actions', style: 'gap:4px;flex-wrap:wrap' }, [
               h('button', {
                 type: 'button',
@@ -1365,8 +1932,13 @@ export function renderHeroMediaSelectorPanel(hooks) {
               h('button', {
                 type: 'button',
                 class: 'mini',
-                text: cand.publicApproved ? '공개 승인 취소' : '공개 승인',
+                disabled: (cand.isMock && !(typeof window !== 'undefined' && window.__CONF_TEST_ALLOW_MOCK_APPROVAL === true)) ? true : null,
+                title: cand.isMock ? '모의 생성 시안은 실사용 공개 배포 대상이 아니므로 공개본·ZIP에서 항상 제외됩니다' : '이 후보 이미지를 실제 공개 홈페이지와 게시용 ZIP에 포함하도록 승인합니다',
+                text: cand.isMock ? '모의 시안 (공개 제외)' : (cand.publicApproved ? '공개 승인 취소' : '공개 승인'),
                 onclick: async () => {
+                  if (cand.isMock && !(typeof window !== 'undefined' && window.__CONF_TEST_ALLOW_MOCK_APPROVAL === true)) {
+                    return toast('모의 생성 시안은 실제 공개 홈페이지에 게시할 수 없습니다. 실제 이미지 또는 스누챗에서 만든 이미지를 가져와 승인하세요.', 'bad');
+                  }
                   const full = await GS.getAiCandidate(cand.id);
                   if (!full) return;
                   full.publicApproved = !full.publicApproved;
@@ -1376,6 +1948,16 @@ export function renderHeroMediaSelectorPanel(hooks) {
                   else renderTab();
                 },
               }),
+              typeof setDevice === 'function' ? h('button', {
+                type: 'button',
+                class: 'mini',
+                text: '휴대폰 보기',
+                onclick: async () => {
+                  if (!isCurrent) await adoptAiCandidateToHero(cand);
+                  setDevice('mobile');
+                  renderTab();
+                },
+              }) : null,
               h('button', {
                 type: 'button',
                 class: 'mini',
@@ -1384,7 +1966,11 @@ export function renderHeroMediaSelectorPanel(hooks) {
                   const full = await GS.getAiCandidate(cand.id);
                   if (!full || !full.bytes) return;
                   const u = URL.createObjectURL(new Blob([full.bytes], { type: full.mime || 'image/png' }));
-                  openZoomInspectionDialog({ id: full.id, sceneKo: full.provenanceKo || 'AI 생성 후보', width: 1280, height: 720, preserveNoteKo: '좌상단 제목 안전 여백 및 가짜 문자 유무 확인' }, u, { event_web_approved: full.publicApproved, focal_point: [0.5, 0.5], mobile_focal_point: [0.5, 0.5] });
+                  openZoomInspectionDialog(
+                    { id: full.id, sceneKo: full.provenanceKo || 'AI 생성 후보', width: 1280, height: 720, preserveNoteKo: '좌상단 제목 안전 여백 및 가짜 문자 유무 확인' },
+                    u,
+                    { event_web_approved: full.publicApproved, focal_point: [0.5, 0.5], mobile_focal_point: [0.5, 0.5] }
+                  );
                 },
               }),
             ]),
@@ -1427,6 +2013,23 @@ export function renderHeroMediaSelectorPanel(hooks) {
       if (d.photo_rights && d.photo_rights[curHeroImg]) {
         d.photo_rights[curHeroImg].status = next.event_web_approved ? 'approved' : 'review_pending';
         d.photo_rights[curHeroImg].allowed_media = next.event_web_approved ? ['local_preview', 'web_public'] : ['local_preview'];
+      }
+      if (Object.prototype.hasOwnProperty.call(patch, 'event_web_approved') && d.artwork_manifest && typeof d.artwork_manifest === 'object') {
+        d.artwork_manifest.public_approved = Boolean(next.event_web_approved);
+        d.artwork_manifest.lifecycle_state = next.event_web_approved ? 'approved' : 'candidate';
+        if (d.artwork_manifest.is_mock && next.event_web_approved && typeof window !== 'undefined' && window.__CONF_TEST_ALLOW_MOCK_APPROVAL === true) {
+          d.artwork_manifest._test_only_allow_mock_public = true;
+        } else {
+          delete d.artwork_manifest._test_only_allow_mock_public;
+        }
+        if (activeMeta && activeMeta.id) {
+          const candFull = await GS.getAiCandidate(activeMeta.id);
+          if (candFull) {
+            candFull.publicApproved = Boolean(next.event_web_approved);
+            await GS.saveAiCandidateRecord(candFull);
+            await refreshGalleryRuntimeState();
+          }
+        }
       }
       if (fastCssOnly) {
         fastPatchPreviewStyle({
@@ -1643,6 +2246,7 @@ export function renderHeroMediaSelectorPanel(hooks) {
               h('input', {
                 type: 'checkbox',
                 id: 'chk-event-photo-approved',
+                disabled: Boolean(activeMeta && activeMeta.isMock && !(typeof window !== 'undefined' && window.__CONF_TEST_ALLOW_MOCK_APPROVAL === true)) ? true : null,
                 checked: curPref.event_web_approved ? 'checked' : null,
                 onchange: (ev) => persistAndSyncPhotoPref({ event_web_approved: Boolean(ev.target.checked) }, false),
               }),

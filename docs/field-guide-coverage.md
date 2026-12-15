@@ -82,7 +82,7 @@
 | `studio.gallery_zip_import` | 브로슈어 사진 8장 ZIP 최초 일괄 가져오기 | 스튜디오 공통 조작 | 해당 조작 카드 바로 옆 안내 | 예 (5요소 완비) |
 | `studio.focal_and_crop` | 사진별 초점·PC/모바일 별도 크롭·원본 비율 | 스튜디오 공통 조작 | 해당 조작 카드 바로 옆 안내 | 예 (5요소 완비) |
 | `studio.photo_rights_boundary` | 행사 사용 승인과 갤러리 재배포 승인 분리 (review_pending) | 스튜디오 공통 조작 | 해당 조작 카드 바로 옆 안내 | 예 (5요소 완비) |
-| `studio.ai_cost_and_cancel` | Nano Banana 3 생성 비용·개인정보 보호·취소 안내 | 스튜디오 공통 조작 | 해당 조작 카드 바로 옆 안내 | 예 (5요소 완비) |
+| `studio.ai_cost_and_cancel` | 서울대 FactChat(기본)·Google 직접 연동 생성 비용·개인정보 보호·결과 반영 중지 안내 | 스튜디오 공통 조작 | 해당 조작 카드 바로 옆 안내 | 예 (5요소 완비) |
 | `studio.draft_vs_public_and_zip` | 편집 시안 vs 공개본 비교 및 공개용 ZIP · 인계용 묶음 구분 | 스튜디오 공통 조작 | 해당 조작 카드 바로 옆 안내 | 예 (5요소 완비) |
 | `studio.readiness_accounts` | 업무용 Google 계정 및 GitHub 기관 조직(Organization) 사전 준비 | 스튜디오 공통 조작 | 해당 조작 카드 바로 옆 안내 | 예 (5요소 완비) |
 | `studio.factchat_safe_connect` | 서울대 스누챗(SNUChat·FactChat) API 키 발급 및 로컬 안전 연결 | 스튜디오 공통 조작 | 해당 조작 카드 바로 옆 안내 | 예 (5요소 완비) |
