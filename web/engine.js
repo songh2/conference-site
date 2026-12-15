@@ -246,3 +246,34 @@ export async function syncAssetFromFs(path) {
   const type = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml', pdf: 'application/pdf' }[ext] || '';
   await putAsset(path, new Uint8Array(bytes), type);
 }
+
+export async function readStagedAssetBytes(path) {
+  const bytes = useNativeServer ? await call('_read_staged_asset', path) : py.FS.readFile('/work/_import_stage/' + path);
+  return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+}
+
+export function snapshotCurrentAssets() {
+  const snap = [];
+  for (const [path, rec] of assets.entries()) {
+    snap.push({
+      path,
+      bytes: new Uint8Array(rec.bytes),
+      type: rec.type || '',
+      name: rec.name || path.split('/').pop(),
+    });
+  }
+  return snap;
+}
+
+export async function replaceAllAssetsAtomically(entriesList) {
+  await clearAssets();
+  for (const item of (entriesList || [])) {
+    if (!item || !item.path || !item.bytes) continue;
+    const ext = item.path.split('.').pop().toLowerCase();
+    const fallbackType = {
+      jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp',
+      gif: 'image/gif', svg: 'image/svg+xml', pdf: 'application/pdf', ics: 'text/calendar',
+    }[ext] || '';
+    await putAsset(item.path, item.bytes, item.type || fallbackType, item.name || item.path.split('/').pop());
+  }
+}

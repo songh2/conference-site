@@ -113,9 +113,23 @@ class StudioRuntimeState:
         self.session_token = secrets.token_urlsafe(24)
         self.work_dir = Path(tempfile.mkdtemp(prefix="conf_studio_work_"))
         (self.work_dir / "assets").mkdir(parents=True, exist_ok=True)
-        self.gallery_zip_path = Path(gallery_zip_path).resolve() if gallery_zip_path else None
-        if self.gallery_zip_path and not self.gallery_zip_path.is_file():
+        if gallery_zip_path:
+            cand_p = Path(gallery_zip_path).expanduser().resolve()
+            self.gallery_zip_path = cand_p if cand_p.is_file() else None
+        else:
             self.gallery_zip_path = None
+            for auto_cand in (
+                REPO_ROOT / "conference-site_Gallery_B_8.zip",
+                REPO_ROOT.parent / "conference-site_Gallery_B_8.zip",
+                Path.home() / "Downloads" / "conference-site_Gallery_B_8.zip",
+                Path.home() / "Desktop" / "conference-site_Gallery_B_8.zip",
+            ):
+                try:
+                    if auto_cand.is_file():
+                        self.gallery_zip_path = auto_cand.resolve()
+                        break
+                except Exception:
+                    pass
         self.budget_limit_usd = float(budget_limit_usd)
         self.spent_usd = 0.0
         self.lock = threading.Lock()
@@ -380,7 +394,8 @@ def make_handler(runtime: StudioRuntimeState):
                 "topic_illustration_replace_svg", "topic_illustration_restore",
                 "topic_illustration_api_preview", "signage_preview", "motion_poster_preview",
                 "shared_identity_info", "artwork_lifecycle_status", "artwork_set_lifecycle_state",
-                "_write_temp", "_read_asset",
+                "inspect_zip_for_import", "commit_staged_zip", "discard_staged_zip",
+                "_write_temp", "_read_asset", "_read_staged_asset",
             }
             if fn_name not in allowed_fns:
                 return self._send_json(400, {"ok": False, "error": f"허용되지 않은 bridge 호출: {fn_name}"})
@@ -399,6 +414,14 @@ def make_handler(runtime: StudioRuntimeState):
                             raise ValueError("잘못된 자산 경로")
                         p = (runtime.work_dir / rel).resolve()
                         p.relative_to((runtime.work_dir / "assets").resolve())
+                        return self._send_json(200, {"ok": True, "kind": "bytes", "bytes_b64": base64.b64encode(p.read_bytes()).decode("ascii")})
+                    if fn_name == "_read_staged_asset":
+                        rel = str(args[0] or "")
+                        if not rel.startswith("assets/") or ".." in rel.split("/"):
+                            raise ValueError("잘못된 임시 자산 경로")
+                        stage_root = (runtime.work_dir / "_import_stage" / "assets").resolve()
+                        p = (runtime.work_dir / "_import_stage" / rel).resolve()
+                        p.relative_to(stage_root)
                         return self._send_json(200, {"ok": True, "kind": "bytes", "bytes_b64": base64.b64encode(p.read_bytes()).decode("ascii")})
                     runtime.bridge.WORK = runtime.work_dir
                     runtime.bridge.ASSETS = runtime.work_dir / "assets"

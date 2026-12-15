@@ -996,8 +996,8 @@ def compute_removed_github_files(previous_paths, current_paths_or_zip):
 # --- BUNDLE_D_PREFLIGHT_EXTENSIONS ---
 def compute_public_build_version(public_data, asset_hashes=None):
     """공개 산출물 내용과 공개 자산 해시만으로 결정론적·비자기참조 버전 식별값(v1-10hex)을 계산한다 (§7.3).
-    개인정보를 포함하지 않으며 같은 원고와 자산이면 항상 같은 값이 나온다."""
-    clean = copy.deepcopy(public_data or {})
+    개인정보 및 내부 편집 식별자(_project_id 등)를 포함하지 않으며 같은 원고와 자산이면 항상 같은 값이 나온다."""
+    clean = scrub_private_fields(public_data or {}) if isinstance(public_data, dict) else copy.deepcopy(public_data or {})
     if isinstance(clean, dict):
         for volatile_key in ("_build_version", "build_version", "_todo", "photo_rights", "_asset_rights"):
             clean.pop(volatile_key, None)

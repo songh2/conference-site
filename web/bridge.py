@@ -441,27 +441,265 @@ def _unescape(s):
     return html.unescape(s)
 
 
-def import_zip(path):
-    """예전에 받은 ZIP(이 도구의 배포 ZIP, 또는 GitHub 의 'Download ZIP')에서 conference.json 과 assets/ 를 꺼낸다."""
-    with zipfile.ZipFile(path) as z:
-        names = [n for n in z.namelist() if not n.endswith("/")]
-        cands = sorted((n for n in names if n.endswith("conference.json")), key=lambda n: n.count("/"))
-        if not cands:
-            raise ValueError("ZIP 안에 conference.json 이 없습니다")
-        cj = cands[0]
-        base = cj[: -len("conference.json")]
-        text = z.read(cj).decode("utf-8")
-        got = []
-        for n in names:
-            if n.startswith(base + "assets/"):
-                rel = n[len(base + "assets/"):]
-                if not rel or ".." in rel.split("/"):
+MAX_IMPORT_SINGLE_BYTES = 25 * 1024 * 1024
+MAX_IMPORT_TOTAL_BYTES = 120 * 1024 * 1024
+
+
+def _summarize_restored_manuscript(conf_obj, zip_kind, asset_paths):
+    """불러온 원고(특히 공개본 ZIP/URL)에서 복원된 항목과 다시 확인할 항목을 사람 말로 정리한다 (§4.3, §4.4)."""
+    raw_str = json.dumps(conf_obj, ensure_ascii=False)
+    has_obfuscated_email = '"email_enc"' in raw_str
+    has_plain_email = '"email"' in raw_str and "@" in raw_str
+    has_internal_todo = bool(conf_obj.get("_todo"))
+    restored = []
+    recheck = []
+    title_ko = ((conf_obj.get("title") or {}).get("ko") if isinstance(conf_obj.get("title"), dict) else str(conf_obj.get("title") or "")).strip()
+    if title_ko:
+        restored.append(f"행사명({title_ko.splitlines()[0]})")
+    if (conf_obj.get("dates") or {}).get("start"):
+        restored.append("행사 일시")
+    if ((conf_obj.get("venue") or {}).get("name")):
+        restored.append("장소·호실 안내")
+    spk_n = len(conf_obj.get("speakers") or [])
+    prg_n = len(conf_obj.get("program") or [])
+    if spk_n or prg_n:
+        restored.append(f"연사 {spk_n}명 · 일정 {prg_n}일")
+    if conf_obj.get("registration"):
+        restored.append("참가 신청 설정")
+    if asset_paths:
+        restored.append(f"연결된 사진·첨부 파일 {len(asset_paths)}개")
+
+    if zip_kind in ("public_zip", "github_download_zip", "public_url"):
+        if has_obfuscated_email and not has_plain_email:
+            recheck.append("담당자·연사 이메일(공개본에서는 스팸 방지 암호화 상태 — 수정하지 않으면 기존 보호 이메일이 그대로 유지됨)")
+        if not has_internal_todo:
+            recheck.append("비공개 내부 메모(_todo) 및 미승인 시안 사진(공개본에는 포함되지 않음)")
+    if not ((conf_obj.get("hero") or {}).get("image")) and ((conf_obj.get("editorial_design") or {}).get("visual_mode") == "photo"):
+        recheck.append("대표 사진 파일(원고에 사진 파일이 연결되지 않아 활자 표지로 보일 수 있음)")
+    return restored, recheck
+
+
+def inspect_zip_for_import(path, chosen_entry="", strict_schema=True):
+    """현재 작업 중인 ASSETS 를 전혀 건드리지 않고 임시 공간(_import_stage)에서 ZIP 구조·종류·원고·자산을 검증한다 (§2, §4.3, §4.5).
+    - 수정용 백업/인수인계 ZIP(internal/conference.json + internal/assets/)
+    - 홈페이지 게시용 ZIP(최상위 conference.json + index.html + assets/)
+    - GitHub Download ZIP(<repo>-<branch>/conference.json + <repo>-<branch>/assets/)
+    - 내 사진 백업 ZIP(GALLERY_BACKUP_MANIFEST.json) 오투입 감지
+    - 복수 행사 원고(sites/*/conference.json 등) 포함 시 임의 선택 금지 및 후보 목록 반환
+    """
+    stage_dir = WORK / "_import_stage"
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir, ignore_errors=True)
+    stage_assets = stage_dir / "assets"
+    stage_assets.mkdir(parents=True, exist_ok=True)
+
+    try:
+        zf_ctx = zipfile.ZipFile(path, "r")
+    except Exception as exc:
+        raise ValueError(f"손상되었거나 올바르지 않은 ZIP 압축 파일입니다: {exc}") from exc
+
+    with zf_ctx as z:
+        infos = [inf for inf in z.infolist() if not inf.is_dir() and not inf.filename.endswith("/")]
+        if not infos:
+            raise ValueError("비어 있는 ZIP 파일입니다.")
+
+        clean_infos = []
+        total_bytes = 0
+        for inf in infos:
+            nm = inf.filename.replace("\\", "/")
+            parts = [p for p in nm.split("/") if p]
+            if not parts or ".." in parts or nm.startswith("/"):
+                continue
+            base_nm = parts[-1]
+            if base_nm.startswith("._") or "__MACOSX" in parts or base_nm == ".DS_Store":
+                continue
+            if inf.file_size > MAX_IMPORT_SINGLE_BYTES:
+                raise ValueError(f"ZIP 안의 '{nm}' 파일이 허용 한도(25 MiB)를 초과합니다.")
+            total_bytes += inf.file_size
+            if total_bytes > MAX_IMPORT_TOTAL_BYTES:
+                raise ValueError("ZIP 전체 압축 해제 용량이 허용 한도(120 MiB)를 초과합니다.")
+            clean_infos.append((nm, inf))
+
+        name_map = {nm: inf for nm, inf in clean_infos}
+        names = list(name_map.keys())
+
+        if any(n.endswith("GALLERY_BACKUP_MANIFEST.json") for n in names) and not any(n.endswith("conference.json") for n in names):
+            return json.dumps({
+                "ok": False,
+                "code": "GALLERY_BACKUP_ZIP",
+                "error": "이 파일은 행사 원고가 아니라 '내 사진 갤러리 백업 ZIP'입니다. [대표 사진 → 내 사진 → 백업·복원]에서 불러와 주세요.",
+            }, ensure_ascii=False)
+
+        raw_cands = [
+            n for n in names
+            if (n == "conference.json" or n.endswith("/conference.json"))
+            and not n.endswith("template/conference.skeleton.json")
+        ]
+        if not raw_cands:
+            raise ValueError("ZIP 안에 행사 원고(conference.json)가 없습니다.")
+
+        # 인수인계/수정용 백업 ZIP 판별: internal/conference.json 이 있으면 최우선 원본이다
+        # (단, 서로 다른 여러 행사 폴더 sites/a/conference.json, sites/b/conference.json 가 함께 들어 있으면 임의 선택 금지!)
+        valid_cands = []
+        for cn in sorted(raw_cands, key=lambda x: (0 if x.endswith("internal/conference.json") else 1, x.count("/"), x)):
+            try:
+                txt = z.read(name_map[cn]).decode("utf-8")
+                obj = json.loads(txt)
+            except Exception as exc:
+                raise ValueError(f"'{cn}' JSON 형식이 손상되었습니다: {exc}") from exc
+            if not isinstance(obj, dict) or (strict_schema and not ("title" in obj or "slug" in obj)):
+                continue
+            t_obj = obj.get("title")
+            t_ko = (t_obj.get("ko") or t_obj.get("en") or "") if isinstance(t_obj, dict) else str(t_obj or "")
+            valid_cands.append({
+                "entry": cn,
+                "text": txt,
+                "obj": obj,
+                "slug": str(obj.get("slug") or "").strip(),
+                "title_ko": t_ko.splitlines()[0].strip() if t_ko else str(obj.get("slug") or cn),
+            })
+
+        if not valid_cands:
+            raise ValueError("ZIP 안의 conference.json 이 유효한 학회 원고 형식이 아닙니다.")
+
+        chosen = None
+        if chosen_entry:
+            for vc in valid_cands:
+                if vc["entry"] == chosen_entry:
+                    chosen = vc
+                    break
+            if not chosen:
+                raise ValueError(f"선택한 원고 경로('{chosen_entry}')를 ZIP 안에서 찾지 못했습니다.")
+        elif len(valid_cands) == 1:
+            chosen = valid_cands[0]
+        else:
+            # 같은 행사의 internal/conference.json 과 최상위 공개 conference.json 이 함께 든 백업 ZIP 은 internal 원본을 선택
+            internal_cands = [vc for vc in valid_cands if vc["entry"] == "internal/conference.json" or vc["entry"].endswith("/internal/conference.json")]
+            unique_slugs = {vc["slug"] for vc in valid_cands if vc["slug"]}
+            if len(internal_cands) == 1 and len(unique_slugs) <= 1:
+                chosen = internal_cands[0]
+            else:
+                return json.dumps({
+                    "ok": False,
+                    "code": "MULTIPLE_MANUSCRIPTS",
+                    "error": f"ZIP 안에 행사 원고(conference.json)가 {len(valid_cands)}개 들어 있습니다. 불러올 행사를 직접 골라 주세요.",
+                    "candidates": [
+                        {"entry": vc["entry"], "slug": vc["slug"], "title_ko": vc["title_ko"]}
+                        for vc in valid_cands
+                    ],
+                }, ensure_ascii=False)
+
+        cj = chosen["entry"]
+        base_prefix = cj[: -len("conference.json")]  # 예: "", "internal/", "my-repo-main/", "my-repo-main/internal/"
+        is_handover = (
+            cj == "internal/conference.json"
+            or cj.endswith("/internal/conference.json")
+            or any(n.endswith("DO_NOT_PUBLISH_TO_GITHUB.txt") or n.endswith("HANDOVER.md") for n in names)
+        )
+        top_Wrapper = cj.split("/", 1)[0] if "/" in cj and not cj.startswith("internal/") else ""
+        if is_handover:
+            zip_kind = "handover_backup"
+            zip_kind_ko = "수정용 백업 · 내부 인수인계 ZIP (원본 연락처·메모 보존)"
+        elif top_Wrapper:
+            zip_kind = "github_download_zip"
+            zip_kind_ko = f"GitHub 저장소 다운로드 ZIP ({top_Wrapper})"
+        else:
+            zip_kind = "public_zip"
+            zip_kind_ko = "홈페이지 게시용 공개 ZIP"
+
+        # 자산 경로 탐색: base_prefix + "assets/" 우선, 없으면 상위 폴더의 "assets/" 도 확인(단일 행사 ZIP 한정)
+        asset_prefixes = [base_prefix + "assets/"]
+        if base_prefix.endswith("internal/"):
+            outer_prefix = base_prefix[: -len("internal/")]
+            asset_prefixes.append(outer_prefix + "assets/")
+
+        staged_assets = []
+        seen_rels = set()
+        for apfx in asset_prefixes:
+            for nm in names:
+                if not nm.startswith(apfx):
+                    continue
+                rel = nm[len(apfx):].strip("/")
+                if not rel or ".." in rel.split("/") or rel in seen_rels:
+                    continue
+                raw_b = z.read(name_map[nm])
+                dst = stage_assets / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(raw_b)
+                seen_rels.add(rel)
+                staged_assets.append({
+                    "path": "assets/" + rel,
+                    "bytes": len(raw_b),
+                    "sha256": hashlib.sha256(raw_b).hexdigest(),
+                })
+
+        restored_items, recheck_items = _summarize_restored_manuscript(
+            chosen["obj"], zip_kind, [a["path"] for a in staged_assets]
+        )
+
+        # 저장소 추론 힌트(GitHub Download ZIP 의 <repo>-<branch> 폴더명 또는 site_url 기반)
+        repo_hint = ""
+        if top_Wrapper and "-" in top_Wrapper:
+            repo_hint = top_Wrapper
+
+        return json.dumps({
+            "ok": True,
+            "zip_kind": zip_kind,
+            "zip_kind_ko": zip_kind_ko,
+            "chosen_entry": cj,
+            "repo_folder_hint": repo_hint,
+            "json": chosen["text"],
+            "assets": [a["path"] for a in staged_assets],
+            "staged_assets": staged_assets,
+            "restored_items": restored_items,
+            "recheck_items": recheck_items,
+        }, ensure_ascii=False)
+
+
+def commit_staged_zip():
+    """임시 검증(_import_stage)과 브라우저 프로젝트 저장이 모두 성공한 뒤에만 ASSETS 를 원자적으로 교체한다."""
+    stage_dir = WORK / "_import_stage"
+    stage_assets = stage_dir / "assets"
+    if ASSETS.exists():
+        shutil.rmtree(ASSETS, ignore_errors=True)
+    ASSETS.mkdir(parents=True, exist_ok=True)
+    got = []
+    if stage_assets.is_dir():
+        for f in sorted(stage_assets.rglob("*")):
+            if f.is_file():
+                rel = f.relative_to(stage_assets).as_posix()
+                if ".." in rel.split("/"):
                     continue
                 dst = ASSETS / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                dst.write_bytes(z.read(n))
+                shutil.copy2(f, dst)
                 got.append("assets/" + rel)
-    return json.dumps({"json": text, "assets": got}, ensure_ascii=False)
+    shutil.rmtree(stage_dir, ignore_errors=True)
+    return json.dumps({"ok": True, "assets": got}, ensure_ascii=False)
+
+
+def discard_staged_zip():
+    stage_dir = WORK / "_import_stage"
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir, ignore_errors=True)
+    return json.dumps({"ok": True}, ensure_ascii=False)
+
+
+def import_zip(path, chosen_entry=""):
+    """기존 호출자 호환용 원자적 ZIP 가져오기: 검증이 완전히 통과하기 전에는 기존 ASSETS 를 지우지 않는다."""
+    res = json.loads(inspect_zip_for_import(path, chosen_entry=chosen_entry, strict_schema=False))
+    if not res.get("ok"):
+        discard_staged_zip()
+        raise ValueError(res.get("error") or "ZIP 검증 실패")
+    commit_staged_zip()
+    return json.dumps({
+        "json": res["json"],
+        "assets": res["assets"],
+        "zip_kind": res["zip_kind"],
+        "zip_kind_ko": res["zip_kind_ko"],
+        "restored_items": res["restored_items"],
+        "recheck_items": res["recheck_items"],
+    }, ensure_ascii=False)
 
 
 def archetypes_list():

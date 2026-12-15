@@ -44,3 +44,8 @@
 - **웹 업로드 제한**: 브라우저 업로드(`Add file → Upload files` → `Commit changes`)는 **파일당 25 MiB 이하**, **한 번에 최대 100개 파일**로 제한된다. 숨김 파일 `.nojekyll` 누락 시 `Add file → Create new file`로 직접 생성한다.
 - **Pages 게시 설정**: `Settings` → 좌측 `Pages` → `Build and deployment` 아래 `Source`에서 `Deploy from a branch` 선택 → 업로드 브랜치(`main`)와 `/(root)` 선택 후 `Save` → `Actions` 배포 완료(최대 10분 소요 가능) 후 `Settings → Pages → Visit site`로 실제 주소 확인.
 - **게시 중단(종료)**: 저장소 삭제와 별개로 `Settings → Pages`의 `Your site is live at ...` 옆 `⋯` 메뉴 → `Unpublish site`로 현재 배포만 내릴 수 있다(공개 저장소의 파일·과거 커밋 이력은 남으며, 후속 커밋 푸시 시 재게시될 수 있음).
+
+## 사용편의성 개선 착수 전 버전·브랜치 대조 기록 (2026-12-16)
+
+- **개발·검증 기준 브랜치 및 커밋**: `design/carbon-1-5` (`3609b42df1173f7f4f9c7c66b03ce6dc4c683443`)
+- **공개 GitHub Pages(`https://songh2.github.io/conference-site/`) 구버전 노출 원인**: 원격 공개 배포 브랜치인 `origin/main`(`7ff4aac` / `e3cc189`)에 아직 `design/carbon-1-5` 브랜치를 병합하지 않도록 보류("기존 운영 홈페이지의 변경과 공개 배포는 최종 검토 전까지 보류")한 상태이기 때문이다. 편집기 상단에 `로컬 실행 / 공개 웹` 구분과 빌드 버전 식별자를 상시 표시해 실행 환경을 즉시 구별하도록 조치했다.

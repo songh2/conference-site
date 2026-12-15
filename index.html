@@ -19,7 +19,7 @@
     </span>
     <span class="brand-copy">
       <b>학회 홈페이지 만들기</b>
-      <span class="sub">conference-site 실시간 디자인 스튜디오</span>
+      <span class="sub"><span id="top-current-event-title">새 행사 준비 중</span> · <span id="studio-env-build-badge" class="env-build-badge">확인 중</span></span>
     </span>
   </a>
 
@@ -38,9 +38,10 @@
   </div>
 
   <div class="top-right">
-    <span id="saved" class="saved"></span>
+    <span id="saved" class="saved" aria-live="polite"></span>
+    <button type="button" class="btn-sm ghost top-factchat-btn" id="btn-top-factchat-key" title="서울대 FactChat API 키 연결 상태를 확인하거나 관리합니다">서울대 FactChat API 키 연결</button>
     <span id="engine" class="engine busy" aria-live="polite">준비 중</span>
-    <button type="button" class="btn ghost" id="btn-save" title="고칠 때 다시 불러오는 원본(이메일 평문 포함) 파일입니다. 공개 저장소에 올리지 마세요">원본 저장</button>
+    <button type="button" class="btn ghost" id="btn-save" title="사진·이메일·메모까지 모두 담아 다음에 바로 이어 고칠 수 있는 수정용 백업 ZIP입니다(공개 저장소 업로드 금지)">수정용 백업 받기</button>
     <button type="button" class="btn btn-rausch" id="btn-zip">배포용 ZIP 받기</button>
   </div>
 </header>
