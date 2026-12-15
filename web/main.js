@@ -1,15 +1,16 @@
 // conference-site 웹 도구 — 화면 연결
-import { TABS, WIZARD_STEPS, WEB_STYLES, NEW_WEB_STYLES, LEGACY_WEB_SAMPLE_IDS, POSTER_LAYOUTS, POSTER_SIZES } from './fields.js';
+import { TABS, WIZARD_STEPS, WIZARD_BASIC_FIELDS, WIZARD_SCHEDULE_FIELDS, LEGACY_WIZARD_STEP_ALIASES, WEB_STYLES, NEW_WEB_STYLES, LEGACY_WEB_SAMPLE_IDS, POSTER_LAYOUTS, POSTER_SIZES } from './fields.js';
 import { renderFields, getPath, setPath, makeAutoSlug, makeAutoSpeakerId, h } from './form.js';
 import { renderPasteHelper, explainCheckItem, findAssetOwnerPath } from './paste.js';
 import { renderPrepChecklist, renderSheetGuide, renderDeployGuide } from './guide.js';
 import {
-  EVENT_TYPES_7, EVENT_TYPE_BY_ID, isUserManuscriptBlank,
+  EVENT_TYPES_7, EVENT_TYPE_GROUPS_3, OVERALL_DESIGNS_3, RECOMMENDED_DESIGN_BY_EVENT_TYPE,
+  getSampleScheduleSummaryForType, EVENT_TYPE_BY_ID, isUserManuscriptBlank,
   detectManuscriptConflicts, resolveEditorialFromModifiers, buildEffectivePreviewData,
 } from './event_types.js';
 import { PRESET_HTML_CACHE } from './presets_cache.js';
 import { resolveFieldGuide, STUDIO_CONTROL_GUIDES } from './field_guides.js';
-import { renderHeroMediaSelectorPanel, refreshGalleryRuntimeState, heroUiState } from './hero_studio.js';
+import { renderHeroMediaSelectorPanel, refreshGalleryRuntimeState, applyDefaultSamplePhotoIfBlankNewEvent, heroUiState } from './hero_studio.js';
 import {
   renderReadinessPanel, refreshFactchatSessionStatus, openReadinessCard,
   renderReadinessReturnChip, readinessUiState, loadOrgReadiness,
@@ -39,13 +40,13 @@ const TAB_SESSION_ID = 'tab-' + Date.now() + '-' + Math.random().toString(36).sl
 const ICON_CHECK_ORB = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
 
 const state = {
-  data: null, mode: 'wizard', tab: 'wiz-basic', previewHash: '#home',
+  data: null, mode: 'wizard', tab: 'wiz-type', previewHash: '#home',
   openSet: new Set(), themes: [], check: null, savedAt: null, draftRev: 0,
   externalConflict: false, aiResult: null, device: 'pc', split: 'even', navFilter: '',
   autoRecommend: false, recInfo: null, designUndo: null,
   undoStack: [], redoStack: [], savedCheckpoint: null, comparingBefore: false,
   previewSeq: 0, changeSeq: 0, renderedSeq: 0, miniSeq: 0,
-  isComposing: false, previewCoalesceTimer: null, userScrolledPreview: false, iframeObserved: { scrollY: 0, lang: 'ko', activeDay: '', openIds: [], h1: '' },
+  isComposing: false, previewCoalesceTimer: null, userScrolledPreview: false, iframeObserved: { scrollY: 0, lang: 'ko', activeDay: '', openIds: [], h1: '', coverClass: '', hasCoverImg: false, heroNaturalWidth: 0, heroCaption: '', fastPhotoAckToken: 0, fastPhotoAckId: '' },
   previewLang: 'ko', previewBuildMode: 'draft', fullscreenPreview: false, pinTopPreview: false,
   publicClearanceNotes: [], liveSampleCache: new Map(), lastPerfLog: [],
   studio: {
@@ -54,6 +55,7 @@ const state = {
     previewSampleMode: 'sample',
     showQuickDrawer: false,
     hadExistingDraftOnBoot: false,
+    overallDesignPicked: false,
   },
   lastZipAudit: null, zipAuditLoading: false, lastPublicBuildVersion: '',
   baselinePublicAssets: [], showImageFinder: false, commonsResults: null, commonsLoading: false,
@@ -70,7 +72,7 @@ window.__confStudioDiag = () => ({
   previewLang: state.previewLang,
   engineReady: E.isReady(),
   perfLog: state.lastPerfLog.slice(-60),
-  hasVirtualSampleInData: Boolean(state.data && state.data._virtual_sample), iframeH1: state.iframeObserved.h1, iframeLang: state.iframeObserved.lang, iframeScrollY: state.iframeObserved.scrollY,
+  hasVirtualSampleInData: Boolean(state.data && state.data._virtual_sample), iframeH1: state.iframeObserved.h1, iframeLang: state.iframeObserved.lang, iframeScrollY: state.iframeObserved.scrollY, iframeCoverClass: state.iframeObserved.coverClass, iframeHeroWidth: state.iframeObserved.heroNaturalWidth, iframeHeroCaption: state.iframeObserved.heroCaption, fastPhotoAckToken: state.iframeObserved.fastPhotoAckToken, fastPhotoAckId: state.iframeObserved.fastPhotoAckId,
   readinessOrg: loadOrgReadiness(), factchatState: readinessUiState.factchat.state, legacyKeyInfo: AI.inspectLegacyBrowserKey(), wizardStepsCount: WIZARD_STEPS.length, activeTab: state.tab, deployRecord: getIsolatedDeployRecord(state.data).rec, lastPublicBuildVersion: (state.lastZipAudit && state.lastZipAudit.build_version) || state.lastPublicBuildVersion || '',
   entryTrack: projectUiState.entryTrack,
   editHubActive: projectUiState.editHubActive,
@@ -383,20 +385,21 @@ function loadMode() {
   try { return localStorage.getItem(MODE_KEY) === 'full' ? 'full' : 'wizard'; } catch (e) { return 'wizard'; }
 }
 
-const WIZ_TO_FULL = { 'wiz-basic': 'basic', 'wiz-schedule': 'program', 'wiz-theme': 'design', 'wiz-finish': 'export', 'wiz-deploy': 'deploy' };
+const WIZ_TO_FULL = { 'wiz-type': 'start', 'wiz-theme': 'design', 'wiz-photo': 'design', 'wiz-basic': 'basic', 'wiz-schedule': 'program', 'wiz-finish': 'deploy', 'wiz-deploy': 'deploy' };
 const FULL_TO_WIZ = {
-  start: 'wiz-basic', basic: 'wiz-basic', people: 'wiz-basic', registration: 'wiz-basic', more: 'wiz-basic',
-  program: 'wiz-schedule', speakers: 'wiz-schedule',
+  start: 'wiz-type',
   design: 'wiz-theme',
+  basic: 'wiz-basic', people: 'wiz-basic', registration: 'wiz-basic', more: 'wiz-basic',
+  program: 'wiz-basic', speakers: 'wiz-basic',
   poster: 'wiz-finish', signage: 'wiz-finish', export: 'wiz-finish', json: 'wiz-finish',
-  deploy: 'wiz-deploy',
+  deploy: 'wiz-finish',
 };
 
 // ---------------------------------------------------------------- 시작
 init();
 async function init() {
   state.mode = loadMode();
-  state.tab = state.mode === 'wizard' ? 'wiz-basic' : 'start';
+  state.tab = state.mode === 'wizard' ? 'wiz-type' : 'start';
   wireChrome();
   syncModeButtons();
   await E.loadSavedAssets();
@@ -1033,34 +1036,54 @@ function setDevice(d) {
   if (mbBtn) mbBtn.setAttribute('aria-pressed', d === 'mobile' ? 'true' : 'false');
   updatePcPreviewScale();
 }
+function resolveCurrentOverallDesignId(d) {
+  const eo = (d && d.editorial_design) || {};
+  if (eo.overall_design_choice && ['photo-focus', 'lecture-focus', 'schedule-focus'].includes(eo.overall_design_choice)) {
+    return eo.overall_design_choice;
+  }
+  if (eo.composition === 'split-panorama') return 'lecture-focus';
+  if (eo.composition === 'schedule-strip') return 'schedule-focus';
+  if (eo.composition === 'band-architecture') return 'photo-focus';
+  return '';
+}
+
 function wizardStepBadge(stepId) {
   const d = state.data || {};
-  if (stepId === 'wiz-basic') {
-    const okBasic = !!(tl(d.title).trim() && d.dates && d.dates.start && d.venue && tl(d.venue.name).trim() && d.slug);
-    return okBasic ? h('span', { class: 'badge ok', text: '✓' }) : null;
-  }
-  if (stepId === 'wiz-schedule') {
-    const spN = (d.speakers || []).filter((s) => s && tl(s.name).trim()).length;
-    const dayN = (d.program || []).length;
-    return (spN || dayN) ? h('span', { class: 'badge ok', text: `${spN}명·${dayN}일` }) : null;
+  const ed = d.editorial_design || {};
+  if (stepId === 'wiz-type') {
+    return state.studio.eventType ? h('span', { class: 'badge ok', text: '✓' }) : null;
   }
   if (stepId === 'wiz-theme') {
-    return (d.web_style || d.theme) ? h('span', { class: 'badge ok', text: '✓' }) : null;
+    return (resolveCurrentOverallDesignId(d) || ed.folio || (d.web_style && d.web_style !== 'editorial'))
+      ? h('span', { class: 'badge ok', text: '✓' })
+      : null;
   }
-  if (stepId === 'wiz-finish' && state.check && !isUserManuscriptBlank(d)) {
-    const n = state.check.errors.length;
-    const w = state.check.warnings.length;
-    if (n) return h('span', { class: 'badge bad', text: `오류 ${n}` });
-    if (w) return h('span', { class: 'badge warn', text: `참고 ${w}` });
-    return h('span', { class: 'badge ok', text: '✓' });
+  if (stepId === 'wiz-photo') {
+    if (d.hero && d.hero.image) return h('span', { class: 'badge ok', text: '사진' });
+    if (ed._explicit_no_photo || ed.visual_mode === 'typographic') return h('span', { class: 'badge ok', text: '활자' });
+    return null;
   }
-  if (stepId === 'wiz-deploy') {
+  if (stepId === 'wiz-basic') {
+    const okBasic = !!(tl(d.title).trim() && d.dates && d.dates.start && d.venue && tl(d.venue.name).trim() && d.slug);
+    const spN = (d.speakers || []).filter((s) => s && tl(s.name).trim()).length;
+    const dayN = (d.program || []).length;
+    if (okBasic && (spN || dayN)) return h('span', { class: 'badge ok', text: `${spN}명·${dayN}일` });
+    if (okBasic) return h('span', { class: 'badge ok', text: '✓' });
+    return null;
+  }
+  if (stepId === 'wiz-finish') {
     const { rec } = getIsolatedDeployRecord(state.data);
     const curVer = (state.lastZipAudit && state.lastZipAudit.build_version) || state.lastPublicBuildVersion || '';
     const eff = resolveEffectiveDeployState(rec, curVer);
-    if (eff === 'user_inspection_done' || eff === 'latest_version_verified') return h('span', { class: 'badge ok', text: '✓' });
-    if (eff === 'redeploy_needed') return h('span', { class: 'badge bad', text: '재배포' });
-    if (eff !== 'preparing') return h('span', { class: 'badge warn', text: (DEPLOY_VERIFY_STATES[eff] && DEPLOY_VERIFY_STATES[eff].label) || '진행' });
+    if (eff === 'redeploy_needed') return h('span', { class: 'badge bad', text: '재게시 필요' });
+    if (eff === 'user_inspection_done' || eff === 'latest_version_verified') return h('span', { class: 'badge ok', text: '게시됨' });
+    if (state.check && !isUserManuscriptBlank(d)) {
+      const n = state.check.errors.length;
+      const w = state.check.warnings.length;
+      if (n) return h('span', { class: 'badge bad', text: `오류 ${n}` });
+      if (w) return h('span', { class: 'badge warn', text: `참고 ${w}` });
+      return h('span', { class: 'badge ok', text: '✓' });
+    }
   }
   return null;
 }
@@ -1099,7 +1122,7 @@ function renderNav() {
         class: 'tab wiz-tab',
         onclick: () => {
           projectUiState.entryTrack = 'new';
-          state.tab = 'wiz-deploy';
+          state.tab = 'wiz-finish';
           renderNav(); renderTab(); $('#panel').scrollTop = 0;
         },
       }, [
@@ -1216,7 +1239,7 @@ function renderQuickPillBar() {
       h('span', { class: 'qp-lbl', text: '일시' }),
       h('span', { class: 'qp-val' + (s.whenFilled ? ' filled' : ''), 'data-qp': 'when', text: s.whenVal }),
     ]),
-    h('button', { type: 'button', class: 'qp-seg', title: '일정 및 연사 단계로 바로 이동', onclick: () => { state.tab = state.mode === 'wizard' ? 'wiz-schedule' : 'program'; renderNav(); renderTab(); $('#panel').scrollTop = 0; } }, [
+    h('button', { type: 'button', class: 'qp-seg', title: '일정 및 연사 단계로 바로 이동', onclick: () => { state.tab = state.mode === 'wizard' ? 'wiz-basic' : 'program'; renderNav(); renderTab(); $('#panel').scrollTop = 0; } }, [
       h('span', { class: 'qp-lbl', text: '연사 · 시간표' }),
       h('span', { class: 'qp-val' + (s.whoFilled ? ' filled' : ''), 'data-qp': 'who', text: s.whoVal }),
     ]),
@@ -1328,7 +1351,7 @@ function lockCurrentDesign(jumpToTextEdit = false) {
   state.autoRecommend = false;
   saveNow();
   if (jumpToTextEdit) {
-    state.tab = state.mode === 'wizard' ? 'wiz-schedule' : 'program';
+    state.tab = state.mode === 'wizard' ? 'wiz-basic' : 'program';
     renderNav();
     renderTab();
     toast('현재 디자인을 고정했습니다. 날짜·시간표·명단을 고쳐도 그림과 구도는 바뀌지 않습니다.');
@@ -1554,7 +1577,148 @@ function renderNanoBananaPromptBox() {
   ]);
 }
 
+function renderThreeOverallDesignsPanel(opts = {}) {
+  const { includePhotoPickerBelow = true, includeAdvancedDrawer = true } = opts;
+  const d = state.data || {};
+  const ed = d.editorial_design || {};
+  const curType = state.studio.eventType || 'multi-multi-day';
+  const recDesignId = RECOMMENDED_DESIGN_BY_EVENT_TYPE[curType] || 'photo-focus';
+  const activeDesignId = resolveCurrentOverallDesignId(d);
+  const hasActivePhoto = Boolean(d.hero && d.hero.image);
+
+  const sec = h('section', { class: 'overall-design-3-box', id: 'overall-design-3-panel', 'aria-label': '전체 디자인 3종 선택' });
+  sec.appendChild(h('div', { class: 'starter-head' }, [
+    h('div', {}, [
+      h('span', { class: 'starter-eyebrow', text: '② 전체 디자인' }),
+      h('h3', { class: 'starter-title', text: '어떤 분위기로 보여드릴까요?' }),
+      h('p', { class: 'f-help', style: 'margin:4px 0 0', text: '하나를 고르면 샘플 사진이 들어간 완성 시안이 오른쪽에 바로 나타나고, 바로 아래에서 다른 사진으로 바꿀 수 있습니다.' }),
+    ]),
+    state.undoStack.length > 0 ? h('button', {
+      type: 'button',
+      class: 'btn-sm ghost',
+      id: 'btn-undo-overall-design',
+      text: '이전 디자인으로 되돌리기',
+      onclick: undoDesignChange,
+    }) : null,
+  ]));
+
+  const cardsGrid = h('div', { class: 'overall-design-3-grid', role: 'radiogroup', 'aria-label': '전체 디자인 3가지' });
+  OVERALL_DESIGNS_3.forEach((od) => {
+    const isSelected = activeDesignId === od.id;
+    const isRecommended = recDesignId === od.id;
+    const card = h('button', {
+      type: 'button',
+      role: 'radio',
+      class: 'overall-design-card' + (isSelected ? ' is-selected' : ''),
+      'data-overall-design': od.id,
+      'aria-checked': isSelected ? 'true' : 'false',
+      onclick: async () => {
+        const t0 = performance.now();
+        pushDesignUndo(`전체 디자인 선택 (${od.title})`);
+        state.autoRecommend = false;
+        state.studio.overallDesignPicked = true;
+        state.data.web_style = 'editorial';
+        const eo = ensureEditorialDesignObj();
+        delete eo.folio;
+        delete eo._explicit_no_photo;
+        eo.overall_design_choice = od.id;
+        eo.composition = od.composition;
+        eo._user_locked_photo_comp = true;
+        eo.visual_mode = 'photo';
+
+        // 사진을 아직 고르지 않은 새 행사에는 대표 샘플 사진을 자동으로 즉시 적용 (§5, §7.1)
+        if (!(state.data.hero && state.data.hero.image)) {
+          await applyDefaultSamplePhotoIfBlankNewEvent(heroStudioHooks());
+          // applyDefaultSamplePhotoIfBlankNewEvent 안에서 composition을 유지하도록 다시 고정
+          eo.overall_design_choice = od.id;
+          eo.composition = od.composition;
+          eo._user_locked_photo_comp = true;
+        }
+        heroUiState.activeTab = 'gallery';
+        state.lastZipAudit = null;
+        ++state.changeSeq;
+        saveNow();
+        saveStudioMeta();
+        syncCheckpointToolbar();
+        const tBtn = Math.round(performance.now() - t0);
+        renderNav();
+        renderTab();
+        refreshPreview({ immediate: true, tStart: t0, tBtn });
+        refreshCheck();
+      },
+    }, [
+      h('div', { class: 'od-card-top' }, [
+        h('b', { class: 'od-card-title', text: od.title }),
+        h('div', { class: 'od-card-badges' }, [
+          isRecommended ? h('span', { class: 'od-badge-rec', text: '추천' }) : null,
+          isSelected ? h('span', { class: 'od-badge-sel', text: '✓ 선택됨' }) : null,
+        ]),
+      ]),
+      h('div', { class: 'od-card-thumb', html: od.thumbSvg }),
+      h('p', { class: 'od-card-desc', text: od.desc }),
+      h('span', { class: 'od-card-layout', text: od.layoutNote }),
+    ]);
+    cardsGrid.appendChild(card);
+  });
+  sec.appendChild(cardsGrid);
+
+  // 전체 디자인을 고르면 바로 같은 지면 아래에 대표 사진 선택기(샘플 8장)가 즉시 열린다 (§5)
+  const shouldShowInlinePhotos = includePhotoPickerBelow && (
+    state.tab === 'wiz-theme'
+    || state.studio.overallDesignPicked
+    || Boolean(activeDesignId)
+    || hasActivePhoto
+    || Boolean(ed._explicit_no_photo)
+  );
+  if (shouldShowInlinePhotos) {
+    sec.appendChild(renderHeroMediaSelectorPanel(heroStudioHooks()));
+  }
+
+  if (includeAdvancedDrawer) {
+    const advOpen = Boolean(state.studio.advancedDrawerOpen || heroUiState.activeTab === 'ai-gen');
+    const advBody = h('div', { class: 'f-collapse-body' });
+    advBody.appendChild(h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;margin-bottom:12px' }, [
+      h('button', {
+        type: 'button',
+        class: 'btn-sm',
+        id: 'btn-open-ai-hero-generator',
+        text: 'AI로 대표 그림 만들기 (서울대 FactChat)',
+        onclick: () => {
+          state.studio.advancedDrawerOpen = true;
+          heroUiState.activeTab = 'ai-gen';
+          renderTab();
+          document.getElementById('hero-studio-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        },
+      }),
+    ]));
+    advBody.appendChild(renderLegacyAdvancedDesignControls(false));
+    sec.appendChild(h('details', {
+      class: 'f-group f-collapse advanced-design-drawer',
+      id: 'advanced-design-drawer',
+      open: advOpen ? 'open' : null,
+      ontoggle: (ev) => { state.studio.advancedDrawerOpen = ev.currentTarget.open; },
+    }, [
+      h('summary', { class: 'f-collapse-sum' }, [
+        h('span', { class: 'f-collapse-title', text: '다른 방법 · 세부 디자인 조정 (AI 그림 · 픽토그램 · 색상 · 글꼴 · Folio · 구형 테마)' }),
+        h('span', { class: 'f-collapse-hint', text: '고급 설정' }),
+      ]),
+      advBody,
+    ]));
+  }
+  return sec;
+}
+
 function renderUnifiedDesignPicker(isFullMode) {
+  if (!isFullMode) {
+    return renderThreeOverallDesignsPanel({ includePhotoPickerBelow: true, includeAdvancedDrawer: true });
+  }
+  const box = h('div', { class: 'design-unified-full' });
+  box.appendChild(renderThreeOverallDesignsPanel({ includePhotoPickerBelow: true, includeAdvancedDrawer: false }));
+  box.appendChild(renderLegacyAdvancedDesignControls(true));
+  return box;
+}
+
+function renderLegacyAdvancedDesignControls(isFullMode) {
   const d = state.data || {};
   const curStyle = d.web_style || 'default';
   const rec = recommendWebStyleLocal(d);
@@ -1565,9 +1729,6 @@ function renderUnifiedDesignPicker(isFullMode) {
   const isScene = curStyle === 'scene';
 
   const wrap = h('div', { class: 'design-unified' });
-  if (!state.studio.showQuickDrawer) {
-    wrap.appendChild(renderHeroMediaSelectorPanel(heroStudioHooks()));
-  }
 
   const folios = [
     ['wave', '파동', '학회 · 심포지엄', '#233be5'],
@@ -2120,49 +2281,19 @@ function heroStudioHooks() {
 
 function renderEventTypeStarterPanel(opts = {}) {
   const curType = state.studio.eventType || 'solo-single';
+  const curSpec = EVENT_TYPE_BY_ID[curType] || EVENT_TYPES_7[0];
   const mods = state.studio.modifiers || {};
   const isSample = state.studio.previewSampleMode === 'sample';
-  const blank = isUserManuscriptBlank(state.data);
   const conflicts = detectManuscriptConflicts(state.data, mods, curType);
-  const file = h('input', {
-    type: 'file', accept: '.json,.zip,application/json,application/zip', class: 'hidden-file',
-    onchange: (e) => { const f = e.target.files[0]; if (f) importFile(f); e.target.value = ''; },
-  });
+  const sampleRows = getSampleScheduleSummaryForType(curType);
 
   const box = h('section', { class: 'starter-studio-box', id: 'starter-event-types', 'data-path': 'studio.event_type' });
 
-  // 기존 초안이 있을 때 '이어서 편집' vs '새 행사' 분리 배너 (자동 초기화 절대 금지)
-  if (!blank) {
-    box.appendChild(h('div', { class: 'starter-draft-banner' }, [
-      h('div', {}, [
-        h('b', { text: '이어서 편집 중: ' }),
-        h('span', { text: tl(state.data.title) || state.data.slug || '작성 중인 행사 원고' }),
-        state.savedAt ? h('span', { style: 'color:var(--muted);margin-left:6px', text: `(자동 저장됨 · ${new Date(state.savedAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })})` }) : null,
-      ]),
-      h('div', { class: 'row', style: 'gap:6px' }, [
-        h('button', { type: 'button', class: 'mini', text: '보관 파일 열기', onclick: () => file.click() }),
-        h('button', { type: 'button', class: 'mini danger', text: '새 행사 시작 (초기화)', onclick: startNew }),
-        file,
-      ]),
-    ]));
-  } else {
-    box.appendChild(h('div', { class: 'starter-draft-banner' }, [
-      h('div', {}, [
-        h('b', { text: '새 행사 시작 화면 · ' }),
-        h('span', { text: '아래 7가지 행사 유형 중 하나를 누르면 오른쪽에 실제 참가자 홈페이지가 즉시 나타납니다.' }),
-      ]),
-      h('div', { class: 'row', style: 'gap:6px' }, [
-        h('button', { type: 'button', class: 'mini', text: '기존 JSON·ZIP 불러오기', onclick: () => file.click() }),
-        h('button', { type: 'button', class: 'mini', text: '종합 예시 원고 채우기', onclick: startExample }),
-        file,
-      ]),
-    ]));
-  }
-
   box.appendChild(h('div', { class: 'starter-head' }, [
     h('div', {}, [
-      h('h3', { text: '행사 유형 선택 (클릭 즉시 오른쪽 화면 반영)' }),
-      h('p', { text: '7개 카드는 시작용 추천 구조입니다. 선택한 뒤에도 연사 수·일수·소규모·국제학회 옵션을 자유롭게 조합할 수 있으며 기존 원고는 삭제되지 않습니다.' }),
+      h('span', { class: 'starter-eyebrow', text: '① 행사 형태' }),
+      h('h3', { class: 'starter-title', text: '어떤 행사인가요?' }),
+      h('p', { class: 'f-help', style: 'margin:4px 0 0', text: '강연·학회 형태를 고르면 제목, 연사, 날짜 탭과 시간표 구조가 오른쪽 화면에 바로 바뀝니다.' }),
     ]),
     opts.closable ? h('button', {
       type: 'button', class: 'mini', text: '접기 ✕',
@@ -2175,95 +2306,135 @@ function renderEventTypeStarterPanel(opts = {}) {
     }) : null,
   ]));
 
-  const grid = h('div', { class: 'starter-type-grid', role: 'group', 'aria-label': '7가지 시작 행사 유형' });
-  EVENT_TYPES_7.forEach((t) => {
-    const on = curType === t.id;
-    const card = h('button', {
-      type: 'button',
-      class: 'starter-type-card',
-      'data-event-type': t.id,
-      'aria-pressed': on ? 'true' : 'false',
-      onclick: () => selectEventType(t.id),
-    }, [
-      h('div', { class: 'starter-thumb', html: t.thumbSvg }),
-      h('div', { class: 'starter-card-top' }, [
-        h('span', { class: 'starter-card-title', text: t.title }),
-        on ? h('span', { class: 'starter-card-check', text: '선택됨' }) : null,
+  // 3묶음 ('연사 한 명' / '여러 연사' / '그 밖의 구성') 7종 카드 (§5)
+  const groupsWrap = h('div', { class: 'starter-3groups-wrap' });
+  EVENT_TYPE_GROUPS_3.forEach((grp) => {
+    const grpCards = h('div', { class: 'starter-group-cards', role: 'group', 'aria-label': grp.title });
+    grp.typeIds.forEach((tid) => {
+      const t = EVENT_TYPE_BY_ID[tid];
+      if (!t) return;
+      const on = curType === t.id;
+      grpCards.appendChild(h('button', {
+        type: 'button',
+        class: 'starter-type-card is-grouped' + (on ? ' is-selected' : ''),
+        'data-event-type': t.id,
+        'aria-pressed': on ? 'true' : 'false',
+        onclick: () => selectEventType(t.id),
+      }, [
+        h('div', { class: 'st-thumb', html: t.thumbSvg }),
+        h('div', { class: 'st-card-copy' }, [
+          h('div', { class: 'st-title-row' }, [
+            h('span', { class: 'st-title', text: t.title }),
+            on ? h('span', { class: 'st-check-pill', text: '✓ 선택됨' }) : null,
+          ]),
+          h('span', { class: 'st-fit', text: t.fit }),
+        ]),
+      ]));
+    });
+    groupsWrap.appendChild(h('div', { class: 'starter-group-col' }, [
+      h('div', { class: 'starter-group-head' }, [
+        h('b', { text: grp.title }),
+        h('span', { text: grp.desc }),
       ]),
-      h('span', { class: 'starter-card-fit', text: t.fit }),
-    ]);
-    grid.appendChild(card);
+      grpCards,
+    ]));
   });
-  box.appendChild(grid);
+  box.appendChild(groupsWrap);
 
-  const curSpec = EVENT_TYPE_BY_ID[curType] || EVENT_TYPES_7[0];
-  const modBox = h('div', { class: 'starter-modifiers' }, [
-    h('div', { style: 'font-size:12.5px;color:var(--ink-2)' }, [
-      h('b', { text: `오른쪽 화면 변화 (${curSpec.title}): ` }),
-      curSpec.diffNote,
-    ]),
-    h('div', { class: 'starter-mod-row' }, [
-      h('span', { class: 'starter-mod-lbl', text: '구조 조합' }),
-      h('div', { class: 'seg', role: 'group', 'aria-label': '연사 규모' }, [
-        h('button', { type: 'button', 'aria-pressed': mods.speaker_scale === 'solo' ? 'true' : 'false', text: '1인 연사', onclick: () => updateStudioModifiers({ speaker_scale: 'solo' }) }),
-        h('button', { type: 'button', 'aria-pressed': mods.speaker_scale !== 'solo' ? 'true' : 'false', text: '다인 연사', onclick: () => updateStudioModifiers({ speaker_scale: 'multi' }) }),
+  // 선택한 유형에 대한 한 문장 설명 + 예시 시간표 요약 (§5)
+  box.appendChild(h('div', { class: 'selected-type-preview-bar', id: 'selected-event-type-summary' }, [
+    h('div', { class: 'stp-desc-col' }, [
+      h('div', { class: 'stp-title' }, [
+        h('span', { class: 'badge ok', style: 'margin-left:0;margin-right:6px', text: `현재 형태: ${curSpec.title}` }),
+        h('span', { text: curSpec.diffNote }),
       ]),
-      h('div', { class: 'seg', role: 'group', 'aria-label': '일정 및 강의 횟수' }, [
-        h('button', { type: 'button', 'aria-pressed': mods.day_scale === 'single-talk' ? 'true' : 'false', text: '단일 1회 강연', onclick: () => updateStudioModifiers({ day_scale: 'single-talk' }) }),
-        h('button', { type: 'button', 'aria-pressed': mods.day_scale === 'single-day' ? 'true' : 'false', text: '하루 여러 강의', onclick: () => updateStudioModifiers({ day_scale: 'single-day' }) }),
-        h('button', { type: 'button', 'aria-pressed': mods.day_scale === 'multi-day' ? 'true' : 'false', text: '여러 날 연속', onclick: () => updateStudioModifiers({ day_scale: 'multi-day' }) }),
-      ]),
-      h('button', {
-        type: 'button',
-        class: 'mini',
-        style: mods.small_scale ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : '',
-        'aria-pressed': mods.small_scale ? 'true' : 'false',
-        text: (mods.small_scale ? '✓ ' : '') + '소규모·준비물 중심',
-        onclick: () => updateStudioModifiers({ small_scale: !mods.small_scale }),
-      }),
-      h('button', {
-        type: 'button',
-        class: 'mini',
-        style: mods.international ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : '',
-        'aria-pressed': mods.international ? 'true' : 'false',
-        text: (mods.international ? '✓ ' : '') + '국제·한영 안내',
-        onclick: () => updateStudioModifiers({ international: !mods.international }),
-      }),
     ]),
-    h('div', { class: 'starter-mod-row' }, [
-      h('span', { class: 'starter-mod-lbl', text: '미리보기 원고' }),
-      h('div', { class: 'seg', role: 'group', 'aria-label': '미리보기 예시와 내 원고 전환' }, [
-        h('button', {
-          type: 'button',
-          'aria-pressed': isSample ? 'true' : 'false',
-          text: '미리보기용 예시',
-          onclick: () => {
-            state.studio.previewSampleMode = 'sample';
-            saveStudioMeta(); syncCheckpointToolbar(); ++state.changeSeq; renderTab(); refreshPreview({ immediate: true });
-          },
-        }),
-        h('button', {
-          type: 'button',
-          'aria-pressed': !isSample ? 'true' : 'false',
-          text: '내 원고로 보기',
-          onclick: () => {
-            state.studio.previewSampleMode = 'manuscript';
-            saveStudioMeta(); syncCheckpointToolbar(); ++state.changeSeq; renderTab(); refreshPreview({ immediate: true });
-          },
-        }),
-      ]),
-      h('span', { style: 'font-size:12.5px;color:var(--muted)', text: isSample ? '가상 예시는 화면 비교 전용이며 자동 저장·인계본·공개 ZIP에 절대 복사되지 않습니다.' : '현재 입력칸에 작성하신 실제 원고를 오른쪽에 보여 줍니다.' }),
-    ]),
-  ]);
+    sampleRows.length ? h('div', { class: 'stp-sched-mini', 'aria-label': '선택한 행사 형태의 예시 시간표' }, [
+      h('span', { class: 'stp-sched-cap', text: '예시 시간표 구조' }),
+      h('div', { class: 'stp-sched-chips' }, sampleRows.map((r) =>
+        h('span', { class: 'stp-sched-chip', text: `${r.day ? r.day + ' ' : ''}${r.time} · ${r.title}` })
+      )),
+    ]) : null,
+  ]));
 
   if (conflicts.length) {
-    modBox.appendChild(h('div', { class: 'msg warn', style: 'margin:4px 0 0' }, [
+    box.appendChild(h('div', { class: 'msg warn', style: 'margin:8px 0 0' }, [
       h('b', { text: '기존 원고 보존 안내: ' }),
       conflicts.join(' '),
     ]));
   }
-  box.appendChild(modBox);
-  box.appendChild(renderHeroMediaSelectorPanel(heroStudioHooks()));
+
+  // 세부 조합(기간·인원·국제 여부·예시/내 원고)은 접힘 설정으로 분리해 나중에 언제든 바꿀 수 있게 보존 (§5)
+  const modDetails = h('details', { class: 'f-group f-collapse starter-mod-details', style: 'margin-top:8px' }, [
+    h('summary', { class: 'f-collapse-sum' }, [
+      h('span', { class: 'f-collapse-title', text: '기간 · 인원 · 국제학회(한영) 세부 조합 바꾸기 (선택)' }),
+      h('span', { class: 'f-collapse-hint', text: '나중에 변경 가능' }),
+    ]),
+    h('div', { class: 'f-collapse-body starter-modifiers' }, [
+      h('div', { class: 'starter-mod-row' }, [
+        h('span', { class: 'starter-mod-lbl', text: '세부 조합' }),
+        h('div', { class: 'seg', role: 'group', 'aria-label': '연사 규모' }, [
+          ['solo', '연사 1인'],
+          ['multi', '연사 다인'],
+        ].map(([val, lbl]) => h('button', {
+          type: 'button',
+          'aria-pressed': mods.speaker_scale === val ? 'true' : 'false',
+          text: lbl,
+          onclick: () => updateStudioModifiers({ speaker_scale: val }),
+        }))),
+        h('div', { class: 'seg', role: 'group', 'aria-label': '일정 규모' }, [
+          ['single-talk', '단일 1회 강연'],
+          ['single-day', '하루 일정'],
+          ['multi-day', '여러 날 일정'],
+        ].map(([val, lbl]) => h('button', {
+          type: 'button',
+          'aria-pressed': mods.day_scale === val ? 'true' : 'false',
+          text: lbl,
+          onclick: () => updateStudioModifiers({ day_scale: val }),
+        }))),
+        h('button', {
+          type: 'button',
+          class: 'mini',
+          style: mods.small_scale ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : '',
+          'aria-pressed': mods.small_scale ? 'true' : 'false',
+          text: (mods.small_scale ? '✓ ' : '') + '소규모·준비물 중심',
+          onclick: () => updateStudioModifiers({ small_scale: !mods.small_scale }),
+        }),
+        h('button', {
+          type: 'button',
+          class: 'mini',
+          style: mods.international ? 'background:var(--ink);color:#fff;border-color:var(--ink)' : '',
+          'aria-pressed': mods.international ? 'true' : 'false',
+          text: (mods.international ? '✓ ' : '') + '국제·한영 안내',
+          onclick: () => updateStudioModifiers({ international: !mods.international }),
+        }),
+      ]),
+      h('div', { class: 'starter-mod-row' }, [
+        h('span', { class: 'starter-mod-lbl', text: '미리보기 원고' }),
+        h('div', { class: 'seg', role: 'group', 'aria-label': '미리보기 예시와 내 원고 전환' }, [
+          h('button', {
+            type: 'button',
+            'aria-pressed': isSample ? 'true' : 'false',
+            text: '미리보기용 예시',
+            onclick: () => {
+              state.studio.previewSampleMode = 'sample';
+              saveStudioMeta(); syncCheckpointToolbar(); ++state.changeSeq; renderTab(); refreshPreview({ immediate: true });
+            },
+          }),
+          h('button', {
+            type: 'button',
+            'aria-pressed': !isSample ? 'true' : 'false',
+            text: '내 원고로 보기',
+            onclick: () => {
+              state.studio.previewSampleMode = 'manuscript';
+              saveStudioMeta(); syncCheckpointToolbar(); ++state.changeSeq; renderTab(); refreshPreview({ immediate: true });
+            },
+          }),
+        ]),
+      ]),
+    ]),
+  ]);
+  box.appendChild(modDetails);
   return box;
 }
 
@@ -2338,7 +2509,10 @@ function onPasteApplied(kind, msg) {
   if (msg) toast(msg);
 }
 function renderTab() {
-  if (!['wiz-deploy', 'deploy'].includes(state.tab)) {
+  if (state.mode === 'wizard' && LEGACY_WIZARD_STEP_ALIASES[state.tab]) {
+    state.tab = LEGACY_WIZARD_STEP_ALIASES[state.tab];
+  }
+  if (!['wiz-deploy', 'wiz-finish', 'deploy'].includes(state.tab)) {
     const ghOv = document.getElementById('gh-right-pane-overlay');
     const fStage = document.getElementById('frame-stage');
     if (ghOv) ghOv.hidden = true;
@@ -2363,24 +2537,24 @@ function renderTab() {
     return;
   }
 
-  if (!['wiz-basic', 'wiz-type', 'start'].includes(tab.id)) {
+  if (!['wiz-type', 'start'].includes(tab.id)) {
     panel.appendChild(renderQuickPillBar());
   }
-  if (state.studio.showQuickDrawer && !['wiz-basic', 'wiz-type', 'start'].includes(tab.id)) {
+  if (state.studio.showQuickDrawer && !['wiz-type', 'start'].includes(tab.id)) {
     panel.appendChild(renderEventTypeStarterPanel({ closable: true }));
   }
   if (state.mode === 'wizard') {
-    if (tab.id === 'wiz-basic' || tab.id === 'wiz-type') {
+    if (tab.id === 'wiz-type') {
       panel.appendChild(renderEntryModeHeader(makeProjectHooks()));
       panel.appendChild(renderReadinessPanel({ onRerender: () => { saveNow(); renderTab(); syncTopHeaderIndicators(); }, toast }));
-      panel.appendChild(renderEventTypeStarterPanel({ closable: false }));
+    } else {
+      const dots = h('span', { class: 'wiz-dots', 'aria-hidden': 'true' }, WIZARD_STEPS.map((s) => h('i', { class: s.step < tab.step ? 'done' : (s.step === tab.step ? 'cur' : '') })));
+      panel.appendChild(h('div', { class: 'wiz-head' }, [
+        h('div', { class: 'wiz-step-meta' }, [h('span', { text: `${tab.step} / ${WIZARD_STEPS.length} 단계` }), dots]),
+        h('h2', { class: 'panel-title', text: `${tab.step}. ${tab.title}` }),
+        tab.lead ? h('p', { class: 'lead', text: tab.lead }) : null,
+      ]));
     }
-    const dots = h('span', { class: 'wiz-dots', 'aria-hidden': 'true' }, WIZARD_STEPS.map((s) => h('i', { class: s.step < tab.step ? 'done' : (s.step === tab.step ? 'cur' : '') })));
-    panel.appendChild(h('div', { class: 'wiz-head' }, [
-      h('div', { class: 'wiz-step-meta' }, [h('span', { text: `${tab.step} / ${WIZARD_STEPS.length} 단계` }), dots]),
-      h('h2', { class: 'panel-title', text: `${tab.step}. ${tab.title}` }),
-      tab.lead ? h('p', { class: 'lead', text: tab.lead }) : null,
-    ]));
     if (tab.customTop && CUSTOM[tab.customTop]) panel.appendChild(CUSTOM[tab.customTop]());
   } else {
     panel.appendChild(h('h2', { class: 'panel-title', text: tab.title }));
@@ -2393,7 +2567,7 @@ function renderTab() {
     }
     if (tab.id === 'poster') panel.appendChild(urlBox('poster')); // 홈페이지 주소로 샘플 포스터 — 탭 맨 위
   }
-  if (tab.fields) {
+  if (tab.fields && tab.custom !== 'wizContentUnified') {
     const box = h('div', { class: 'form' });
     renderFields(box, tab.fields, ctx());
     panel.appendChild(box);
@@ -2488,12 +2662,23 @@ window.addEventListener('message', (e) => {
     const ad = typeof e.data.activeDay === 'string' ? e.data.activeDay.slice(0, 40) : '';
     const oids = Array.isArray(e.data.openIds) ? e.data.openIds.filter((x) => typeof x === 'string').slice(0, 50) : [];
     const h1Txt = typeof e.data.h1 === 'string' ? e.data.h1.slice(0, 240) : '';
-    state.iframeObserved = { scrollY: sy, lang: lg, activeDay: ad, openIds: oids, h1: h1Txt };
+    state.iframeObserved = Object.assign({}, state.iframeObserved, {
+      scrollY: sy, lang: lg, activeDay: ad, openIds: oids, h1: h1Txt,
+      coverClass: typeof e.data.coverClass === 'string' ? e.data.coverClass.slice(0, 120) : '',
+      hasCoverImg: Boolean(e.data.hasCoverImg),
+      heroNaturalWidth: Number(e.data.heroNaturalWidth || 0),
+      heroCaption: typeof e.data.heroCaption === 'string' ? e.data.heroCaption.slice(0, 240) : '',
+    });
     if (e.data.userScrolled) state.userScrolledPreview = sy > 40;
     if (lg !== state.previewLang) {
       state.previewLang = lg;
       syncPreviewLangButtons();
     }
+  } else if (e.data.type === 'conf-preview-fast-photo-ack') {
+    state.iframeObserved.fastPhotoAckToken = Number(e.data.token || 0);
+    state.iframeObserved.fastPhotoAckId = String(e.data.photoId || '');
+    if (e.data.naturalWidth) state.iframeObserved.heroNaturalWidth = Number(e.data.naturalWidth);
+    if (typeof e.data.caption === 'string') state.iframeObserved.heroCaption = e.data.caption;
   }
 });
 
@@ -2594,6 +2779,10 @@ function withPreviewBridge(html, hash, restoreState = null) {
         var adb=document.querySelector('.ed-day-tab.is-active, [data-day-filter].is-active, .day-tab.active');
         var ad=adb?(adb.getAttribute('data-day-target')||adb.getAttribute('data-day-filter')||adb.getAttribute('data-day')||''):'';
         var h1El=document.querySelector('h1');
+        var covEl=document.querySelector('.ed-cover');
+        var covIm=document.querySelector('.ed-cover picture img, .ed-cover img');
+        if(covIm&&!covIm.naturalWidth&&covIm.decode&&!covIm.__decWait){covIm.__decWait=1;covIm.decode().then(function(){covIm.__decWait=0;reportState(false);}).catch(function(){covIm.__decWait=0;});}
+        var capEl=document.querySelector('.ed-cover .ed-photo-caption');
         window.parent.postMessage({
           type:'conf-preview-state-report',
           scrollY:window.scrollY||document.documentElement.scrollTop||0,
@@ -2601,6 +2790,10 @@ function withPreviewBridge(html, hash, restoreState = null) {
           activeDay:ad,
           openIds:oids,
           h1:h1El?h1El.textContent.replace(/\s+/g,' ').trim():'',
+          coverClass:covEl?(covEl.className||''):'',
+          hasCoverImg:Boolean(covIm),
+          heroNaturalWidth:covIm?(covIm.naturalWidth||0):0,
+          heroCaption:capEl?(capEl.textContent||'').trim():'',
           userScrolled:Boolean(userScrolled)
         },'*');
       }catch(err){}
@@ -2608,6 +2801,8 @@ function withPreviewBridge(html, hash, restoreState = null) {
     window.addEventListener('scroll',function(){reportState(true);},{passive:true});
     document.addEventListener('click',function(){setTimeout(function(){reportState(false);},30);},true);
     document.addEventListener('toggle',function(){reportState(false);},true);
+    window.addEventListener('load',function(){reportState(false);});
+    document.addEventListener('load',function(ev){if(ev&&ev.target&&ev.target.tagName==='IMG')reportState(false);},true);
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){applyRestore();setTimeout(function(){reportState(false);},20);});
     else setTimeout(function(){applyRestore();setTimeout(function(){reportState(false);},20);},0);
   })();<\/script>`;
@@ -3323,6 +3518,45 @@ function scheduleDateBar() {
 
 // ---------------------------------------------------------------- 탭별 화면
 const CUSTOM = {
+  wizType() {
+    const wrap = h('div', { class: 'custom wiz-type-progressive' });
+    wrap.appendChild(renderEventTypeStarterPanel({ closable: false }));
+    // 첫 화면에서 바로 '다인 여러 날 행사' → '사진 중심' → '샘플 8장'까지 추가 [다음] 버튼 없이 한 흐름으로 이어지게 구성 (§1, §3.2, §5)
+    wrap.appendChild(renderThreeOverallDesignsPanel({ includePhotoPickerBelow: true, includeAdvancedDrawer: false }));
+    return wrap;
+  },
+
+  wizPhoto() {
+    const wrap = h('div', { class: 'custom' });
+    wrap.appendChild(renderHeroMediaSelectorPanel(heroStudioHooks()));
+    return wrap;
+  },
+
+  wizContentUnified() {
+    const wrap = h('div', { class: 'custom wiz-content-unified' });
+    wrap.appendChild(CUSTOM.wizBasicTop());
+
+    const secBasic = h('section', { class: 'wiz-content-sec', id: 'wiz-basic-section' }, [
+      h('h3', { class: 'wiz-sec-heading', text: '1. 기본 정보 · 장소 · 참가 신청' }),
+      h('p', { class: 'f-help', style: 'margin:0 0 10px', text: '필수 항목(행사명, 시작일, 기관명)만 먼저 입력해도 오른쪽 홈페이지가 실제 원고로 전환됩니다.' }),
+    ]);
+    const formBasic = h('div', { class: 'form' });
+    renderFields(formBasic, WIZARD_BASIC_FIELDS, ctx());
+    secBasic.appendChild(formBasic);
+    wrap.appendChild(secBasic);
+
+    const secSched = h('section', { class: 'wiz-content-sec', id: 'wiz-schedule-section', style: 'margin-top:20px;padding-top:18px;border-top:1.5px solid var(--line)' }, [
+      h('h3', { class: 'wiz-sec-heading', text: '2. 연사 및 날짜별 시간표' }),
+      h('p', { class: 'f-help', style: 'margin:0 0 10px', text: '엑셀·한글 시간표를 그대로 붙여넣거나 아래에서 연사와 시간표 항목을 순서대로 추가하세요.' }),
+      CUSTOM.wizScheduleTop(),
+    ]);
+    const formSched = h('div', { class: 'form' });
+    renderFields(formSched, WIZARD_SCHEDULE_FIELDS, ctx());
+    secSched.appendChild(formSched);
+    wrap.appendChild(secSched);
+    return wrap;
+  },
+
   wizBasicTop() {
     const wrap = h('div', { class: 'custom' });
     const adv = h('details', { class: 'f-group f-collapse' }, [
@@ -3355,10 +3589,11 @@ const CUSTOM = {
     const wrap = h('div', { class: 'custom' });
     wrap.appendChild(checkResults());
     wrap.appendChild(renderExportSeparatedCards());
+    wrap.appendChild(h('div', { id: 'wiz-github-ops-anchor', style: 'margin-top:14px' }, [CUSTOM.deploy()]));
 
     const posterTab = TABS.find((t) => t.id === 'poster');
     const pubPosterField = posterTab && posterTab.fields ? posterTab.fields.find((f) => f.key === 'published_poster') : null;
-    const posterSec = h('details', { class: 'f-group f-collapse', open: true }, [
+    const posterSec = h('details', { class: 'f-group f-collapse' }, [
       h('summary', { class: 'f-collapse-sum' }, [
         h('span', { class: 'f-collapse-title', text: '인쇄용 학술 포스터 바로 만들기 (완성형 샘플 7종 + 기본 5종 · A1~A4/와이드/+3mm 재단선)' }),
         h('span', { class: 'badge ok', text: '인쇄·PDF' }),
@@ -3371,7 +3606,7 @@ const CUSTOM = {
     }
     wrap.appendChild(posterSec);
 
-    wrap.appendChild(h('details', { class: 'f-group f-collapse', open: true }, [
+    wrap.appendChild(h('details', { class: 'f-group f-collapse' }, [
       h('summary', { class: 'f-collapse-sum' }, [
         h('span', { class: 'f-collapse-title', text: '현장 인쇄물 바로 만들기 (강연장 무대 현수막 A·B 비교 · 건물 입구 환영형 · 복도 세로 배너)' }),
         h('span', { class: 'badge ok', text: '교정본·사전검증' }),
@@ -3830,13 +4065,14 @@ const CUSTOM = {
 
 function wizStepForPath(p) {
   if (!p) return null;
+  if (p === 'studio.event_type') return 'wiz-type';
   if (p === 'slug' || p === 'title' || p === 'subtitle' || p === 'host' || p === 'about' || p.startsWith('dates.') || p.startsWith('contact') || p.startsWith('committees')) return 'wiz-basic';
   if (/^venue\.(name|room|address|map_query|directions|routes)/.test(p)) return 'wiz-basic';
   if (/^registration\.(status|deadline|fee|form_url|note)$/.test(p)) return 'wiz-basic';
-  if (p.startsWith('speakers') || p.startsWith('program')) return 'wiz-schedule';
-  if (p === 'theme' || p === 'web_style' || p.startsWith('web_design') || p.startsWith('scene_design') || p.startsWith('editorial_design') || p.startsWith('photo_rights') || p.startsWith('hero') || p === 'logo.src' || p === 'logo.alt') return 'wiz-theme';
-  if (p === 'site_url') return 'wiz-deploy';
-  if (p.startsWith('published_poster') || p.startsWith('abstract_book')) return 'wiz-finish';
+  if (p.startsWith('speakers') || p.startsWith('program')) return 'wiz-basic';
+  if (p.startsWith('photo_rights') || p.startsWith('hero')) return 'wiz-photo';
+  if (p === 'theme' || p === 'web_style' || p.startsWith('web_design') || p.startsWith('scene_design') || p.startsWith('editorial_design') || p === 'logo.src' || p === 'logo.alt') return 'wiz-theme';
+  if (p === 'site_url' || p.startsWith('published_poster') || p.startsWith('abstract_book')) return 'wiz-finish';
   return null;
 }
 function fullTabForPath(p) {
