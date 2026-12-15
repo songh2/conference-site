@@ -131,6 +131,7 @@ function pushDesignUndo(label) {
     web_style: d.web_style,
     hasWebDesign: Object.prototype.hasOwnProperty.call(d, 'web_design'),
     web_design: d.web_design ? JSON.parse(JSON.stringify(d.web_design)) : undefined,
+    editorial_design: d.editorial_design ? JSON.parse(JSON.stringify(d.editorial_design)) : undefined,
     scene_design: d.scene_design ? JSON.parse(JSON.stringify(d.scene_design)) : undefined,
     _design_record: d._design_record ? JSON.parse(JSON.stringify(d._design_record)) : undefined,
     artwork_manifest: d.artwork_manifest ? JSON.parse(JSON.stringify(d.artwork_manifest)) : undefined,
@@ -146,6 +147,7 @@ function undoDesignChange() {
   const d = state.data;
   if (u.hasWebStyle) d.web_style = u.web_style; else delete d.web_style;
   if (u.hasWebDesign && u.web_design !== undefined) d.web_design = u.web_design; else delete d.web_design;
+  if (u.editorial_design !== undefined) d.editorial_design = u.editorial_design; else delete d.editorial_design;
   if (u.scene_design !== undefined) d.scene_design = u.scene_design; else delete d.scene_design;
   if (u._design_record !== undefined) d._design_record = u._design_record; else delete d._design_record;
   if (u.artwork_manifest !== undefined) d.artwork_manifest = u.artwork_manifest; else delete d.artwork_manifest;
@@ -837,11 +839,44 @@ function renderUnifiedDesignPicker(isFullMode) {
 
   const wrap = h('div', { class: 'design-unified' });
 
+  const folios = [
+    ['wave', '파동', '학회 · 심포지엄', '#233be5'],
+    ['fold', '접지', '워크숍 · 실습', '#ad3014'],
+    ['orbit', '궤도', '세미나 · 강연', '#006351'],
+  ];
+  const activeFolio = curStyle === 'editorial' && d.editorial_design?.folio;
+  wrap.appendChild(h('section', { class: 'folio-picker' }, [
+    h('h3', { text: '사진 없이 시작하는 표지' }),
+    h('p', { text: '한 가지를 고르면 제목과 일정이 바로 적용됩니다. 휴대폰 미리보기에서 줄바꿈을 확인하세요. 기존 사진 파일은 그대로 남습니다.' }),
+    h('div', { class: 'folio-options' }, folios.map(([key, name, use, color]) =>
+      h('button', {
+        type: 'button', 'aria-pressed': String(activeFolio === key), style: '--print:' + color,
+        onclick: () => {
+          pushDesignUndo('표지 선택 전');
+          state.autoRecommend = false;
+          d.web_style = 'editorial';
+          Object.assign(ensureEditorialDesignObj(), {
+            folio: key, composition: 'monograph-ledger', visual_mode: 'typographic',
+            artwork_mode: 'typographic', title_font: 'sans', accent: color,
+          });
+          state.lastZipAudit = null;
+          saveNow(); renderNav(); renderTab(); refreshPreview(); refreshCheck();
+          document.querySelector('.folio-options [aria-pressed="true"]')?.focus({preventScroll:true});
+        },
+      }, [
+        h('img', { src: 'web/' + key + '.svg', alt: '' }),
+        h('b', { text: name + (activeFolio === key ? ' ✓' : '') }),
+        h('span', { text: use }),
+      ])
+    )),
+    state.designUndo ? h('button', { type:'button', class:'btn-sm ghost', text:'직전 디자인으로 되돌리기', onclick:undoDesignChange }) : null,
+  ]));
+
   // 1) 결과 중심 4대 조작 막대: '추천안 보기', '다른 이미지 찾기', '이 디자인 유지', '문구만 변경' (+ 되돌리기)
   wrap.appendChild(h('div', { class: 'rec-banner', style: 'flex-direction:column;align-items:stretch;gap:10px' }, [
     h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap' }, [
       h('div', { class: 'rec-banner-top' }, [
-        h('span', { class: 'badge ok', style: 'margin-left:0', text: isScene ? '행사 맞춤 장면 조판 적용 중' : `기존 호환 양식 (${curStyle})` }),
+        h('span', { class: 'badge ok', style: 'margin-left:0', text: activeFolio ? '그래픽 표지 적용 중' : isScene ? '행사 맞춤 장면 조판 적용 중' : `기존 호환 양식 (${curStyle})` }),
         isLocked ? h('span', { class: 'badge warn', text: '디자인 유지 고정됨' }) : null,
       ]),
       state.designUndo ? h('button', { type: 'button', class: 'btn-sm ghost', text: '되돌리기', onclick: undoDesignChange }) : null,
@@ -924,7 +959,7 @@ function renderUnifiedDesignPicker(isFullMode) {
         pushDesignUndo('시각 제작 방식 변경');
         state.data.web_style = 'editorial';
         const eo = ensureEditorialDesignObj();
-        eo.visual_mode = m;
+        delete eo.folio; eo.visual_mode = m;
         if (m === 'illustration') eo.composition = 'illustrated-plate';
         else if (m === 'typographic') eo.composition = 'monograph-ledger';
         else if (eo.composition === 'illustrated-plate' && m === 'photo') eo.composition = 'auto';
@@ -941,7 +976,7 @@ function renderUnifiedDesignPicker(isFullMode) {
               pushDesignUndo('대표 원화 방식 변경');
               state.data.web_style = 'editorial';
               const eo = ensureEditorialDesignObj();
-              eo.artwork_mode = aid;
+              delete eo.folio; eo.artwork_mode = aid;
               if (aid === 'typographic') { eo.visual_mode = 'typographic'; eo.composition = 'monograph-ledger'; }
               else if (eo.visual_mode === 'typographic') { eo.visual_mode = 'auto'; eo.composition = 'auto'; }
               saveNow(); renderNav(); renderTab(); refreshPreview(); refreshCheck();
@@ -1042,7 +1077,7 @@ function renderUnifiedDesignPicker(isFullMode) {
     })(),
     h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:8px;margin-bottom:10px' },
       EDITORIAL_GALLERY_CHOICES.map((ch) => {
-        const on = isEditorial && curEdComp === ch.id;
+        const on = !activeFolio && isEditorial && curEdComp === ch.id;
         return h('button', {
           type: 'button',
           class: 'theme-card' + (on ? ' on' : ''),
@@ -1052,7 +1087,7 @@ function renderUnifiedDesignPicker(isFullMode) {
             pushDesignUndo('편집 3.0 구성 변경');
             state.data.web_style = 'editorial';
             const eo = ensureEditorialDesignObj();
-            eo.composition = ch.id;
+            delete eo.folio; eo.composition = ch.id;
             saveNow(); renderNav(); renderTab(); refreshPreview(); refreshCheck();
           },
         }, [
