@@ -133,6 +133,7 @@ function pushDesignUndo(label) {
     web_design: d.web_design ? JSON.parse(JSON.stringify(d.web_design)) : undefined,
     scene_design: d.scene_design ? JSON.parse(JSON.stringify(d.scene_design)) : undefined,
     _design_record: d._design_record ? JSON.parse(JSON.stringify(d._design_record)) : undefined,
+    artwork_manifest: d.artwork_manifest ? JSON.parse(JSON.stringify(d.artwork_manifest)) : undefined,
     theme: d.theme !== undefined ? JSON.parse(JSON.stringify(d.theme)) : undefined,
     hero: d.hero ? JSON.parse(JSON.stringify(d.hero)) : undefined,
     logo: d.logo ? JSON.parse(JSON.stringify(d.logo)) : undefined,
@@ -147,6 +148,7 @@ function undoDesignChange() {
   if (u.hasWebDesign && u.web_design !== undefined) d.web_design = u.web_design; else delete d.web_design;
   if (u.scene_design !== undefined) d.scene_design = u.scene_design; else delete d.scene_design;
   if (u._design_record !== undefined) d._design_record = u._design_record; else delete d._design_record;
+  if (u.artwork_manifest !== undefined) d.artwork_manifest = u.artwork_manifest; else delete d.artwork_manifest;
   if (u.theme !== undefined) d.theme = u.theme; else delete d.theme;
   if (u.hero !== undefined) d.hero = u.hero;
   if (u.logo !== undefined) d.logo = u.logo;
@@ -513,8 +515,10 @@ const EDITORIAL_GALLERY_CHOICES = [
   { id: 'band-architecture', title: '수평 사진 띠와 광폭 제목 면', sub: '한 줄 제목·기준선 연도 + 풀블리드 사진 띠 + 시간표 직결' },
   { id: 'threshold-nocturne', title: '야간 전면 사진과 암부 제목', sub: '암부 명조 제목 + 하단 문턱 바 → 밝은 첫날 일정' },
   { id: 'split-panorama', title: '비대칭 분할 · 하단 피사체 보존', sub: '관측 돔·파노라마·다인 심포지엄 비대칭 조판' },
-  { id: 'illustrated-plate', title: '주제 일러스트 도판 (v4.2)', sub: '실사진 없이 학회 주제·세션 내용을 분석한 순수 벡터 판화 + 맞춤형 세션 픽토그램' },
-  { id: 'monograph-ledger', title: '순수 활자 학술지 원장 (공개 안전)', sub: '사진 미보유·권리 확인 대기 시 활자 비례만으로 완결' },
+  { id: 'woodblock-plate', title: '어두운 목판화 지면 · 사각 부 번호 (v4.3)', sub: '좌측 30% 어두운 여백·별도 지면 연결 + 명조 제목 + 발표/토론 위계 분리' },
+  { id: 'horizon-plate', title: '지평선 세밀화 · 3기준선 시간표 (v4.3)', sub: '좌상단 굵은 고딕 제목 + 시간·강연명·연사 기준선 + 세션 번호 원호 강조' },
+  { id: 'math-broadsheet', title: '수학 동판화 브로드시트 (v4.3)', sub: '광폭 명조 문장·우측 연도 + 외접 검산 포드 원 도판 + 기준선 연장' },
+  { id: 'monograph-ledger', title: '순수 활자 학술지 원장 (활자 중심)', sub: '원화 미확보·권리 대기 시 단순 도형 SVG 없이 활자 비례만으로 완결' },
 ];
 
 function ensureEditorialDesignObj() {
@@ -901,10 +905,19 @@ function renderUnifiedDesignPicker(isFullMode) {
           : (curVm === 'typographic'
             ? '사진과 대표 그림을 생략하고 제목과 일정 정보 위계만으로 조판합니다.'
             : (hasHeroPhoto ? '추천 이유: 등록된 행사 장소 사진이 확인되어 기존 사진 중심 구도를 우선 유지합니다.' : '추천 이유: 승인된 실사진이 없어 무관한 캠퍼스 사진 대신 학회 주제·세션 기반 벡터 일러스트 도판을 추천합니다.')));
+      const curArtMode = edObj.artwork_mode || ((d.artwork_manifest && d.artwork_manifest.artwork_mode) || 'approved_original');
+      const curLifeState = (d.artwork_manifest && d.artwork_manifest.lifecycle_state) || 'missing';
+      const curApproval = (d.artwork_manifest && d.artwork_manifest.design_approval_status) || 'pending';
+      const artModeChoices = [
+        ['approved_original', '승인 원화 사용'],
+        ['create_new', '새 그림 제작'],
+        ['import_custom', '직접 가져오기'],
+        ['typographic', '활자 중심'],
+      ];
       const vmModes = [
         ['auto', '자동 (추천)'],
         ['photo', '사진 사용'],
-        ['illustration', '사진 없이 주제 그림 제작'],
+        ['illustration', '검증 수학 도판 / 원화'],
         ['typographic', '활자 중심'],
       ];
       const setVm = (m) => {
@@ -918,7 +931,23 @@ function renderUnifiedDesignPicker(isFullMode) {
         saveNow(); renderNav(); renderTab(); refreshPreview(); refreshCheck();
       };
       return h('div', { class: 'f-group', style: 'margin:0 0 12px;padding:10px 12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px' }, [
-        h('div', { style: 'font-weight:700;font-size:0.86rem;margin-bottom:6px', text: 'v4.2 시각 제작 방식 (실사진 유무 및 주제 일러스트·픽토그램)' }),
+        h('div', { style: 'font-weight:700;font-size:0.86rem;margin-bottom:6px', text: `v4.3 대표 원화 방식 (${curArtMode}) · 원화 상태: ${curLifeState} · 사용자 디자인 승인: ${curApproval === 'approved' ? '승인' : '대기'}` }),
+        h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin-bottom:8px' }, artModeChoices.map(([aid, albl]) =>
+          h('button', {
+            type: 'button',
+            class: 'btn-sm' + (curArtMode === aid ? '' : ' ghost'),
+            text: albl,
+            onclick: () => {
+              pushDesignUndo('대표 원화 방식 변경');
+              state.data.web_style = 'editorial';
+              const eo = ensureEditorialDesignObj();
+              eo.artwork_mode = aid;
+              if (aid === 'typographic') { eo.visual_mode = 'typographic'; eo.composition = 'monograph-ledger'; }
+              else if (eo.visual_mode === 'typographic') { eo.visual_mode = 'auto'; eo.composition = 'auto'; }
+              saveNow(); renderNav(); renderTab(); refreshPreview(); refreshCheck();
+            },
+          })
+        )),
         h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin-bottom:6px' }, vmModes.map(([id, lbl]) =>
           h('button', { type: 'button', class: 'btn-sm' + (curVm === id ? '' : ' ghost'), text: lbl, onclick: () => setVm(id) })
         )),

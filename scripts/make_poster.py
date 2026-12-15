@@ -253,6 +253,26 @@ def build_poster(site_dir, layout=None, size=None, lang=None, theme=None, draft=
             u = data_uri(site_dir, d_inlined["poster"]["image"], warnings, "poster.image")
             if u:
                 d_inlined["poster"]["image"] = u
+        am_in = d_inlined.get("artwork_manifest")
+        if isinstance(am_in, dict) and am_in.get("kind") == "raster_editorial":
+            # 인쇄용 A2 포스터에는 _originals/ 내 보정 마스터 PNG가 있으면 우선 사용하고, 없으면 web_desktop_src 를 data URI 로 인라인
+            cand_refs = []
+            orig_dir = site_dir / "_originals"
+            if orig_dir.is_dir():
+                for cp in sorted(orig_dir.glob("cleaned-*")):
+                    if cp.is_file():
+                        cand_refs.append(f"_originals/{cp.name}")
+            if am_in.get("web_desktop_src"):
+                cand_refs.append(str(am_in["web_desktop_src"]))
+            for cref in cand_refs:
+                cp_full = (site_dir / cref).resolve()
+                if cp_full.is_file() and str(cp_full).startswith(str(site_dir.resolve())):
+                    u_art = data_uri(site_dir, cref, warnings, "artwork_manifest.poster_plate")
+                    if u_art:
+                        am_in["poster_data_uri"] = u_art
+                        if not hero_dims:
+                            hero_dims = read_any_image_dimensions(cp_full.read_bytes())
+                        break
         for idx, sp in enumerate(d_inlined.get("sponsors") or []):
             if isinstance(sp, dict) and sp.get("logo"):
                 u = data_uri(site_dir, sp["logo"], warnings, f"sponsors[{idx}].logo")

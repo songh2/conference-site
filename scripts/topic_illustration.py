@@ -24,7 +24,8 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 
-GENERATOR_VERSION = "topic-illustration-v4.2.0"
+GENERATOR_VERSION = "topic-illustration-v4.3.0"
+import artwork_lifecycle as AL
 
 VISUAL_MODES = ("auto", "photo", "illustration", "typographic")
 
@@ -469,8 +470,8 @@ def analyze_conference_semantics(data):
             "paper": "#F5F2EA",
             "surface": "#ECE7DB",
             "ink": "#161A20",
-            "primary_plane": "#1D2430",
-            "accent": "#C98A12",
+            "primary_plane": "#13294C",
+            "accent": "#D9481E",
             "muted": "#525864",
             "rule": "#CFC9BC",
             "print_stage_bg": "#F8F5EE",
@@ -1037,16 +1038,14 @@ def _build_synthesis_plate_hero_svg(palette, session_count=3):
 
 
 def render_hero_illustration_svg(analysis):
-    """의미 분석 결과(analysis)에 맞는 순수 편집 가능 SVG 대표 일러스트 원화를 생성한다."""
+    """v4.3 철회 반영: 인물·우주·일반 풍경 장면을 원·직선 몇 개의 단순 SVG로 대체하는 방식을 영구 폐기한다.
+    코드 기반 자동 대표 SVG 도판은 수학적 접점 관계가 직접 검산되는 수학 도판(mathematical-modular-plate)에만 허용한다."""
     grammar = analysis["grammar"]
-    pal = analysis["palette"]
-    if grammar == "orbital-limb-horizon":
-        return _build_orbital_limb_hero_svg(pal)
-    if grammar == "performance-ribbon-notation":
-        return _build_folklore_ribbon_hero_svg(pal)
     if grammar == "mathematical-modular-plate":
-        return _build_mathematical_plate_hero_svg(pal)
-    return _build_synthesis_plate_hero_svg(pal, session_count=len(analysis.get("sessions") or []))
+        return AL.build_verified_ford_copperplate_svg(
+            max_q=9, variant="desktop", ink="#141C2B", accent="#8C331A", secondary="#2E4A6F", paper="#FBFBF9"
+        )
+    return ""
 
 
 def render_cover_bridge_svg(analysis):
@@ -1500,7 +1499,11 @@ def ensure_illustration_workspace(data, site_dir=None, write_files=True, force_r
         "palette": analysis["palette"],
     }, sort_keys=True))
 
-    if vmode["effective_mode"] == "illustration":
+    existing_hero_rec = assets.get("hero") if isinstance(assets.get("hero"), dict) else {}
+    has_operator_custom_svg = str(existing_hero_rec.get("provenance") or "").startswith("운영자 교체 SVG")
+    can_use_vector_hero = (analysis["grammar"] == "mathematical-modular-plate") or has_operator_custom_svg
+
+    if vmode["effective_mode"] == "illustration" and can_use_vector_hero:
         hero_svg, _ = _resolve_one_asset(
             "hero",
             "assets/illustrations/hero-topic.svg",
@@ -1509,10 +1512,18 @@ def ensure_illustration_workspace(data, site_dir=None, write_files=True, force_r
             meta_extra={
                 "grammar": analysis["grammar"],
                 "prompt_ko": analysis["prompt_ko"],
-                "rights_scope": "행사 자체 제작 순수 벡터 SVG (웹·인쇄·현수막·모션 전 매체 사용 가능)",
+                "rights_scope": "검증된 수학 도판 또는 운영자 직접 교체 벡터 작품",
             },
         )
         rendered_svgs["hero"] = hero_svg
+    elif vmode["effective_mode"] == "illustration":
+        rendered_svgs["hero"] = ""
+        has_raster_manifest = bool(((d.get("artwork_manifest") or {}).get("web_desktop_src")))
+        if not has_raster_manifest:
+            warnings.append(
+                "hero: v4.3 지침에 따라 인물·우주·풍경 장면을 단순 SVG 도형으로 대체하지 않습니다. "
+                "승인 원화를 지정하거나 직접 가져오기 전까지 완성형 활자 중심 표지(원화 미확보)로 안전 전환하며 세션 아이콘 경로만 분리 유지합니다."
+            )
         rendered_svgs["bridge"] = render_cover_bridge_svg(analysis)
         sketch_svg = render_composition_comparison_svg(d, analysis)
         rendered_svgs["composition_sketch"] = sketch_svg
@@ -1550,6 +1561,13 @@ def ensure_illustration_workspace(data, site_dir=None, write_files=True, force_r
                 },
             )
             svg_16 = render_session_pictogram_svg(motif_id, analysis["palette"], size_Variant="16")
+            if site_dir and write_files:
+                icons_dir = Path(site_dir) / "assets" / "icons"
+                icons_dir.mkdir(parents=True, exist_ok=True)
+                if svg_24:
+                    (icons_dir / f"picto-{sid}-24.svg").write_text(svg_24, encoding="utf-8")
+                if svg_16:
+                    (icons_dir / f"picto-{sid}-16.svg").write_text(svg_16, encoding="utf-8")
             if illust_dir and write_files and svg_16:
                 (illust_dir / f"picto-{sid}-16.svg").write_text(svg_16, encoding="utf-8")
             rendered_svgs["pictograms_24"][sid] = svg_24

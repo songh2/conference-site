@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import editorial_engine as EE  # noqa: E402
 import photo_pipeline as PP  # noqa: E402
 import signage_preflight as SP
+import artwork_lifecycle as AL
 import topic_illustration as TI  # noqa: E402
 
 SERIF_STACK_SVG = "'Noto Serif CJK KR', 'Source Han Serif K', 'AppleMyungjo', 'Nanum Myeongjo', serif"
@@ -1685,11 +1686,18 @@ def build_signage_suite(site_dir, out_dir, revision=1, include_stage_alt_b=True)
         )
     md_lines.extend([
         "",
+        "## 대표 원화 현수막 확대 해상도 대조 (v4.3)",
+        "",
+        f"- 판정: **{AL.audit_banner_raster_dpi(data.get('artwork_manifest'), 6000.0, 900.0)['action']}** ({AL.audit_banner_raster_dpi(data.get('artwork_manifest'), 6000.0, 900.0)['effective_ppi']} PPI vs 업체 권장 {AL.audit_banner_raster_dpi(data.get('artwork_manifest'), 6000.0, 900.0)['vendor_min_ppi']} PPI)",
+        f"- 사유: {AL.audit_banner_raster_dpi(data.get('artwork_manifest'), 6000.0, 900.0)['reason_ko']}",
+        "",
         "## 제작 업체 사양 확인용 문의 문안",
         "",
         f"> {SP.VENDOR_INQUIRY_TEMPLATE_KO}",
         "",
     ])
+    summary["banner_raster_dpi_audit"] = AL.audit_banner_raster_dpi(data.get("artwork_manifest"), 6000.0, 900.0)
+    (out / "signage-inspection-report.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (out / "SIGNAGE_PREFLIGHT_REPORT.md").write_text("\n".join(md_lines), encoding="utf-8")
     return summary
 

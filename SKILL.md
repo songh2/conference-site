@@ -1,58 +1,57 @@
 ---
 name: conference-site
-description: 학회·워크숍·세미나·심포지엄 홈페이지(한/영 전환 단일 정적 HTML), A1~A4 인쇄 교정본 포스터, 1200×630 공유 이미지 제작·검수 스킬. 행사 원고와 보유 사진의 시선 흐름·권리 상태를 분석해 표지 구성과 정보 성격별 본문을 독립 조판하고, 미확인 자산 공개 제외·반응형 picture/srcset·안전 배포까지 수행한다.
+description: 학회·워크숍·세미나·심포지엄 홈페이지(한/영 전환 단일 정적 HTML), A1~A4 인쇄 교정본 포스터, 1200×630 공유 이미지, 현장 현수막·배너, 6초 모션 포스터 제작·검수 스킬. 대표 원화 생애주기(승인 원화/새 그림 브리프/직접 가져오기/활자 중심)와 비획일 편집 체제(어두운 목판화 지면·지평선 기술 3기준선·검증 수학 동판화 브로드시트)를 적용하고, 실제 브라우저 100% 확대 시각 검수와 사용자 디자인 승인 분리까지 수행한다.
 ---
 
-# 학회 홈페이지 · 포스터 편집 제작 스킬 (conference-site 3.0)
+# 학회 홈페이지 · 포스터 · 현장 인쇄물 편집 제작 스킬 (conference-site 4.3)
 
-> 처음 방문한 사람은 행사명을 기억하고, 다시 방문한 사람은 발표 시간과 강의실을 단번에 찾아야 한다. 사진 유무·개최 대학·날짜 개수나 학문 키워드로 특정 도판·단과대학 색상을 기계적으로 강제하지 않는다. 실제 행사 자료와 허용된 사진을 직접 열어 시선 흐름을 확인하고, 서로 다른 편집 방향을 같은 뷰포트에서 비교해 채택한다. 미승인(`review_pending`) 사진은 공개 배포 폴더에서 자동 제외하고 활자 대체 표지를 함께 검증한다.
+> 기술적 기능 검사를 통과했다는 사실은 디자인 완성도를 인정하는 근거가 아니다. 인물과 우주·풍경 장면을 원·직선 몇 개의 단순 SVG 도형 조합으로 환원해 납품하는 방식을 영구 폐기한다. 모든 결과물은 실제 브라우저(`1440×900`, `390×844`, `320px`, `200%` 확대)와 원화 `100%` 확대에서 얼굴·손·도구 연결·가짜 문자·글자 충돌·모바일 잘림을 시각 검수하며, 구현 완료와 사용자 디자인 승인 상태(`대기`)를 엄격히 분리한다.
 
-원문 사실을 단일 원본(`conference.json`)으로 보존하고 미정 사항은 내부 확인 목록(`_todo`)에 둔다. 생성한 `index.html`을 수동 편집하지 않는다. 구형 행사는 명시적으로 재디자인을 선택할 때까지 기존 `web_style`과 주소를 그대로 보존한다.
+원문 사실을 단일 원본(`conference.json`)으로 보존하고 생성한 `index.html`을 수동 편집하지 않는다. 서로 다른 두 시점의 행사 데이터를 절대 합치지 않는다. 비교 검증에는 동일한 입력 복사본을 양쪽에 적용한다. 구형 행사는 명시적으로 재디자인을 선택할 때까지 기존 스타일과 주소를 보존한다.
 
-## 1. 제작 및 검수 순서
+## 1. 대표 원화 생애주기와 4가지 방식 (`scripts/artwork_lifecycle.py`)
 
-1. **원고 대조와 편집 결정 (`editorial_design`)**:
-   - 공식 한·영 행사명, 사전행사/본행사 일시와 시간대(`KST, UTC+9`), 건물·동·호실, 연사·초록, 접수 상태를 대조한다. 없는 연사·초록·아바타·도보 추정 시간·신청 링크를 지어내지 않는다.
-   - 표지 구성(`band-architecture` 광폭 제목 면+수평 사진 띠 / `threshold-nocturne` 야간 전면 사진+암부 제목 / `split-panorama` 비대칭 분할·하단 피사체 보존 / `monograph-ledger` 순수 활자 원장), 제목 서체(`serif` 명조 / `sans` 고딕), 본문 구조(`timetable` / `symposium-2col` / `series-axis` / `congress-roles`)를 독립 결정한다. 승인한 구도는 `_design_record`에 잠가 공지 한 줄 수정 시 디자인이 바뀌지 않게 한다.
-2. **사진 대조 · 권리 경계 · 반응형 파생본 (`scripts/photo_pipeline.py`)**:
-   - 사용자가 지정한 로컬 사진 폴더만 읽고 원본은 저장소와 배포 폴더 밖에 둔다(`python3 scripts/photo_pipeline.py <사진_폴더>`).
-   - 모든 사진 권리(`photo_rights`)의 기본 상태는 `review_pending`(검토 대기)이다. 서울대 사진갤러리 이용안내(`https://photosnu.snu.ac.kr/guide`: 목적 제한·영리 금지·2차 제공 금지·출처 표시) 및 브로슈어 재게시 허가 여부를 구분하며, 비서울대 학회에 서울대 사진을 쓰지 않는다.
-   - 허용된 사진은 EXIF를 제거해 크기별 파일(`640w`, `1280w`, `1920w` 및 모바일 별도 구도)과 `<picture>`/`srcset`을 생성하고, 권리 미확인 사진은 `--deploy` 공개 산출물에서 자동 제외해 활자 대체본으로 전환한다.
-   - 제공 사진이 없을 때만 선택 기능으로 무료 공개 사진 검색(`scripts/commons_search.py`) 또는 로컬 환경변수 기반 배경 원화 계획(`scripts/nano_banana.py --mode plan`, 기본 호출 0회·비용 \$0.00)을 보조로 사용한다.
-3. **웹 · A2 포스터 · 공유 이미지 빌드 및 실제 브라우저 시각 검수**:
-   ```bash
-   python3 scripts/new_site.py my-conf-2027 --from sites/example-2027
-   python3 scripts/validate.py sites/my-conf-2027/conference.json
-   python3 scripts/build.py sites/my-conf-2027 --deploy dist/my-conf-2027
-   python3 scripts/make_poster.py sites/my-conf-2027 --layout editorial --size A2 --lang both
-   ```
-   - 웹(`1440×900`, `390×844`, `320~1920px`, `200%` 확대, 사진 끄기, 흑백, 글꼴 실패)과 A2 세로 포스터(`420×594mm`, 남은 픽셀 기준 유효 PPI 정직 표기·교정본 명시·QR 실제 해독 및 사람이 읽을 주소 병기), `1200×630` 공유 이미지를 실제 브라우저에서 열어 결함을 원인부터 교정한다.
-   - 참가자 핵심 과제(사전행사 시각, 발표↔연사 양방향 이동 후 복귀, 주소 복사, 언어 전환 시 현재 날짜·열린 발표·스크롤 유지 및 미번역 원문 구분, 근거 있는 등록 상태)를 확인한다.
+1. **행사별 대표 그림 방식 (`editorial_design.artwork_mode`)**:
+   - `approved_original` (**승인 원화 사용**): 100% 확대 검수·결함 교정을 마친 승인 원화와 웹·모바일 보호영역 파생본을 적용한다.
+   - `create_new` (**새 그림 제작**): 원고에서 **핵심 동작·대상·도구·공간·재질·빛** 6요소를 추출하고(연사 개인정보 완전 제거), 구도와 표현 방법이 서로 다른 **두 방향**을 먼저 제안한다. 인물은 몸의 무게중심과 손·도구의 관계, 기계는 입체 구조·원근과 크기감, 수학은 코드로 검산 가능한 기하 관계(`|p₁q₂ - p₂q₁| = 1` 포드 원 외접 등)를 우선한다. 주제와 무관한 우주·별빛·네트워크 이미지를 자동 재활용하지 않는다.
+   - `import_custom` (**직접 가져오기**): 고해상도 PNG 원본은 공개 배포 밖(`_originals/`)에 보존하고, 웹에는 표시 폭 파생본(`800w`, `1280w`, `1600w`)과 보호 영역 기반 모바일 파생본(`hero-mobile-960w.webp`)만 게시한다.
+   - `typographic` (**활자 중심**): 대표 그림 없이 서체 비례·수평 기준선·일자별 원장(`monograph-ledger`)만으로 완결한다.
+2. **5단계 원화 상태 기계 및 승인 분리**:
+   - 상태를 `missing`(원화 미확보) → `candidate`(후보) → `needs_revision`(교정 필요) 또는 `approved`(승인) → `media_verified`(매체별 확인)으로 저장한다.
+   - 이미지 모델이 없거나 생성이 실패하면 기존 승인 원화를 유지하고, 승인 원화가 없는 새 행사에는 조잡한 도형 SVG 대신 **완성형 활자 중심 대안**을 보여 주며 대표 그림 상태를 `원화 미확보(미완료)`로 기록한다.
+   - 외부 유료 이미지 생성은 별도 승인을 받은 경우에만 제공자·모델·예산 상한·최대 횟수를 적용하며 클라이언트 코드에 키를 넣지 않는다.
+   - 세션 기호(`assets/icons/picto-*.svg`)와 대표 원화(`assets/artwork/*`)의 생성·교체 경로를 완전히 분리하고, 일정 시각만 수정한 경우 기존 승인 구도와 원화 해시를 재생성 없이 보호한다.
 
-## 2. 참고 문서
-- **지침 변경 및 모듈 대응표**: `docs/v3-design-governance.md`
-- **데이터 스키마**: `references/schema.md`
-- **웹 편집 스튜디오**: `docs/manual-web.md`
-- **GitHub Pages 운영 매뉴얼 (1~11장 필수 절차)**: `docs/manual-github-pages.md`, `docs/manual-github-pages.html`
-- **구글 시트 등록 · 포스터 · 보안**: `docs/manual-google-sheet.md`, `docs/poster.md`, `docs/security.md`
+## 2. 획일성을 탈피한 학회별 편집 체제 (`scripts/editorial_engine.py`)
 
-## conference-site 4.1 현장 인쇄물 및 홍보 모션 포스터 확장
+공통 크림색 바탕, 동일 위치의 상단 바·작은 검정 단추·우하단 그림 강제 경로를 배제하고, 행사명을 가리고 그림을 숨긴 상태에서도 분야와 편집 의도가 구별되도록 조판한다.
 
-- **공통 디자인 정체성(`editorial_engine.resolve_shared_identity`)**: 홈페이지·A2 포스터·6초 GIF/MP4·강연장 무대 현수막·건물 입구 환영 현수막·복도 세로 안내 배너가 서체·연도 비례·강조색·원근 창/정문 사선 벡터 모티프·로고 여백·변경 감지 해시를 단일 원본에서 참조합니다. 포스터를 가로로 늘려 현수막을 만들지 않습니다.
-- **현장 인쇄물 생성 및 사전검증(`scripts/make_signage.py`, `scripts/signage_preflight.py`)**:
-  ```sh
-  python3 scripts/make_signage.py sites/example-2027 --out dist/example-2027-onsite-signage
-  ```
-  실측·업체 규격·복도 화살표 방향·4종 승인이 미완료인 동안에는 `PROOF`(교정본 · 발주 금지)와 가상 설치/가림 모형만 생성하고 `PRODUCTION` 발주 원고를 잠급니다. 공개 GitHub Pages 배포 폴더(`--deploy`)에는 내부 교정본과 인쇄 원본을 넣지 않습니다.
-- **6초 홍보용 모션 포스터(`scripts/make_motion_poster.py`)**:
-  ```sh
-  python3 scripts/make_motion_poster.py sites/example-2027 --out dist/example-2027-motion --lang ko --photo-mode typographic
-  ```
-  `1080×1350` 24fps 무음 MP4(144프레임)와 `600×750` 이메일용 3MB 이내 1회 재생(마지막 프레임 정지) GIF를 동일 조판 좌표에서 생성합니다.
+- **어두운 목판화 장서 체제 (`woodblock-plate` + `overlay-book` + `narrative-parts`)**:
+  - 좌측 약 30%의 짙은 남색 여백에 한글 명조 제목의 받침과 숫자를 정밀 조판하며, 제목 폭이 더 필요하면 이미지를 늘이지 않고 별도의 동일 색 지면을 연결한다. 메뉴나 글자가 얼굴·양손·악기·상모 선을 가리지 않게 한다.
+  - 표지 리본 끝의 사각 분해 모티프를 본문 프로그램의 사각 인장 부 번호(`제1부`, `제2부`)로 연결하고, 본문은 한지 미색 위 짙은 먹색 활자와 넉넉한 행간(`1.76+`)으로 발표(`발표`)와 토론(`토론` 이중 먹선 들여쓰기)의 위계를 분명히 나눈다.
+- **지평선 세밀화·기술 3기준선 체제 (`horizon-plate` + `technical-index` + `title-axis-schedule`)**:
+  - 좌상단 굵은 고딕 제목이 궤도선이나 피사체와 닿지 않도록 안전 구역을 계산하고 좁아지는 화면에서는 상단 독립 지면으로 재배치한다.
+  - 본문 프로그램은 넓은 화면에서 **시간 → 강연명 → 연사** 세 수직 기준선을 먼저 잡고, 표지의 주홍색 원호는 세션 번호(`01`~`04`)의 작은 강조에만 절제해 이어 간다.
+- **수학 학술지 브로드시트 체제 (`math-broadsheet` + `broadsheet-double` + `multiday-monograph`)**:
+  - 학술지 복선 마스트헤드 아래 본제목을 하나의 큰 명조 문장으로 두고 연도를 우측 같은 기준선의 작은 활자로 조판한다.
+  - 수학적 외접 관계가 검산된 포드 원 동판화 도판(모바일은 중앙 핵심 접점 전용 `viewBox` 분리)의 수평 기준선을 일정·장소 요약 바로 연장하며, 타 행사의 인물·위성 원화를 절대 재사용하지 않는다.
 
-## v4.2 실사진 없는 학회 주제 일러스트 및 맞춤형 세션 픽토그램
+## 3. 모바일·인쇄·현수막 교정 및 실행 명령
 
-- `python3 scripts/topic_illustration.py sites/example-2027 --mode build`
-  학회 제목·개최 취지·세션/부 제목·발표 초록의 핵심 사물과 관계를 분석해(연사 이름·소속 제외) 문자·숫자·가짜 좌표가 없는 순수 편집 가능 SVG 대표 도판(`assets/illustrations/hero-topic.svg`), 흑백 2구도 구조 비교 스케치(`sketch-bw-compositions.svg`), 세션 ID 귀속 `24×24`(+ `16px` 뭉침 방지 전용판) 픽토그램을 비용 없이(`$0.00`) 생성합니다.
-- 4가지 시각 제작 방식(`auto`, `photo`, `illustration`, `typographic`), 단일 그림 교체(`--mode replace`), 단일 그림 재생성(`--mode regenerate-one`), 직전 승인본 복원(`--mode restore`), 선택형 API 비과금 사전 점검(`--mode api-preview`)을 지원합니다.
+- **모바일 보호 영역**: 가로 원화를 무조건 가운데 자르지 않는다. 제목·날짜·장소와 실제 작동하는 프로그램 링크를 먼저 읽게 한 뒤, 위성의 왼쪽 태양전지판 날개나 연희자의 양손·악기가 온전히 보존된 모바일 파생본으로 이어지게 한다.
+- **한글·로고 분리 및 현수막 해상도 검증**: 래스터 그림 안에 한글이나 로고를 생성하지 않는다. 현수막 확대 시 실제 크롭 화소와 인쇄소 요구 해상도(`75~100 PPI`)를 비교(`python3 scripts/artwork_lifecycle.py sites/<slug> --mode banner-dpi`)하고, 부족하면 래스터 확대를 차단해 대표 선과 색면만 벡터로 다시 조판한다.
 
+```bash
+python3 scripts/artwork_lifecycle.py sites/my-conf-2027 --mode brief
+python3 scripts/artwork_lifecycle.py sites/my-conf-2027 --mode status
+python3 scripts/validate.py sites/my-conf-2027/conference.json
+python3 scripts/build.py sites/my-conf-2027 --deploy dist/my-conf-2027
+python3 scripts/make_poster.py sites/my-conf-2027 --layout editorial --size A2 --lang both
+python3 scripts/make_signage.py sites/my-conf-2027 --out dist/my-conf-2027-onsite-signage
+```
+
+## 4. 완료 보고 및 승인 분리 원칙
+
+- 동일 입력 데이터 사본을 적용한 구판·신판 실제 참가자 화면을 `1440×900`, `390×844`(+ `320px`, `200%` 확대)에서 첫 장과 프로그램 시작부 세트로 캡처해 비교한다.
+- 원화 `100%` 확대, 제목 포함 축소 화면, 모바일 크롭을 나란히 대조해 손·물체 연결·가짜 글자/눈금·글자 충돌의 화면 위치와 전후 수정 내역을 기록한다.
+- 외부 독립 검토자가 없으면 **자체 검토**임을 명시하고, 자체 검사를 통과하더라도 사용자가 승인하기 전까지 **사용자 디자인 승인 상태는 `대기`**로 기록한다.

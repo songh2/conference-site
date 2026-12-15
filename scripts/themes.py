@@ -29,7 +29,7 @@ def load_presets():
     if not THEME_DIR.is_dir():
         return out
     for p in sorted(THEME_DIR.glob("*.json")):
-        if p.name.startswith("_"):
+        if p.name.startswith(("_", ".")):
             continue
         try:
             d = json.loads(p.read_text(encoding="utf-8"))

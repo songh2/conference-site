@@ -37,7 +37,8 @@ import web_design as WD  # noqa: E402
 import preflight as PF  # noqa: E402
 import scene_engine as SE  # noqa: E402
 import photo_pipeline as PP
-import topic_illustration as TI  # noqa: E402
+import topic_illustration as TI
+import artwork_lifecycle as AL  # noqa: E402
 import editorial_engine as EE  # noqa: E402
 import make_motion_poster as MMP  # noqa: E402
 import signage_preflight as SP  # noqa: E402
@@ -625,3 +626,20 @@ def shared_identity_info(data_json):
     """공통 디자인 정체성 레코드(해시·모티프·서체·색상·로고·사진 공개 경계)를 반환한다."""
     raw = _loads(data_json)
     return json.dumps(EE.resolve_shared_identity(raw), ensure_ascii=False)
+
+
+def artwork_lifecycle_status(data_json):
+    """v4.3 행사별 4종 대표 그림 방식·5단계 상태 기계·6요소 2방향 브리프·사용자 승인 분리 상태를 반환한다."""
+    raw = _loads(data_json)
+    st = AL.resolve_artwork_state(raw, site_dir=None)
+    out = {k: v for k, v in st.items() if not k.startswith("math_svg_")}
+    out["schedule_independent_fingerprint"] = AL.compute_schedule_independent_fingerprint(raw)
+    out["banner_6000x900_dpi_audit"] = AL.audit_banner_raster_dpi(raw.get("artwork_manifest"), 6000.0, 900.0)
+    return json.dumps(out, ensure_ascii=False)
+
+
+def artwork_set_lifecycle_state(data_json, lifecycle_state, note=""):
+    """v4.3 운영자의 원화 상태 선택을 기록한다(자체 검사만으로는 사용자 디자인 승인을 확정하지 않음)."""
+    raw = _loads(data_json)
+    AL.record_operator_artwork_decision(raw, str(lifecycle_state or "candidate"), operator_note=str(note or ""), approve_design=False)
+    return json.dumps({"updated_data": raw, "artwork_manifest": raw.get("artwork_manifest")}, ensure_ascii=False)

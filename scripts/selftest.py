@@ -2083,23 +2083,21 @@ def selftest_v3_editorial():
         )
 
         # 17. conference-site 4.2: 실사진 없는 주제 일러스트 · 세션 ID 픽토그램 · 해시 고정 · 살균 · 제4학회 재사용성
-        print("17. conference-site 4.2 (실사진 없는 주제 일러스트·세션 픽토그램·순서교환/영문전환·해시고정·오류복구·재사용성 7종)")
+        print("17. conference-site 4.2/4.3 연동 (세션 픽토그램 분리·순서교환/영문전환·해시고정·외부 SVG 살균·복원·배너 모티프)")
         import topic_illustration as TI
+        import artwork_lifecycle as AL
 
         d_space = {
-            "slug": "test-space-v42",
+            "slug": "test-space-v43",
             "lang_default": "ko",
             "web_style": "editorial",
-            "editorial_design": {"visual_mode": "illustration", "composition": "illustrated-plate", "session_pictograms": True},
-            "motion": {"version": 1, "mode": "auto"},
-            "title": {
-                "ko": "우주 환경의 과학적 활용과 미래 융합 산업의 기회",
-                "en": "Scientific Utilization of the Space Environment and Opportunities for Future Convergence Industries",
-            },
+            "editorial_design": {"visual_mode": "illustration", "session_pictograms": True},
+            "title": {"ko": "우주 환경의 과학적 활용과 미래 융합 산업의 기회", "en": "Scientific Utilization of the Space Environment"},
+            "about": {"ko": "미세중력과 궤도 관측 위성을 활용한 융합 워크숍", "en": "Microgravity and orbital observation workshop"},
             "dates": {"start": "2027-05-14", "end": "2027-05-14"},
             "venue": {"name": {"ko": "과학기술회관", "en": "Science Center"}, "room": {"ko": "대회의실", "en": "Main Hall"}},
             "host": {"ko": "우주환경연구단", "en": "Space Initiative"},
-            "hero": {"image": "assets/brochure-b02.jpg"},  # 사진 경로가 있어도 illustration 모드에서는 무시되어야 함!
+            "hero": {"image": "assets/brochure-b02.jpg"},
             "registration": {"status": "open", "mode": "embedded", "timezone": "Asia/Seoul"},
             "speakers": [
                 {"id": "sp1", "name": {"ko": "강하늘", "en": "Haneul Kang"}, "affiliation": {"ko": "농업연구소", "en": "Agri Lab"}, "title": {"ko": "미세중력 작물 생장", "en": "Microgravity Crop Growth"}},
@@ -2122,7 +2120,7 @@ def selftest_v3_editorial():
             }],
         }
         d_folk = {
-            "slug": "test-folk-v42",
+            "slug": "test-folk-v43",
             "lang_default": "ko",
             "web_style": "editorial",
             "editorial_design": {"visual_mode": "illustration"},
@@ -2137,34 +2135,35 @@ def selftest_v3_editorial():
                     {"time": "09:30–10:00", "kind": "opening", "title": {"ko": "개회사", "en": "Opening"}},
                     {"time": "10:00–12:00", "kind": "part", "session_id": "p1", "title": {"ko": "AI 민속의 이해", "en": "Understanding AI Folklore"}, "note": {"ko": "구술 음성과 기록지", "en": "Oral recording"}},
                     {"time": "10:00–10:40", "kind": "talk", "title": {"ko": "구술 민요 채록 전사", "en": "Oral Song Transcription"}},
+                    {"time": "11:20–12:00", "kind": "discussion", "title": {"ko": "제1부 지정토론", "en": "Part 1 Discussion"}},
                     {"time": "13:30–15:30", "kind": "part", "session_id": "p2", "title": {"ko": "AI 시대 민속변화와 이해", "en": "Transformation of Folk Culture in the AI Era"}, "note": {"ko": "상모 리본 움직임의 변주", "en": "Ribbon variation"}},
                 ],
             }],
         }
 
-        # (4.2 ⑤-1) 사진 폴더와 API 키 없이 시작: 서로 다른 순수 벡터 대표 그림, 빈 상자·대학 사진·원격 이미지 0건
+        # (4.3 철회 반영 1) 승인 원화·외부 모델 없을 때 인물/우주를 단순 SVG 도형으로 대체하지 않고 활자 대안(monograph-ledger) + 원화 미확보로 전환
         ws_sp = TI.ensure_illustration_workspace(d_space, site_dir=None, write_files=False)
         ws_fk = TI.ensure_illustration_workspace(d_folk, site_dir=None, write_files=False)
         d_space["_illustration_ledger"] = ws_sp["ledger"]
         d_folk["_illustration_ledger"] = ws_fk["ledger"]
         html_sp = EE.build_editorial_web_html(d_space)
         html_fk = EE.build_editorial_web_html(d_folk)
+        st_sp_missing = AL.resolve_artwork_state(d_space)
         ok(
-            ws_sp["analysis"]["grammar"] == "orbital-limb-horizon"
-            and ws_fk["analysis"]["grammar"] == "performance-ribbon-notation"
-            and ws_sp["svgs"]["hero"] != ws_fk["svgs"]["hero"]
+            ws_sp["svgs"]["hero"] == ""
+            and ws_fk["svgs"]["hero"] == ""
+            and st_sp_missing["lifecycle_state"] == "missing"
+            and st_sp_missing["hero_artwork_complete"] is False
+            and 'data-editorial-composition="monograph-ledger"' in html_sp
             and "brochure-b02.jpg" not in html_sp
-            and "<image" not in ws_sp["svgs"]["hero"]
-            and "<image" not in ws_fk["svgs"]["hero"]
             and not re.search(r'<img[^>]+src="https?://', html_sp + html_fk),
-            "4.2 ⑤-1 사진 폴더·API 키 없이 시작: 두 사례에 서로 다른 순수 벡터 대표 그림 생성 및 대학 사진·비트맵 위장·원격 이미지 0건",
+            "4.3 철회 반영: 승인 원화 미확보 시 인물·우주 단순 SVG 대표 도판 생성을 폐기하고 완성형 활자 표지 + '원화 미확보' 상태로 정직하게 전환",
         )
 
         # (4.2 ⑤-2) 우주 사례에서 세션 위치 교환 및 영문 전환 -> 새싹·심장·칩·위성 원래 주제 유지, 개회식·휴식·식사 그림 0건
         d_swapped = copy.deepcopy(d_space)
         d_swapped["lang_default"] = "en"
         its = d_swapped["program"][0]["items"]
-        # s-agri(idx 1)와 s-semi(idx 7) 위치 교환
         its[1], its[7] = its[7], its[1]
         html_swapped = EE.build_editorial_web_html(d_swapped)
         m_hdrs = re.findall(r'data-session-id="([^"]+)"[^>]*>.*?data-motif="([^"]+)"', html_swapped, flags=re.S)
@@ -2177,10 +2176,10 @@ def selftest_v3_editorial():
             and hdr_dict.get("s-util") == "downlink-satellite"
             and len(talk_or_break_pictos) == 0
             and "Space Semiconductors, Radiation &amp; Nuclear Power" in html_swapped,
-            "4.2 ⑤-2 세션 위치 교환 및 영문 전환: 새싹·심장·칩·위성이 원래 세션 ID에 정확히 유지되고 개회식·휴식·식사에는 픽토그램 0건",
+            "세션 위치 교환 및 영문 전환: 새싹·심장·칩·위성이 원래 세션 ID에 정확히 유지되고 개회식·휴식·식사에는 픽토그램 0건",
         )
 
-        # (4.2 ⑤-3) 연사명 또는 시간 한 곳 수정 -> 글자만 갱신되고 고정된 대표 그림과 픽토그램 해시는 100% 불변 + 단일 교체·살균·복원
+        # (4.2 ⑤-3) 연사명 또는 시간 한 곳 수정 -> 픽토그램 해시 100% 불변 + 외부 SVG 살균 및 단일 아이콘 교체·복원
         orig_hashes = {k: v["sha256"] for k, v in d_space["_illustration_ledger"]["assets"].items()}
         d_edited = copy.deepcopy(d_space)
         d_edited["speakers"][0]["name"] = {"ko": "강우주(수정됨)", "en": "Woojoo Kang"}
@@ -2189,20 +2188,19 @@ def selftest_v3_editorial():
         edited_hashes = {k: v["sha256"] for k, v in ws_edited["ledger"]["assets"].items()}
         html_edited = EE.build_editorial_web_html(d_edited)
 
-        # 외부 SVG 살균 및 비트맵 위장 거부 + 단일 교체 후 직전 승인본 복원 검증
         bitmap_rejected = False
         try:
             TI.sanitize_external_svg('<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/png;base64,AAAA"/></svg>')
         except ValueError:
             bitmap_rejected = True
-        dirty_svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 560" onload="alert(1)"><script>evil()</script><circle cx="640" cy="280" r="90" fill="#C98A12"/></svg>'
+        dirty_svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" onload="alert(1)"><script>evil()</script><circle cx="12" cy="12" r="8" fill="#D9481E"/></svg>'
         d_rep = copy.deepcopy(d_space)
-        rep_res = TI.replace_illustration_with_external_svg(d_rep, "hero", dirty_svg)
+        rep_res = TI.replace_illustration_with_external_svg(d_rep, "session:s-agri", dirty_svg)
         other_picto_unchanged = all(
             d_rep["_illustration_ledger"]["assets"][k]["sha256"] == v
-            for k, v in orig_hashes.items() if k != "hero"
+            for k, v in orig_hashes.items() if k != "session:s-agri"
         )
-        rest_res = TI.restore_previous_illustration(d_rep, "hero")
+        rest_res = TI.restore_previous_illustration(d_rep, "session:s-agri")
         ok(
             orig_hashes == edited_hashes
             and "강우주(수정됨)" in html_edited and "10:00–10:45" in html_edited
@@ -2210,94 +2208,171 @@ def selftest_v3_editorial():
             and "tag:script" in rep_res["removed_unsafe_nodes"]
             and "attr:onload" in rep_res["removed_unsafe_nodes"]
             and other_picto_unchanged
-            and rest_res["restored_sha256"] == orig_hashes["hero"],
-            "4.2 ⑤-3 연사명·시각 수정 시 전체 SVG 해시 100% 불변 + 외부 SVG 스크립트 살균·비트맵 위장 차단 + 단일 교체 및 승인본 복원 통과",
+            and rest_res["restored_sha256"] == orig_hashes["session:s-agri"],
+            "연사명·시각 수정 시 세션 아이콘 해시 100% 불변 + 외부 SVG 스크립트 살균·비트맵 위장 차단 + 단일 교체 및 승인본 복원 통과",
         )
 
-        # (4.2 ⑤-4) 생성 경로 오류 또는 디스크 이미지 삭제 -> 승인본 보존 복구 및 미보유 시 정지 활자 대안으로 일정 정상 표시
-        err_site = tmp / "v42_err_recovery"
+        # (4.2 ⑤-4) 세션 아이콘 디스크 파일 삭제 시 백업본 자동 복구
+        err_site = tmp / "v43_err_recovery"
         err_site.mkdir(parents=True, exist_ok=True)
         ws_disk = TI.ensure_illustration_workspace(d_space, site_dir=err_site, write_files=True)
         d_disk = copy.deepcopy(d_space)
         d_disk["_illustration_ledger"] = ws_disk["ledger"]
-        hero_file = err_site / "assets" / "illustrations" / "hero-topic.svg"
-        hero_file.unlink()  # 작업 파일 강제 삭제!
+        picto_file = err_site / "assets" / "illustrations" / "picto-s-agri-24.svg"
+        picto_file.unlink()
         ws_recov = TI.ensure_illustration_workspace(d_disk, site_dir=err_site, write_files=True)
-
-        d_no_backup = copy.deepcopy(d_space)
-        d_no_backup.pop("_illustration_ledger", None)
-        d_no_backup["_simulate_illustration_error"] = ["hero"]
-        plan_no_backup = EE.resolve_editorial_plan(d_no_backup)
-        html_no_backup = EE.build_editorial_web_html(d_no_backup)
         ok(
-            "hero" in ws_recov["recovered_keys"]
-            and hero_file.is_file()
-            and TI.sha256_text(hero_file.read_text(encoding="utf-8")) == orig_hashes["hero"]
-            and plan_no_backup["composition"] == "monograph-ledger"
-            and "우주농업·식품" in html_no_backup
-            and len(plan_no_backup["illustration_warnings"]) >= 1,
-            "4.2 ⑤-4 이미지 삭제·생성 오류 시: 기존 승인 백업본 무손실 자동 복구 및 무백업 시 정지 활자 대안으로 일정 유지·누락 보고",
+            "session:s-agri" in ws_recov["recovered_keys"]
+            and picto_file.is_file()
+            and (err_site / "assets" / "icons" / "picto-s-agri-24.svg").is_file()
+            and TI.sha256_text(picto_file.read_text(encoding="utf-8")) == orig_hashes["session:s-agri"],
+            "세션 아이콘 경로 분리(assets/icons/) 및 작업 파일 삭제 시 기존 승인 백업본 무손실 자동 복구 통과",
         )
 
-        # (4.2 ⑤-5 & 6) 영문 긴 제목 A2·무대 6000×900mm 현수막 모티프 계승(민속 인물 미반복) + 스크립트/모션 끄기 정적 즉시 표시
+        # (4.2 ⑤-5 & 6) 무대 6000×900mm 현수막 모티프 계승(민속 인물 미반복) + 모션 끄기 즉시 정적 표시
         d_folk_en = copy.deepcopy(d_folk)
         d_folk_en["lang_default"] = "en"
         d_folk_en["title"]["en"] = "International Symposium on Intangible Folk Performance, Oral Heritage, and Computational Archiving in the Era of Artificial Intelligence"
         d_folk_en["motion"] = {"version": 1, "mode": "off", "fallback": "static"}
         web_folk_off = EE.build_editorial_web_html(d_folk_en)
-        poster_folk_en = EE.build_editorial_poster_html(d_folk_en, size="A2", lang="en")
         lr_folk_stage = MS.layout_signage_item(d_folk_en, {"id": "stage-folk", "role": "stage", "sizeMm": [6000, 900]})
         svg_folk_stage = MS.render_signage_svg(lr_folk_stage, mode="PROOF")
         ok(
             'data-motion-active="0"' in web_folk_off
-            and 'data-vector-original="true"' in web_folk_off
             and "Understanding AI Folklore" in web_folk_off
-            and 'data-poster-variant="illustrated"' in poster_folk_en
             and 'class="motif-folklore-ribbon-extracted"' in svg_folk_stage
             and 'data-human-figure="omitted"' in svg_folk_stage
             and "textLength=" not in svg_folk_stage,
-            "4.2 ⑤-5 & 6 장문 영문 제목 웹·A2·6000×900 무대 현수막(인물 생략·리본 선과 면 계승) 및 모션 끄기 즉시 정적 표시 통과",
+            "장문 영문 제목 웹·6000×900 무대 현수막(인물 생략·대표 선과 색면만 재조판) 및 모션 끄기 즉시 정적 표시 통과",
         )
 
-        # (4.2 ⑤-7) 학회명·파일명 의존 분기 없는 제4의 미공개 행사 재사용 시험 + 선택형 API 개인정보 제거 확인 + 매뉴얼 13장 검증
-        d_unseen = {
-            "slug": "polar-ocean-carbon-2028",
+        # 18. conference-site 4.3: 4종 대표 원화 방식·5단계 상태·6요소 2방향 브리프·3종 비획일 편집 체제·현수막 DPI 대조·승인 분리 검증
+        print("18. conference-site 4.3 (원화 생애주기·6요소 2방향 브리프·3종 비획일 편집 체제·제목 교환 차별성·현수막 DPI·시간 변경 보호)")
+        d_ntc = {
+            "slug": "test-ntc-v43",
             "lang_default": "ko",
             "web_style": "editorial",
-            "editorial_design": {"visual_mode": "auto"},
-            "title": {"ko": "극지 해양 탄소순환과 기후 모델링 학술대회", "en": "Symposium on Polar Ocean Carbon Cycling and Climate Modeling"},
-            "about": {"ko": "남극 순환 해류의 수층 탄소 플럭스와 분광 관측 모델링을 통합 논의한다.", "en": "Ocean carbon flux and spectroscopy modeling."},
-            "dates": {"start": "2028-04-20", "end": "2028-04-21"},
-            "venue": {"name": {"ko": "부산 해양과학관", "en": "Busan Marine Science Hall"}},
-            "registration": {"status": "open", "mode": "embedded", "timezone": "Asia/Seoul"},
-            "speakers": [{"id": "s-secret", "name": {"ko": "비공개검증연사명", "en": "SecretSpeakerName"}, "affiliation": {"ko": "극지해양원", "en": "Polar Inst"}, "title": {"ko": "심층 해류 탄소 수송", "en": "Deep Current Carbon"}}],
-            "program": [{
-                "date": "2028-04-20",
-                "items": [
-                    {"time": "10:00–11:30", "kind": "session", "session_id": "u-s1", "title": {"ko": "해류 층위와 탄소 플럭스 관측", "en": "Ocean Strata & Carbon Flux"}},
-                    {"time": "10:00–10:45", "kind": "talk", "session_id": "u-s1", "speaker_id": "s-secret", "title": {"ko": "강연", "en": "Talk"}},
-                    {"time": "13:30–15:00", "kind": "session", "session_id": "u-s2", "title": {"ko": "대기 분광 계측과 기후 시뮬레이션", "en": "Spectroscopy & Climate Simulation"}},
-                ],
-            }],
+            "editorial_design": {"artwork_mode": "approved_original"},
+            "title": {"ko": "정기 정수론 학회 2027", "en": "Annual Number Theory Conference 2027"},
+            "about": {"ko": "기약분수, 보형형식과 갈루아 표현을 논의하는 학술대회", "en": "Number theory conference"},
+            "dates": {"start": "2027-02-10", "end": "2027-02-12"},
+            "venue": {"name": {"ko": "서울대학교", "en": "SNU"}, "room": {"ko": "129동 101호", "en": "Bldg 129 Rm 101"}},
+            "registration": {"status": "open", "url": "https://example.org/reg", "timezone": "Asia/Seoul"},
+            "speakers": [{"id": "s-math", "name": {"ko": "비공개수학연사", "en": "SecretMath"}, "affiliation": {"ko": "수리과학부", "en": "Math Dept"}, "title": {"ko": "모듈러 곡선의 유리점", "en": "Rational Points"}}],
+            "program": [
+                {"date": "2027-02-10", "label": {"ko": "2월 10일(수) 사전행사", "en": "Feb 10 Pre-event"}, "items": [{"time": "15:00–15:40", "kind": "talk", "speaker_id": "s-math", "title": {"ko": "강연", "en": "Talk"}}]},
+                {"date": "2027-02-11", "label": {"ko": "2월 11일(목) 본행사", "en": "Feb 11 Main"}, "items": [{"time": "13:00–13:50", "kind": "talk", "speaker_id": "s-math", "title": {"ko": "강연", "en": "Talk"}}]},
+            ],
         }
-        ws_unseen = TI.ensure_illustration_workspace(d_unseen, site_dir=None, write_files=False)
-        api_prev = TI.build_optional_api_gate_preview(d_unseen)
-        html_unseen = EE.build_editorial_web_html(d_unseen)
-        poster_unseen = EE.build_editorial_poster_html(d_unseen)
-        manual_v42 = (ROOT / "docs" / "manual-github-pages.md").read_text(encoding="utf-8")
+        brief_fk = AL.extract_artwork_brief(d_folk)
+        brief_sp = AL.extract_artwork_brief(d_space)
+        brief_nt = AL.extract_artwork_brief(d_ntc)
+        req_el_keys = {"core_action", "subject", "tool", "space", "material", "light"}
         ok(
-            ws_unseen["visual_mode"]["effective_mode"] == "illustration"
-            and len(ws_unseen["analysis"]["sessions"]) == 2
-            and ws_unseen["analysis"]["sessions"][0]["motif_id"] != ws_unseen["analysis"]["sessions"][1]["motif_id"]
-            and "비공개검증연사명" not in api_prev["outgoing_payload_preview"]["prompt_ko"]
-            and "극지해양원" not in api_prev["outgoing_payload_preview"]["prompt_ko"]
-            and (not api_prev["enabled_by_default"])
-            and 'data-editorial-composition="illustrated-plate"' in html_unseen
-            and 'data-poster-variant="illustrated"' in poster_unseen
-            and all(k in manual_v42 for k in ("13-1. 사진 없이 시작하기", "13-2. 그림 한 개만 교체하기", "13-3. 승인본 복원하기", "13-4. 비용 없이 재출력하기")),
-            "4.2 ⑤-7 제4 미공개 학회(해양·기후) 재사용 전 과정 재현 + API 미리보기 연사 개인정보 0건 + 매뉴얼 13장(4대 절차) 포함 확인",
+            set(brief_fk["elements"].keys()) == req_el_keys
+            and len(brief_fk["directions"]) == 2
+            and len(brief_sp["directions"]) == 2
+            and len(brief_nt["directions"]) == 2
+            and "비공개수학연사" not in json.dumps(brief_nt, ensure_ascii=False)
+            and "강하늘" not in json.dumps(brief_sp, ensure_ascii=False),
+            "4.3 4-2절 새 그림 브리프: 핵심 동작·대상·도구·공간·재질·빛 6요소 및 서로 다른 두 방향 추출 + 연사 개인정보 0건",
         )
 
+        # 가상의 승인 래스터 파생본 2종(어두운 남색 지면 / 밝은 미색 지면)과 정수론 수학 도판으로 3종 비획일 편집 체제 및 제목 교환 시험
+        site_fk = tmp / "site_v43_folk"
+        site_sp = tmp / "site_v43_space"
+        for s_p in (site_fk, site_sp):
+            (s_p / "assets" / "artwork").mkdir(parents=True, exist_ok=True)
+            min_webp = b"RIFF\x24\x00\x00\x00WEBPVP8 \x18\x00\x00\x00\x30\x01\x00\x9d\x01\x2a\x10\x00\x08\x00\x3e\x31\x40\x25\xa4\x00\x03\x70\x00\xfe\xfb\x94\x00\x00"
+            for fn in ("hero-1600w.webp", "hero-1280w.webp", "hero-800w.webp", "hero-mobile-960w.webp"):
+                (s_p / "assets" / "artwork" / fn).write_bytes(min_webp)
+
+        d_fk_live = copy.deepcopy(d_folk)
+        d_fk_live["_site_dir"] = str(site_fk)
+        d_fk_live["artwork_manifest"] = {
+            "artwork_mode": "approved_original",
+            "lifecycle_state": "media_verified",
+            "design_approval_status": "pending",
+            "kind": "raster_editorial",
+            "ground_hex": "#091539",
+            "source_width_px": 1774,
+            "source_height_px": 887,
+            "web_desktop_src": "assets/artwork/hero-1600w.webp",
+            "web_srcset": "assets/artwork/hero-800w.webp 800w, assets/artwork/hero-1280w.webp 1280w, assets/artwork/hero-1600w.webp 1600w",
+            "web_mobile_src": "assets/artwork/hero-mobile-960w.webp",
+        }
+        d_sp_live = copy.deepcopy(d_space)
+        d_sp_live["_site_dir"] = str(site_sp)
+        d_sp_live["artwork_manifest"] = {
+            "artwork_mode": "approved_original",
+            "lifecycle_state": "media_verified",
+            "design_approval_status": "pending",
+            "kind": "raster_editorial",
+            "ground_hex": "#FFE9C6",
+            "source_width_px": 1774,
+            "source_height_px": 887,
+            "web_desktop_src": "assets/artwork/hero-1600w.webp",
+            "web_srcset": "assets/artwork/hero-800w.webp 800w, assets/artwork/hero-1280w.webp 1280w, assets/artwork/hero-1600w.webp 1600w",
+            "web_mobile_src": "assets/artwork/hero-mobile-960w.webp",
+        }
+
+        h_fk_live = EE.build_editorial_web_html(d_fk_live)
+        h_sp_live = EE.build_editorial_web_html(d_sp_live)
+        h_nt_live = EE.build_editorial_web_html(d_ntc)
+
+        # 제목을 서로 교환한 뒤에도 세 행사의 표지·상단바·본문 시간표 DOM 구조가 서로 완전히 다른지 검증
+        d_fk_swapped_title = copy.deepcopy(d_fk_live)
+        d_fk_swapped_title["title"] = copy.deepcopy(d_sp_live["title"])
+        d_sp_swapped_title = copy.deepcopy(d_sp_live)
+        d_sp_swapped_title["title"] = copy.deepcopy(d_fk_live["title"])
+        p_fk_sw = EE.resolve_editorial_plan(d_fk_swapped_title)
+        p_sp_sw = EE.resolve_editorial_plan(d_sp_swapped_title)
+        p_nt = EE.resolve_editorial_plan(d_ntc)
+
+        # 우주 워크숍: 시간(ed-col-time) -> 강연명(ed-col-topic) -> 연사(ed-col-who) 순서 확인
+        sp_row_pos = (
+            h_sp_live.split("<main", 1)[1].index("ed-col-time") < h_sp_live.split("<main", 1)[1].index("ed-col-topic") < h_sp_live.split("<main", 1)[1].index("ed-col-who")
+        )
+        # 민속문화: 상모 사각 브리지(ed-wb-square-bridge) + 사각 인장 부 번호(is-woodblock-seal) + 발표(is-role-presentation) vs 토론(is-role-discussion) 위계 분리
+        fk_body_diff = (
+            "ed-wb-square-bridge" in h_fk_live
+            and "is-woodblock-seal" in h_fk_live
+            and "is-role-presentation" in h_fk_live
+            and "is-role-discussion" in h_fk_live
+        )
+        # 정수론: 검증 포드 원 동판화 데스크톱/모바일 분리 viewBox + 연희자/위성 그림 미재사용
+        nt_math_ok = (
+            "is-desktop-plate" in h_nt_live
+            and "is-mobile-plate" in h_nt_live
+            and "assets/artwork/hero-1600w.webp" not in h_nt_live
+        )
+        ok(
+            len({p_fk_sw["composition"], p_sp_sw["composition"], p_nt["composition"]}) == 3
+            and len({p_fk_sw["masthead_style"], p_sp_sw["masthead_style"], p_nt["masthead_style"]}) == 3
+            and len({p_fk_sw["body_mode"], p_sp_sw["body_mode"], p_nt["body_mode"]}) == 3
+            and len({p_fk_sw["paper_tone"], p_sp_sw["paper_tone"], p_nt["paper_tone"]}) == 3
+            and sp_row_pos and fk_body_diff and nt_math_ok,
+            "4.3 3절·5절 비획일성 검증: 제목 교환 후에도 3개 학회의 표지·메뉴·지면·본문 시간표(발표/토론 위계 vs 시간·강연명·연사 3기준선 vs 수학 브로드시트)가 모두 독립 유지됨",
+        )
+
+        # 시간 1건 변경 시 지문 불변 + 원화 누락 시 활자 중심 안전 폴백 + 6000×900 현수막 DPI 미달 검출 + 사용자 디자인 승인 'pending'(대기) 분리
+        fp_before = AL.compute_schedule_independent_fingerprint(d_sp_live)
+        d_sp_time_edit = copy.deepcopy(d_sp_live)
+        d_sp_time_edit["program"][0]["items"][2]["time"] = "10:05–10:50"
+        fp_after = AL.compute_schedule_independent_fingerprint(d_sp_time_edit)
+
+        (site_sp / "assets" / "artwork" / "hero-1600w.webp").unlink()
+        p_sp_missing = EE.resolve_editorial_plan(d_sp_live)
+        dpi_banner = AL.audit_banner_raster_dpi(d_fk_live["artwork_manifest"], 6000.0, 900.0, vendor_min_ppi=75.0)
+        ok(
+            fp_before == fp_after
+            and p_sp_missing["composition"] == "monograph-ledger"
+            and p_sp_missing["artwork_state"]["lifecycle_state"] == "missing"
+            and dpi_banner["sufficient_for_raster_print"] is False
+            and dpi_banner["action"] == "retypeset_vector_planes"
+            and d_fk_live["artwork_manifest"]["design_approval_status"] == "pending",
+            f"4.3 5절 회귀: 일정 시각 변경 시 구도 지문 100% 불변 · 원화 누락 시 활자 표지 안전 폴백 · 6000mm 현수막 {dpi_banner['effective_ppi']} PPI 미달 시 선·색면 재조판 · 디자인 승인 '대기' 분리 확인",
+        )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

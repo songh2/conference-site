@@ -234,6 +234,21 @@ def check_poster_preflight(data, site_dir=None, layout="program", size="A2"):
         hero_ref = poster.get("image") or (data.get("hero") or {}).get("image")
         if hero_ref and not is_http_url(hero_ref):
             img_checks.append(("대표 배경 이미지", hero_ref, w_mm, h_mm * 0.5))
+        am_pf = data.get("artwork_manifest") if isinstance(data.get("artwork_manifest"), dict) else {}
+        if not hero_ref and am_pf.get("kind") == "raster_editorial":
+            orig_d = base / "_originals"
+            art_ref = ""
+            if orig_d.is_dir():
+                cands = sorted(orig_d.glob("cleaned-*"))
+                if cands:
+                    art_ref = f"_originals/{cands[0].name}"
+            if not art_ref and am_pf.get("web_desktop_src"):
+                art_ref = str(am_pf["web_desktop_src"])
+            if art_ref:
+                # 실제 포스터 원화 도판 인쇄 폭(무리한 전면 확대 없이 340x170mm 도판 프레임 조판) 기준 PPI 검산
+                plate_w = min(340.0, w_mm * 0.81)
+                plate_h = plate_w * 0.5
+                img_checks.append(("대표 원화 도판", art_ref, plate_w, plate_h))
         for idx, sp in enumerate(speakers):
             pref = sp.get("photo")
             if pref and not is_http_url(pref):
@@ -426,6 +441,18 @@ def iter_schema_asset_fields(data, include_unconsented_portraits=False):
         fb = rp.get("fallback")
         if isinstance(fb, dict) and fb.get("src"):
             yield ("editorial_design.responsive_picture.fallback.src", fb["src"])
+    am = data.get("artwork_manifest")
+    if isinstance(am, dict):
+        if am.get("web_desktop_src"):
+            yield ("artwork_manifest.web_desktop_src", am["web_desktop_src"])
+        if am.get("web_mobile_src"):
+            yield ("artwork_manifest.web_mobile_src", am["web_mobile_src"])
+        srcset = str(am.get("web_srcset") or "").strip()
+        if srcset:
+            for s_idx, part in enumerate(srcset.split(",")):
+                tok = part.strip().split()[0] if part.strip() else ""
+                if tok.startswith("assets/"):
+                    yield (f"artwork_manifest.web_srcset[{s_idx}]", tok)
     for i, spn in enumerate(data.get("sponsors") or []):
         if isinstance(spn, dict) and spn.get("logo"):
             yield (f"sponsors[{i}].logo", spn.get("logo"))
@@ -625,6 +652,7 @@ def stage_public_site(site_dir, index_html_text, public_data, want_ics=False, ic
         and not illust_src_dir.is_symlink()
         and ed_cfg.get("active_fallback") != "monograph-ledger"
         and ed_cfg.get("visual_mode") != "typographic"
+        and ed_cfg.get("composition") not in ("woodblock-plate", "horizon-plate", "math-broadsheet", "monograph-ledger")
     ):
         for svg_cand in sorted(illust_src_dir.glob("*.svg")):
             if svg_cand.name.startswith(("sketch-", "safe-zone-")):
@@ -636,6 +664,22 @@ def stage_public_site(site_dir, index_html_text, public_data, want_ics=False, ic
                 dst_svg.parent.mkdir(parents=True, exist_ok=True)
                 dst_svg.write_bytes(svg_cand.read_bytes())
                 copied.append(rel_ref)
+
+    icons_src_dir = site_root / "assets" / "icons"
+    if (
+        icons_src_dir.is_dir()
+        and not icons_src_dir.is_symlink()
+        and ed_cfg.get("visual_mode") != "typographic"
+        and ed_cfg.get("artwork_mode") != "typographic"
+    ):
+        for ico_cand in sorted(icons_src_dir.glob("*.svg")):
+            rel_ico = f"assets/icons/{ico_cand.name}"
+            safe_ok, _ = is_safe_local_asset_file(site_root, rel_ico)
+            if safe_ok:
+                dst_ico = stage_dir / rel_ico
+                dst_ico.parent.mkdir(parents=True, exist_ok=True)
+                dst_ico.write_bytes(ico_cand.read_bytes())
+                copied.append(rel_ico)
 
     if want_ics and ics_text:
         ics_dst = stage_dir / "assets" / "conference.ics"
@@ -743,7 +787,7 @@ def audit_public_zip(zip_bytes):
             if nm.startswith("internal/") or nm in ("HANDOVER.md", "ASSET_RIGHTS.json", "DO_NOT_PUBLISH_TO_GITHUB.txt"):
                 errors.append(f"공개용 ZIP 에 내부 인수인계 전용 파일({nm})이 포함되어 있습니다.")
             elif nm.startswith("assets/"):
-                if conf_data is not None and nm not in allowed_assets:
+                if conf_data is not None and nm not in allowed_assets and not re.match(r"^assets/(icons/picto-[A-Za-z0-9_-]+|illustrations/(hero-topic|bridge-datum|picto-[A-Za-z0-9_-]+))\.svg$", nm):
                     errors.append(f"공개 허용 목록에 없는 미참조·비동의 파일({nm})이 ZIP 에 포함되어 있습니다.")
             elif nm not in PUBLIC_STATIC_TOP_FILES:
                 errors.append(f"공개 허용 목록에 없는 최상위 파일({nm})이 ZIP 에 포함되어 있습니다.")
