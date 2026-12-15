@@ -256,7 +256,122 @@ export function renderReadinessReturnChip(targetCard, labelText, onRerender) {
   });
 }
 
-export function renderReadinessPanel(hooks) {
+export function renderReadinessPanel(hooks = {}) {
+  const { onRerender = () => {}, toast = () => {} } = hooks;
+  const fc = readinessUiState.factchat;
+  const meta = FACTCHAT_STATUS_META[fc.state] || FACTCHAT_STATUS_META.disconnected;
+  const isLocal = Boolean(fc.serverConnected);
+  const isConnected = isLocal && !['disconnected', 'unverified'].includes(fc.state);
+
+  const outer = h('section', {
+    class: 'compact-factchat-first-bar',
+    id: 'studio-readiness-section',
+    'aria-label': '서울대 FactChat API 키 및 사전 준비 안내',
+  });
+
+  const keyBar = h('div', { class: 'fc-compact-row' });
+  keyBar.appendChild(h('div', { class: 'fc-compact-label-col' }, [
+    h('div', { class: 'fc-compact-title-line' }, [
+      h('b', { text: isLocal ? '서울대 FactChat API 키' : '서울대 FactChat API 키 연결 방법' }),
+      h('span', { class: 'badge ' + (meta.tone || 'warn'), id: 'factchat-status-badge', text: isLocal ? meta.badge : '정적 웹 · 로컬 실행 필요' }),
+    ]),
+    h('div', { class: 'fc-compact-sub', text: 'AI 그림을 만들 때 사용합니다. 사진으로 시작하면 지금 입력하지 않아도 됩니다.' }),
+  ]));
+
+  const rightControls = h('div', { class: 'fc-compact-ctrl-col' });
+  if (!isLocal) {
+    rightControls.appendChild(h('button', {
+      type: 'button',
+      class: 'btn-sm ghost',
+      id: 'btn-static-factchat-guide',
+      text: '로컬 스튜디오 실행 안내 보기',
+      onclick: () => {
+        readinessUiState.expandedCard = readinessUiState.expandedCard === 'factchat' ? '' : 'factchat';
+        onRerender();
+      },
+    }));
+  } else if (!isConnected && !readinessUiState.editingConnectedKey) {
+    const inp = h('input', {
+      type: 'password',
+      id: 'factchat-masked-key-input',
+      class: 'fc-compact-input',
+      autocomplete: 'off',
+      spellcheck: 'false',
+      placeholder: '발급받은 FactChat API 키 붙여넣기',
+      'aria-label': '서울대 FactChat API 키',
+    });
+    const btnConn = h('button', {
+      type: 'button',
+      class: 'btn-sm',
+      id: 'btn-connect-factchat-key',
+      text: fc.busy ? '확인 중…' : '연결',
+      disabled: fc.busy ? 'disabled' : null,
+      onclick: async () => {
+        const rawKey = (inp.value || '').trim();
+        if (!rawKey) {
+          toast('서울대 FactChat API 키를 입력해 주세요.', 'bad');
+          inp.focus();
+          return;
+        }
+        inp.value = '';
+        await connectFactchatKeyToLocalServer(rawKey, { onRerender, toast });
+      },
+    });
+    inp.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); btnConn.click(); }
+    });
+    rightControls.append(inp, btnConn);
+  } else {
+    rightControls.append(
+      h('span', { class: 'fc-connected-summary', text: `${fc.maskedHint || '키 보호 연결됨'}${fc.recommendedModel ? ' · ' + fc.recommendedModel : ''}` }),
+      h('button', {
+        type: 'button',
+        class: 'mini',
+        id: 'btn-disconnect-factchat-key',
+        text: '연결 해제',
+        onclick: async () => {
+          await disconnectFactchatFromLocalServer({ onRerender, toast });
+        },
+      }),
+    );
+  }
+
+  rightControls.appendChild(h('button', {
+    type: 'button',
+    class: 'mini',
+    id: 'btn-factchat-issue-guide',
+    text: '발급 방법',
+    onclick: () => {
+      readinessUiState.expandedCard = readinessUiState.expandedCard === 'factchat' ? '' : 'factchat';
+      onRerender();
+    },
+  }));
+  keyBar.appendChild(rightControls);
+  outer.appendChild(keyBar);
+
+  if (fc.lastMessage) {
+    outer.appendChild(h('div', { class: 'fc-compact-msg', text: fc.lastMessage }));
+  }
+
+  const guideOpen = Boolean(readinessUiState.expandedCard);
+  const fullLegacyPanel = renderLegacyFullReadinessPanel(hooks);
+  if (isLocal && !isConnected) {
+    const dupInp = fullLegacyPanel.querySelector && fullLegacyPanel.querySelector('#factchat-masked-key-input');
+    if (dupInp) dupInp.id = 'factchat-detail-key-input';
+  }
+  outer.appendChild(h('details', {
+    class: 'fc-onboarding-1line',
+    id: 'onboarding-1line-details',
+    open: guideOpen ? 'open' : null,
+    ontoggle: (ev) => { if (!ev.currentTarget.open) readinessUiState.expandedCard = ''; },
+  }, [
+    h('summary', { text: '처음 사용하시나요? 업무용 계정과 API 키 준비 방법' }),
+    h('div', { class: 'fc-onboarding-body' }, [fullLegacyPanel]),
+  ]));
+  return outer;
+}
+
+function renderLegacyFullReadinessPanel(hooks) {
   const { onRerender, onOrgChanged, toast } = hooks;
   const orgState = loadOrgReadiness();
   const fc = readinessUiState.factchat;

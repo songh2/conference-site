@@ -753,7 +753,7 @@ export async function importUserPhotoFile(file) {
   await dbPutOne('items', record, memItems);
   await dbPutOne('thumbs', { id, mime: processed.thumbMime, bytes: processed.thumbBytes }, memThumbs);
   thumbUrlCache.delete(id);
-  fullUrlCache.delete(id);
+  fullUrlCache.delete(id); fastDataUrlCache.delete(id);
 
   const prevPref = await dbGetOne('prefs', id, memPrefs);
   if (!prevPref) {
@@ -762,10 +762,117 @@ export async function importUserPhotoFile(file) {
   return { item: record, lowResWarn };
 }
 
+let publicSamplesManifestCache = null;
+let autoSeedInFlight = null;
+
+export async function fetchPublicSamplesManifest() {
+  if (publicSamplesManifestCache) return publicSamplesManifestCache;
+  try {
+    const r = await fetch('web/samples/manifest.json', { cache: 'no-cache' });
+    if (!r.ok) return [];
+    const j = await r.json();
+    publicSamplesManifestCache = Array.isArray(j && j.items) ? j.items : [];
+    return publicSamplesManifestCache;
+  } catch (e) {
+    return [];
+  }
+}
+
+export async function importPublicRedistributableSamples() {
+  const specs = await fetchPublicSamplesManifest();
+  if (!specs.length) return { ok: false, importedCount: 0 };
+  const existing = await dbGetAll('items', memItems);
+  const existingIds = new Set(existing.map((x) => x.id));
+  let importedCount = 0;
+  for (const sp of specs) {
+    if (existingIds.has(sp.id)) {
+      importedCount++;
+      continue;
+    }
+    try {
+      const r = await fetch(sp.relUrl, { cache: 'force-cache' });
+      if (!r.ok) continue;
+      const bytes = new Uint8Array(await r.arrayBuffer());
+      let thumbBytes = bytes;
+      let thumbMime = 'image/webp';
+      try {
+        const dec = await buildCleanImageAndThumb(bytes, 'image/webp', { maxEdge: 0, thumbWidth: 360 });
+        thumbBytes = dec.thumbBytes || bytes;
+        thumbMime = dec.thumbMime || 'image/webp';
+      } catch (e) { /* headless/non-canvas fallback */ }
+      const record = {
+        id: sp.id,
+        source: 'public_sample_p8',
+        filename: sp.fileName,
+        mime: 'image/webp',
+        width: sp.width || 1600,
+        height: sp.height || 1100,
+        byteLength: bytes.byteLength,
+        sha256: sp.sha256 || (await sha256Hex(bytes)),
+        sceneKo: sp.labelKo,
+        sceneEn: sp.labelEn,
+        preserveNoteKo: `재배포 허용 기본 샘플 (${sp.license} · ${sp.author})`,
+        desktopCrop: [0.0, 0.08, 1.0, 0.92],
+        mobileCrop: [0.08, 0.08, 0.92, 0.92],
+        preserveBox: null,
+        darkUpperSky: Boolean(sp.darkUpperSky),
+        rightsStatus: 'approved',
+        galleryRedistribution: 'public_allowed',
+        license: sp.license || '',
+        licenseUrl: sp.licenseUrl || '',
+        author: sp.author || '',
+        sourceUrl: sp.sourceUrl || '',
+        creditKo: sp.creditKo || `${sp.labelKo} (${sp.license})`,
+        creditEn: sp.creditEn || `${sp.labelEn} (${sp.license})`,
+        importedAt: new Date().toISOString(),
+        bytes,
+      };
+      await dbPutOne('items', record, memItems);
+      await dbPutOne('thumbs', { id: sp.id, mime: thumbMime, bytes: thumbBytes }, memThumbs);
+      const prevPref = await dbGetOne('prefs', sp.id, memPrefs);
+      if (!prevPref) {
+        const baseP = defaultPhotoPrefFor(record);
+        baseP.event_web_approved = true;
+        baseP.credit_ko = record.creditKo;
+        baseP.credit_en = record.creditEn;
+        await dbPutOne('prefs', baseP, memPrefs);
+      }
+      importedCount++;
+    } catch (e) { /* ignore single failure */ }
+  }
+  return { ok: importedCount === 8, importedCount };
+}
+
+// 첫 방문 시 빈 갤러리를 만나지 않도록 로컬 서버 Gallery_B_8.zip 및 재배포 허용 기본 샘플 8장을 자동 준비 (§7.1)
+export async function ensureDefaultSamplesReady(serverInfo = null) {
+  if (autoSeedInFlight) return autoSeedInFlight;
+  autoSeedInFlight = (async () => {
+    try {
+      const srv = serverInfo || (await checkLocalServerGallery());
+      const cur = await listGalleryItemsMeta();
+      const hasB8 = cur.filter((x) => x.source === 'brochure_b8').length === 8;
+      const hasP8 = cur.filter((x) => x.source === 'public_sample_p8').length === 8;
+      if (!hasB8 && srv && srv.connected && srv.localGalleryAvailable) {
+        try { await importFromLocalServerGallery(); } catch (e) { /* fallback to P8 */ }
+      }
+      if (!hasP8) {
+        try { await importPublicRedistributableSamples(); } catch (e) { /* offline fallback */ }
+      }
+    } finally {
+      autoSeedInFlight = null;
+    }
+    return await listGalleryItemsMeta();
+  })();
+  return autoSeedInFlight;
+}
+
 // 첫 화면에서는 바이트 배열을 제외한 가벼운 메타데이터 + 360px 썸네일 URL 만 읽어 온다.
 export async function listGalleryItemsMeta() {
   const all = await dbGetAll('items', memItems);
-  const orderIndex = new Map(BROCHURE_B8_CATALOG.map((c, idx) => [c.id, idx]));
+  const orderIndex = new Map([
+    ...BROCHURE_B8_CATALOG.map((c, idx) => [c.id, idx]),
+    ...['P01','P02','P03','P04','P05','P06','P07','P08'].map((id, idx) => [id, 20 + idx]),
+  ]);
   return all
     .map((it) => {
       const copy = Object.assign({}, it);
@@ -793,6 +900,8 @@ export async function getGalleryFullRecord(id) {
   return await dbGetOne('items', id, memItems);
 }
 
+const fastDataUrlCache = new Map();
+
 export async function getGalleryFullBlobUrl(id) {
   if (fullUrlCache.has(id)) return fullUrlCache.get(id);
   const rec = await getGalleryFullRecord(id);
@@ -800,6 +909,27 @@ export async function getGalleryFullBlobUrl(id) {
   const url = URL.createObjectURL(new Blob([rec.bytes], { type: rec.mime || 'image/webp' }));
   fullUrlCache.set(id, url);
   return url;
+}
+
+export async function getGalleryFastDataUrl(id) {
+  if (fastDataUrlCache.has(id)) return fastDataUrlCache.get(id);
+  const rec = await getGalleryFullRecord(id);
+  if (!rec || !rec.bytes) return '';
+  const blob = new Blob([rec.bytes], { type: rec.mime || 'image/webp' });
+  const dataUrl = await new Promise((resolve) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(typeof fr.result === 'string' ? fr.result : '');
+    fr.onerror = () => resolve('');
+    fr.readAsDataURL(blob);
+  });
+  if (dataUrl) {
+    if (fastDataUrlCache.size > 24) {
+      const firstK = fastDataUrlCache.keys().next().value;
+      fastDataUrlCache.delete(firstK);
+    }
+    fastDataUrlCache.set(id, dataUrl);
+  }
+  return dataUrl;
 }
 
 export async function getPhotoPref(id) {
@@ -822,7 +952,7 @@ export async function deleteGalleryItemPermanently(id) {
   }
   if (fullUrlCache.has(id)) {
     URL.revokeObjectURL(fullUrlCache.get(id));
-    fullUrlCache.delete(id);
+    fullUrlCache.delete(id); fastDataUrlCache.delete(id);
   }
   await dbDeleteOne('items', id, memItems);
   await dbDeleteOne('thumbs', id, memThumbs);
@@ -911,4 +1041,107 @@ export async function importGallerySettingsBackupJson(jsonText) {
     }
   }
   return count;
+}
+
+function crc32Bytes(u8) {
+  let c = 0xffffffff;
+  for (let i = 0; i < u8.length; i++) {
+    c ^= u8[i];
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function buildStoreZipBytes(entries) {
+  const localParts = [], centralParts = [];
+  let offset = 0;
+  const enc = new TextEncoder();
+  for (const ent of entries) {
+    const nameBytes = enc.encode(ent.name);
+    const data = ent.bytes instanceof Uint8Array ? ent.bytes : enc.encode(String(ent.bytes || ''));
+    const crc = crc32Bytes(data);
+    const lh = new Uint8Array(30 + nameBytes.length);
+    const ldv = new DataView(lh.buffer);
+    ldv.setUint32(0, 0x04034b50, true); ldv.setUint16(4, 20, true); ldv.setUint16(8, 0, true);
+    ldv.setUint32(14, crc, true); ldv.setUint32(18, data.length, true); ldv.setUint32(22, data.length, true);
+    ldv.setUint16(26, nameBytes.length, true); lh.set(nameBytes, 30);
+    localParts.push(lh, data);
+    const ch = new Uint8Array(46 + nameBytes.length);
+    const cdv = new DataView(ch.buffer);
+    cdv.setUint32(0, 0x02014b50, true); cdv.setUint16(4, 20, true); cdv.setUint16(6, 20, true);
+    cdv.setUint32(16, crc, true); cdv.setUint32(20, data.length, true); cdv.setUint32(24, data.length, true);
+    cdv.setUint16(28, nameBytes.length, true); cdv.setUint32(42, offset, true); ch.set(nameBytes, 46);
+    centralParts.push(ch);
+    offset += lh.length + data.length;
+  }
+  const centralSize = centralParts.reduce((s, p) => s + p.length, 0);
+  const eocd = new Uint8Array(22);
+  const edv = new DataView(eocd.buffer);
+  edv.setUint32(0, 0x06054b50, true); edv.setUint16(8, entries.length, true); edv.setUint16(10, entries.length, true);
+  edv.setUint32(12, centralSize, true); edv.setUint32(16, offset, true);
+  const out = new Uint8Array(offset + centralSize + 22);
+  let pos = 0;
+  for (const p of [...localParts, ...centralParts, eocd]) { out.set(p, pos); pos += p.length; }
+  return out;
+}
+
+export async function exportMyPhotosPrivateBackupZip() {
+  const all = await dbGetAll('items', memItems);
+  const myItems = all.filter((x) => x.source === 'user_upload' && x.bytes);
+  const allPrefs = await dbGetAll('prefs', memPrefs);
+  const myIds = new Set(myItems.map((x) => x.id));
+  const prefs = allPrefs.filter((p) => p && myIds.has(p.id));
+  const entries = [], manifestItems = [];
+  for (const it of myItems) {
+    const ext = it.mime === 'image/jpeg' ? 'jpg' : (it.mime === 'image/png' ? 'png' : 'webp');
+    const rel = `photos/${it.id}.${ext}`;
+    entries.push({ name: rel, bytes: it.bytes });
+    const metaCopy = Object.assign({}, it);
+    delete metaCopy.bytes;
+    metaCopy.zipPath = rel;
+    manifestItems.push(metaCopy);
+  }
+  const manifest = {
+    schema: 'conf-studio-my-photos-private-zip-v1',
+    backupKind: 'private_my_photos_with_bytes',
+    exportedAt: new Date().toISOString(),
+    photoCount: manifestItems.length,
+    items: manifestItems,
+    prefs,
+  };
+  entries.unshift({ name: 'my-photos-manifest.json', bytes: new TextEncoder().encode(JSON.stringify(manifest, null, 2)) });
+  return { zipBytes: buildStoreZipBytes(entries), photoCount: manifestItems.length };
+}
+
+export async function importMyPhotosPrivateBackupZip(zipUint8) {
+  const entries = await unpackZipEntriesInBrowser(zipUint8);
+  const byName = new Map(entries.map((e) => [e.name.replace(/^\/+/, ''), e.bytes]));
+  const mfBytes = byName.get('my-photos-manifest.json');
+  if (!mfBytes) throw new Error('내 사진 백업 ZIP(my-photos-manifest.json) 형식이 아닙니다.');
+  const mf = JSON.parse(new TextDecoder().decode(mfBytes));
+  if (!mf || mf.schema !== 'conf-studio-my-photos-private-zip-v1' || !Array.isArray(mf.items)) {
+    throw new Error('올바른 내 사진 보관함 백업 매니페스트가 아닙니다.');
+  }
+  let restored = 0;
+  for (const meta of mf.items) {
+    const imgBytes = byName.get(meta.zipPath);
+    if (!imgBytes || !imgBytes.byteLength) continue;
+    const digest = await sha256Hex(imgBytes);
+    const id = meta.id || ('U_' + digest.slice(0, 10).toUpperCase());
+    let thumbBytes = imgBytes, thumbMime = meta.mime || 'image/webp';
+    try {
+      const dec = await buildCleanImageAndThumb(imgBytes, thumbMime, { maxEdge: 0, thumbWidth: 360 });
+      thumbBytes = dec.thumbBytes || imgBytes; thumbMime = dec.thumbMime || thumbMime;
+    } catch (e) {}
+    const rec = Object.assign({}, meta, { id, source: 'user_upload', sha256: digest, bytes: imgBytes, byteLength: imgBytes.byteLength });
+    delete rec.zipPath;
+    await dbPutOne('items', rec, memItems);
+    await dbPutOne('thumbs', { id, mime: thumbMime, bytes: thumbBytes }, memThumbs);
+    const verify = await dbGetOne('items', id, memItems);
+    if (verify && verify.bytes) restored++;
+  }
+  for (const p of (mf.prefs || [])) {
+    if (p && typeof p.id === 'string') await savePhotoPref(p.id, p);
+  }
+  return { ok: true, restoredCount: restored };
 }
