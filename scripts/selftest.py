@@ -284,6 +284,7 @@ def main():
     print("15. 카본 1차 스튜디오 (7종 행사 유형·독립 조합·가상 예시 격리·Folio 3종 동기화/모바일 순서·공개본 미리보기)")
     selftest_carbon_phase1()
     selftest_carbon_phase2()
+    selftest_factchat_github_integration()
     print("FAILED %d" % fails if fails else "ALL PASSED")
     sys.exit(1 if fails else 0)
 
@@ -2637,6 +2638,332 @@ def selftest_carbon_phase2():
         ok(
             len(sc_res) == 3 and (ROOT / "docs" / "art-direction-references-v2.md").is_file(),
             "2차 아트디렉션 열람 기록(국내 4·해외 5) 및 대표 행사 3종(다일 국제학회·실습 워크숍·단일 세미나) 원화 유/무 공개본 검증 통과",
+        )
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+
+def selftest_factchat_github_integration():
+    print("17. 통합 작업지시서 (준비 안내 2종·서울대 FactChat 이미지 API·공개 버전 식별자·5단계 GitHub 공개 운영·키 유출 0건)")
+    import copy
+    import struct
+    import zlib
+    import factchat_adapter as FA
+    import studio_server as SS
+    import preflight as PF
+    from build import build
+
+    canary_key = "sk-factchat-FAKE-CANARY-998877665544"
+    tmp = Path(tempfile.mkdtemp(prefix="conf-fc-gh-"))
+    try:
+        # 1) PNG 메타데이터 비밀 청크(tEXt) 제거용 테스트 PNG 생성기
+        def _png_with_secret_text(secret_text):
+            raw_png = SS._make_editorial_mock_png(320, 180, "fc-live-sim", "engraved-plate")
+            text_data = b"Comment\x00" + secret_text.encode("utf-8")
+            chunk = struct.pack(">I", len(text_data)) + b"tEXt" + text_data + struct.pack(">I", zlib.crc32(b"tEXt" + text_data) & 0xFFFFFFFF)
+            iend_pos = raw_png.rfind(b"\x00\x00\x00\x00IEND")
+            return raw_png[:iend_pos] + chunk + raw_png[iend_pos:]
+
+        dirty_png = _png_with_secret_text(f"leak={canary_key}")
+        assert canary_key.encode("utf-8") in dirty_png
+
+        # 2) FactChat 6단계 상태 분리 + 비동기 폴링 + 외부 스토리지 무인증 다운로드 + PNG 비밀 청크 정제 + 정산 미확인 잠금 검증
+        mode_state = {"scenario": "401", "poll_count": 0, "media_headers_seen": []}
+
+        def fake_transport(method, url, headers=None, json_body=None, timeout_s=20):
+            sc = mode_state["scenario"]
+            if url.endswith("/models/"):
+                if sc == "401":
+                    return 401, {}, json.dumps({"error": f"Invalid key {canary_key}"}).encode("utf-8")
+                if sc == "untyped_llm":
+                    return 200, {}, json.dumps({"data": [{"id": "claude-sonnet-4-5"}]}).encode("utf-8")
+                if sc == "no_image_perm":
+                    return 200, {}, json.dumps({"data": [{"id": "claude-sonnet-4-5", "type": "llm"}]}).encode("utf-8")
+                if sc == "zero_credits":
+                    return 200, {}, json.dumps({"data": [{"id": "gpt-image-1", "type": "image"}]}).encode("utf-8")
+                if sc == "image_no_nb3":
+                    return 200, {}, json.dumps({"data": [{"id": "gpt-image-1", "type": "image"}, {"id": "claude-sonnet-4-5", "type": "llm"}]}).encode("utf-8")
+                return 200, {}, json.dumps({"data": [{"id": "gpt-image-1", "type": "image"}, {"id": "gemini-nano-banana-3", "type": "image"}, {"id": "claude-sonnet-4-5", "type": "llm"}]}).encode("utf-8")
+            if "/models/?type=image" in url:
+                if sc in ("untyped_llm",):
+                    return 404, {}, b"{}"
+                if sc == "no_image_perm":
+                    return 200, {}, json.dumps({"data": []}).encode("utf-8")
+                if sc in ("zero_credits", "image_no_nb3"):
+                    return 200, {}, json.dumps({"data": [{"id": "gpt-image-1", "type": "image"}]}).encode("utf-8")
+                return 200, {}, json.dumps({"data": [{"id": "gpt-image-1", "type": "image"}, {"id": "gemini-nano-banana-3", "type": "image"}]}).encode("utf-8")
+            if url.endswith("/credits/"):
+                rem = 0.0 if sc == "zero_credits" else 120.5
+                return 200, {}, json.dumps({"total": {"remaining": rem}}).encode("utf-8")
+            if url.endswith("/estimate/"):
+                return 200, {}, json.dumps({"credits": 1.25, "exact": True, "bound": "exact"}).encode("utf-8")
+            if url.endswith("/images/generate/"):
+                if sc == "timeout_unknown":
+                    raise TimeoutError("simulated gateway timeout after dispatch")
+                return 202, {}, json.dumps({"operation_id": "op-snu-001", "status": "processing"}).encode("utf-8")
+            if "/images/generate/op-snu-001/" in url:
+                mode_state["poll_count"] += 1
+                if mode_state["poll_count"] == 1:
+                    return 200, {}, json.dumps({"operation_id": "op-snu-001", "status": "processing"}).encode("utf-8")
+                return 200, {}, json.dumps({
+                    "operation_id": "op-snu-001",
+                    "status": "succeeded",
+                    "billing": {"deducted_credit": 1.25},
+                    "data": [{"url": "https://factchat-media.s3.ap-northeast-2.amazonaws.com/signed/out.png"}],
+                }).encode("utf-8")
+            return 404, {}, b"{}"
+
+        def fake_media_dl(url, timeout_s=30):
+            FA.validate_safe_media_download_url(url, allow_custom_resolver=True)
+            mode_state["media_headers_seen"].append(url)
+            return dirty_png
+
+        old_fc_env = os.environ.pop("FACTCHAT_API_KEY", None)
+        try:
+            mgr = FA.FactChatRuntimeManager(
+                transport_fn=fake_transport,
+                media_download_fn=fake_media_dl,
+                mock_png_builder=SS._make_editorial_mock_png,
+            )
+            st0 = mgr.public_snapshot()["state"]
+            snap_conn = mgr.connect_key(canary_key, gateway_base="https://api.baze.co/v1/gateway", persist_keychain=False)
+            st_unver = snap_conn["state"]
+
+            mode_state["scenario"] = "401"
+            snap_401, err_401 = mgr.verify_connection()
+
+            mode_state["scenario"] = "untyped_llm"
+            snap_auth_only, _ = mgr.verify_connection()
+
+            mode_state["scenario"] = "no_image_perm"
+            snap_no_img, _ = mgr.verify_connection()
+
+            mode_state["scenario"] = "zero_credits"
+            snap_zero_cr, _ = mgr.verify_connection()
+
+            mode_state["scenario"] = "image_no_nb3"
+            snap_no_nb3, _ = mgr.verify_connection()
+
+            mode_state["scenario"] = "full_ok"
+            snap_img_ok, _ = mgr.verify_connection()
+            est_ok = mgr.estimate_credits("gemini-nano-banana-3", number_of_images=1, aspect_ratio="16:9", mode="live")
+
+            # 임의 비공식 호스트 및 비승인 미디어 호스트 차단
+            bad_host_blocked = False
+            try:
+                FA.validate_gateway_base("https://evil.example.org/v1/gateway")
+            except ValueError:
+                bad_host_blocked = True
+            bad_media_blocked = False
+            try:
+                FA.validate_safe_media_download_url("https://evil.example.org/out.png", allow_custom_resolver=True)
+            except ValueError:
+                bad_media_blocked = True
+
+            ok(
+                st0 == "disconnected"
+                and st_unver == "configured_unverified"
+                and snap_401["state"] == "permission_or_quota_issue" and canary_key not in err_401
+                and snap_auth_only["state"] == "auth_verified"
+                and snap_no_img["state"] == "permission_or_quota_issue"
+                and snap_zero_cr["state"] == "permission_or_quota_issue"
+                and snap_no_nb3["recommended_model"] == "gpt-image-1"
+                and snap_img_ok["state"] == "image_supported"
+                and snap_img_ok["recommended_model"] == "gemini-nano-banana-3"
+                and est_ok["ok"] and est_ok["credits"] == 1.25
+                and bad_host_blocked and bad_media_blocked
+                and canary_key not in json.dumps(snap_img_ok, ensure_ascii=False),
+                "FactChat 6단계 상태 분리(미연결/미검증/인증만/권한·잔액부족/이미지지원)·모델 추천·0cr 견적·비공식 호스트 차단·키 마스킹 통과",
+            )
+
+            # 연사 이름·이메일 프롬프트 차단 + 비동기 폴링 성공 + PNG tEXt 비밀 청크 제거 + 중복 요청 차단 + 결과 반영 중지 + 정산 미확인 잠금
+            c_spk, _ = mgr.generate_image(
+                {"request_id": "req-pii-spk", "mode": "live", "prompt": "홍길동 교수 기조강연 초상", "user_confirmed_cost": True},
+                forbidden_names=["홍길동"],
+            )
+            c_live, r_live = mgr.generate_image(
+                {
+                    "request_id": "req-live-sim-1",
+                    "mode": "live",
+                    "event_slug": "snu-nt-2027",
+                    "model": "gemini-nano-banana-3",
+                    "prompt": "기약분수와 포드 원의 학술 동판화 구도, 문자 없음",
+                    "aspect_ratio": "16:9",
+                    "user_confirmed_cost": True,
+                },
+                forbidden_names=["홍길동"],
+            )
+            c_dup, r_dup = mgr.generate_image(
+                {
+                    "request_id": "req-live-sim-1",
+                    "mode": "live",
+                    "event_slug": "snu-nt-2027",
+                    "model": "gemini-nano-banana-3",
+                    "prompt": "기약분수와 포드 원의 학술 동판화 구도, 문자 없음",
+                    "user_confirmed_cost": True,
+                }
+            )
+            cleaned_bytes = FA.base64.b64decode(r_live["image_b64"])
+            stop_info = mgr.stop_result_application("req-stop-1")
+
+            mode_state["scenario"] = "timeout_unknown"
+            c_to, _ = mgr.generate_image(
+                {
+                    "request_id": "req-timeout-1",
+                    "mode": "live",
+                    "model": "gemini-nano-banana-3",
+                    "prompt": "학술 기하 도판, 문자 없음",
+                    "user_confirmed_cost": True,
+                }
+            )
+            c_locked, r_locked = mgr.generate_image(
+                {
+                    "request_id": "req-after-timeout",
+                    "mode": "live",
+                    "model": "gemini-nano-banana-3",
+                    "prompt": "학술 기하 도판, 문자 없음",
+                    "user_confirmed_cost": True,
+                }
+            )
+            mgr.clear_pending_settlement(revert_reserved=True)
+            snap_disc = mgr.disconnect(clear_keychain=False)
+
+            ok(
+                c_spk == 400
+                and c_live == 200 and r_live.get("is_mock") is False and r_live.get("credits_charged") == 1.25
+                and r_live["factchat"]["state"] == "generation_succeeded"
+                and mgr.state == "disconnected" and snap_disc["state"] == "disconnected"
+                and c_dup == 200 and r_dup.get("deduplicated") is True and r_dup.get("credits_charged") == 0.0
+                and canary_key.encode("utf-8") not in cleaned_bytes
+                and stop_info["label_ko"] == "결과 반영 중지"
+                and c_to in (502, 504)
+                and c_locked == 409 and r_locked.get("code") == "PENDING_SETTLEMENT",
+                "FactChat 생성·폴링·서명 URL 다운로드·PNG 메타데이터 비밀 제거·연사명 차단·중복 과금 방지·'결과 반영 중지'·정산 미확인 잠금 통과",
+            )
+        finally:
+            if old_fc_env is not None:
+                os.environ["FACTCHAT_API_KEY"] = old_fc_env
+
+        # 3) 공개 버전 식별자(conf-site-version) 결정론성·비자기참조·미승인 제외 vs 승인 포함·인계본 비밀 정제·잔여 파일(CNAME 보호) 검증
+        site_dir = tmp / "site-pub-check"
+        shutil.copytree(ROOT / "sites" / "example-2027", site_dir)
+        (site_dir / "assets").mkdir(exist_ok=True)
+        (site_dir / "assets" / "fc-cand.png").write_bytes(cleaned_bytes)
+
+        d_unapp = json.loads((site_dir / "conference.json").read_text(encoding="utf-8"))
+        d_unapp["web_style"] = "editorial"
+        d_unapp["editorial_design"] = {"composition": "band-architecture", "visual_mode": "photo"}
+        d_unapp["hero"] = {"image": "assets/fc-cand.png"}
+        d_unapp["_todo"] = [f"절대유출금지키 {canary_key}"]
+        d_unapp["photo_rights"] = {
+            "assets/fc-cand.png": {
+                "source_bundle": "factchat_generated",
+                "provider": "factchat",
+                "model": "gemini-nano-banana-3",
+                "status": "review_pending",
+                "allowed_media": ["local_preview"],
+            }
+        }
+        (site_dir / "conference.json").write_text(json.dumps(d_unapp, ensure_ascii=False, indent=2), encoding="utf-8")
+        out_unapp = tmp / "dist-unapp"
+        build(site_dir, deploy_dir=out_unapp, quiet=True, allow_pending_preview=False)
+        html_unapp = (out_unapp / "index.html").read_text(encoding="utf-8")
+
+        d_app = copy.deepcopy(d_unapp)
+        d_app["photo_rights"]["assets/fc-cand.png"]["status"] = "approved"
+        d_app["photo_rights"]["assets/fc-cand.png"]["allowed_media"] = ["local_preview", "web_public"]
+        (site_dir / "conference.json").write_text(json.dumps(d_app, ensure_ascii=False, indent=2), encoding="utf-8")
+        out_app_1 = tmp / "dist-app-1"
+        out_app_2 = tmp / "dist-app-2"
+        build(site_dir, deploy_dir=out_app_1, quiet=True, allow_pending_preview=False)
+        build(site_dir, deploy_dir=out_app_2, quiet=True, allow_pending_preview=False)
+        html_app_1 = (out_app_1 / "index.html").read_text(encoding="utf-8")
+        html_app_2 = (out_app_2 / "index.html").read_text(encoding="utf-8")
+        m_v1 = re.search(r'<meta\s+name="conf-site-version"\s+content="(v1-[0-9a-f]{10})"', html_app_1)
+        m_v2 = re.search(r'<meta\s+name="conf-site-version"\s+content="(v1-[0-9a-f]{10})"', html_app_2)
+
+        # ZIP 묶어 audit_public_zip 및 handover ZIP 비밀키 0건 검사
+        pub_zip_buf = io.BytesIO()
+        with zipfile.ZipFile(pub_zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for fp in sorted(out_app_1.rglob("*")):
+                if fp.is_file():
+                    zf.write(fp, fp.relative_to(out_app_1).as_posix())
+        aud_app = PF.audit_public_zip(pub_zip_buf.getvalue())
+        ho_zip_bytes = PF.make_handover_zip(d_app, assets_dir=site_dir / "assets")
+        with zipfile.ZipFile(io.BytesIO(ho_zip_bytes), "r") as zf_ho:
+            ho_has_leak = any(canary_key.encode("utf-8") in zf_ho.read(n) for n in zf_ho.namelist())
+        with zipfile.ZipFile(io.BytesIO(pub_zip_buf.getvalue()), "r") as zf_pu:
+            pub_has_leak = any(canary_key.encode("utf-8") in zf_pu.read(n) for n in zf_pu.namelist())
+
+        rem_protected = PF.compute_removed_github_files(
+            ["CNAME", ".nojekyll", "README.md", "assets/old-a.png", "assets/fc-cand.png"],
+            pub_zip_buf.getvalue(),
+        )
+
+        ok(
+            not (out_unapp / "assets" / "fc-cand.png").exists()
+            and "monograph-ledger" in html_unapp
+            and (out_app_1 / "assets" / "fc-cand.png").is_file()
+            and bool(m_v1) and bool(m_v2) and m_v1.group(1) == m_v2.group(1)
+            and aud_app["ok"] and aud_app["build_version"] == m_v1.group(1)
+            and not ho_has_leak and not pub_has_leak
+            and rem_protected == ["assets/old-a.png"],
+            f"공개 버전 식별자({m_v1.group(1) if m_v1 else 'none'}) 결정론·미승인 후보 제외/승인 포함·CNAME 보호 잔여 삭제·공개/인계 ZIP 키 잔존 0건 통과",
+        )
+
+        # 4) Pyodide 정적 매니페스트 서버 모듈 격리 + 필드 가이드 전수(0 누락) + 5단계 UI·GitHub URL 파서/한도 Node 검증
+        manifest_obj = json.loads((ROOT / "web" / "manifest.json").read_text(encoding="utf-8"))
+        manifest_paths = set(manifest_obj.get("files", {}).keys() if isinstance(manifest_obj.get("files"), dict) else manifest_obj.get("files", []))
+        rp_audit = subprocess.run([sys.executable, str(ROOT / "scripts" / "audit_field_guides.py")], capture_output=True, text=True)
+        guide_src = (ROOT / "web" / "guide.js").read_text(encoding="utf-8")
+
+        node_bin = shutil.which("node") or ("/opt/homebrew/bin/node" if Path("/opt/homebrew/bin/node").is_file() else ("/usr/local/bin/node" if Path("/usr/local/bin/node").is_file() else None))
+        node_gh_ok = True
+        if node_bin:
+            esm_dir = tmp / "esm_check"
+            esm_dir.mkdir(parents=True, exist_ok=True)
+            (esm_dir / "package.json").write_text('{"type": "module"}\n', encoding="utf-8")
+            shutil.copytree(ROOT / "web", esm_dir / "web")
+            for js_rel in ("web/readiness_panel.js", "web/github_ops.js", "web/hero_studio.js", "web/ai.js", "web/main.js", "web/guide.js", "web/fields.js", "web/field_guides.js"):
+                rc = subprocess.run([node_bin, "--check", str(esm_dir / js_rel)], capture_output=True, text=True)
+                if rc.returncode != 0:
+                    node_gh_ok = False
+            gh_unit_code = """
+globalThis.window = { location: { hostname: '127.0.0.1' } };
+globalThis.document = { createElement: () => ({ style: {}, setAttribute(){}, appendChild(){}, addEventListener(){} }) };
+globalThis.localStorage = { getItem: () => null, setItem(){}, removeItem(){} };
+const { WIZARD_STEPS } = await import('./web/fields.js');
+const { parseGithubRepoUrl, parseParticipantPublicUrl, analyzeZipForGithubUpload, DEPLOY_VERIFY_STATES } = await import('./web/github_ops.js');
+const ok5 = WIZARD_STEPS.length === 5 && WIZARD_STEPS[4].title === '홈페이지 공개·운영';
+const r1 = parseGithubRepoUrl('https://github.com/example-lab/spring-2027');
+const rRoot = parseGithubRepoUrl('https://github.com/example-lab/example-lab.github.io');
+const rSelf = parseGithubRepoUrl('https://github.com/songh2/conference-site');
+const rCred = parseGithubRepoUrl('https://user:token@github.com/example-lab/spring-2027');
+const pOk = parseParticipantPublicUrl('https://example-lab.github.io/spring-2027/');
+const pAdmin = parseParticipantPublicUrl('https://github.com/example-lab/spring-2027');
+const pLocal = parseParticipantPublicUrl('http://localhost:8765/');
+const z100 = analyzeZipForGithubUpload({ ok: true, files: Array.from({ length: 100 }, (_, i) => ({ path: i === 0 ? 'index.html' : (i === 1 ? 'conference.json' : (i === 2 ? '.nojekyll' : `assets/f${i}.png`)), bytes: 100 })) });
+const z101 = analyzeZipForGithubUpload({ ok: true, files: Array.from({ length: 101 }, (_, i) => ({ path: i === 0 ? 'index.html' : (i === 1 ? 'conference.json' : (i === 2 ? '.nojekyll' : `assets/f${i}.png`)), bytes: 100 })) });
+const zBig = analyzeZipForGithubUpload({ ok: true, files: [{ path: 'index.html', bytes: 100 }, { path: 'conference.json', bytes: 100 }, { path: '.nojekyll', bytes: 0 }, { path: 'assets/big.pdf', bytes: 26 * 1024 * 1024 }] });
+if (!(ok5 && r1.ok && r1.expectedPublicUrl === 'https://example-lab.github.io/spring-2027/' && rRoot.ok && rRoot.expectedPublicUrl === 'https://example-lab.github.io/' && !rSelf.ok && !rCred.ok && pOk.ok && !pAdmin.ok && !pLocal.ok && !z100.exceeds100Files && z101.exceeds100Files && zBig.oversizeFiles.length === 1 && Object.keys(DEPLOY_VERIFY_STATES).length === 8)) {
+  console.error('ASSERT FAIL', { ok5, r1, rRoot, rSelf, rCred, pOk, pAdmin, pLocal, z100: z100.exceeds100Files, z101: z101.exceeds100Files, zBig: zBig.oversizeFiles.length, states: Object.keys(DEPLOY_VERIFY_STATES).length });
+  process.exit(1);
+}
+"""
+            (esm_dir / "run_check.mjs").write_text(gh_unit_code, encoding="utf-8")
+            rc_u = subprocess.run([node_bin, str(esm_dir / "run_check.mjs")], cwd=str(esm_dir), capture_output=True, text=True)
+            if rc_u.returncode != 0:
+                print("NODE ESM CHECK ERR:", rc_u.stderr)
+                node_gh_ok = False
+
+        ok(
+            "scripts/factchat_adapter.py" not in manifest_paths
+            and "scripts/studio_server.py" not in manifest_paths
+            and rp_audit.returncode == 0
+            and "stepChecks.d5 = true" not in guide_src
+            and node_gh_ok,
+            "정적 매니페스트 서버 모듈 격리·필드 가이드 누락 0건·잘못된 siteInput 완료 판정 제거·5단계 GitHub URL/한도(25MiB/100개)/8상태 검증 통과",
         )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

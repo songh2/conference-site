@@ -400,6 +400,8 @@ def make_handler(runtime: StudioRuntimeState):
                         p = (runtime.work_dir / rel).resolve()
                         p.relative_to((runtime.work_dir / "assets").resolve())
                         return self._send_json(200, {"ok": True, "kind": "bytes", "bytes_b64": base64.b64encode(p.read_bytes()).decode("ascii")})
+                    runtime.bridge.WORK = runtime.work_dir
+                    runtime.bridge.ASSETS = runtime.work_dir / "assets"
                     fn = getattr(runtime.bridge, fn_name)
                     res = fn(*args)
                 if isinstance(res, (bytes, bytearray)):

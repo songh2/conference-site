@@ -71,3 +71,8 @@ python3 scripts/make_signage.py sites/my-conf-2027 --out dist/my-conf-2027-onsit
 - 외부 독립 검토자가 없으면 **자체 검토**임을 명시하고, 자체 검사를 통과하더라도 사용자가 승인하기 전까지 **사용자 디자인 승인 상태는 `대기`**로 기록한다.
 
 - **실시간 디자인 스튜디오 (`index.html` + `scripts/studio_server.py`)**: 7종 시작 행사 유형 즉시 비교, 좌우 40:60 독립 스크롤 실시간 미리보기(`편집 시안` vs `공개본`), 브로슈어 8장(`B01~B09`) 영구 IndexedDB 갤러리 및 PC·모바일 별도 크롭, EXIF 제거 직접 업로드, 사진 없는 표지(주제 도판·Folio 3종·순수 활자), `gemini-nano-banana-3` 루프백 브리지(기본 유료 호출 0회) 및 전 입력 항목 5요소 `작성 방법` 안내를 지원한다.
+
+- **업무용 계정 준비 · 서울대 FactChat 이미지 생성 · ⑤ 홈페이지 공개·운영 (`web/readiness_panel.js`, `scripts/factchat_adapter.py`, `web/github_ops.js`)**:
+  - 시작 안내 2종(Google 업무용 계정·GitHub 조직 / 서울대 FactChat API 키 안전 연결)은 단계 번호를 차지하지 않으며 참가자 공개 산출물에 절대 노출하지 않는다.
+  - 사용자 화면 흐름은 **① 기본 정보·행사 유형 → ② 일정·연사 → ③ 디자인·대표 이미지 → ④ 검사·내보내기 → ⑤ 홈페이지 공개·운영** 5단계로 운영하며, 편집기를 종료하고 키를 해제한 뒤에도 공개 행사 사이트는 승인된 정적 파일과 상대경로(`assets/`)만으로 독립 동작해야 한다.
+  - FactChat 키는 로컬 루프백 서버(`python3 scripts/studio_server.py --port 8765`) 메모리에만 두고 브라우저 저장소·쿠키·진단·공개 ZIP·인계 ZIP에 절대 남기지 않는다. 이미지 채택(`이 그림 사용`), `공개 승인`, `게시 완료`(`conf-site-version` 일치 확인)를 각각 분리 기록한다.

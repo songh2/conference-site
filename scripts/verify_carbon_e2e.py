@@ -38,7 +38,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--gallery-zip", required=True)
     ap.add_argument("--out-dir", required=True)
-    ap.add_argument("--cdp-helper-dir", default="/working_dir/c_6a39f66ea0f10f05")
+    ap.add_argument("--cdp-helper-dir", default=str(Path(__file__).resolve().parent))
     args = ap.parse_args(argv)
 
     out_dir = Path(args.out_dir).resolve()

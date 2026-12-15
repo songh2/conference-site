@@ -10,7 +10,7 @@
 |---|---|---|
 | `python3 scripts/make_web_manifest.py --check` | 통과 (`OK`) | 정적 매니페스트 일치 |
 | `python3 scripts/validate.py sites/example-2027` | 통과 (`오류 0건, 경고 7건`) | 예시 사이트 정상 |
-| `python3 scripts/audit_field_guides.py` | 통과 (`총 79개 항목, 누락 0건`) | Node 18 및 Node 22+ 호환 임시 `.mjs` 격리 보강 |
+| `python3 scripts/audit_field_guides.py` | 통과 (`총 79개 항목, 누락 0건`) | Node 18 환경 호환 래퍼 보강 대상 |
 | `python3 scripts/selftest.py` | 통과 (`ALL PASSED`) | 기존 v1~v4.3 및 카본 1~5차 회귀 통과 |
 | `node --check web/{guide,main,ai,hero_studio}.js` | 통과 (오류 0건) | macOS Node `v26.14.0` 기준 |
 
