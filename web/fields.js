@@ -351,13 +351,13 @@ export const TABS = [
   { id: 'json', title: 'JSON 직접 편집', icon: '{ }', custom: 'json' },
 ];
 
-// 신입 직원·일반인용 4단계 마법사 모드 정의 — 동일한 conference.json 데이터를 공유하고 기술 용어를 숨긴다.
+// 신입 직원·일반인용 5단계 마법사 모드 정의 — 동일한 conference.json 데이터를 공유하고 기술 용어를 숨긴다.
 export const WIZARD_STEPS = [
   {
     id: 'wiz-basic',
     step: 1,
     icon: '1',
-    title: '기본 정보',
+    title: '기본 정보·행사 유형',
     sub: '행사명·일시·장소·문의',
     lead: '별표(*)가 붙은 필수 칸(행사명, 시작일, 기관명)만 채워도 홈페이지와 포스터가 만들어집니다. 아직 정해지지 않은 칸은 비워 두세요.',
     customTop: 'wizBasicTop',
@@ -450,7 +450,7 @@ export const WIZARD_STEPS = [
           { type: 'select', key: 'status', label: '접수 상태', options: [['auto', '자동 (마감일·행사일로 판단)'], ['open', '접수 중'], ['soon', '준비 중'], ['closed', '마감'], ['not_required', '별도 사전등록 없음 (현장 참석)']] },
           { type: 'date', key: 'deadline', label: '사전등록 마감일', help: '접수 상태가 "자동"일 때 한국 시간(Asia/Seoul) 기준 이 날짜가 지나면 마감으로 전환됩니다.' },
           { type: 'bi', key: 'fee', label: '등록비 안내', placeholder: '무료 / Free' },
-          { type: 'text', key: 'form_url', label: '외부 신청 양식 주소 (구글폼 등, 선택)', placeholder: '온라인 신청서 웹 주소', help: '외부 구글폼 대신 홈페이지 안에서 바로 접수받아 구글 시트에 자동 기록하려면 4단계(결과물·배포)의 "구글 시트 자동 접수 연결 가이드"를 이용하세요.' },
+          { type: 'text', key: 'form_url', label: '외부 신청 양식 주소 (구글폼 등, 선택)', placeholder: '온라인 신청서 웹 주소', help: '외부 구글폼 대신 홈페이지 안에서 바로 접수받아 구글 시트에 자동 기록하려면 ④ 검사·내보내기의 "구글 시트 자동 접수 연결 가이드"를 이용하세요.' },
           { type: 'bitext', key: 'note', label: '등록 안내 문구 (선택)' },
         ],
       },
@@ -525,7 +525,7 @@ export const WIZARD_STEPS = [
     id: 'wiz-theme',
     step: 3,
     icon: '3',
-    title: '디자인 선택',
+    title: '디자인·대표 이미지',
     sub: '추천안 보기 · 다른 이미지 찾기 · 이 디자인 유지',
     lead: '입력하신 주제·장소·계절에 맞춰 대표 장면과 본문 편집을 설계합니다. "이 디자인 유지"를 누르면 이후 시간표나 문구만 고쳐도 그림과 구도가 바뀌지 않습니다.',
     custom: 'wizTheme',
@@ -534,10 +534,15 @@ export const WIZARD_STEPS = [
     id: 'wiz-finish',
     step: 4,
     icon: '4',
-    title: '결과물·배포',
+    title: '검사·내보내기',
     sub: '점검·ZIP·포스터·초록집',
     lead: '자동 점검 결과를 확인한 뒤 홈페이지 배포 파일(ZIP), 인쇄용 포스터, 초록집을 한곳에서 내려받으세요.',
     custom: 'wizFinish',
+  },
+  {
+    id: 'wiz-deploy', step: 5, icon: '5', title: '홈페이지 공개·운영', sub: 'GitHub 저장소·업로드·버전·복구·인계',
+    lead: '코딩이나 터미널 없이 GitHub 웹 화면만 따라 행사 전용 저장소를 만들고 홈페이지를 공개·수정·인계합니다.',
+    custom: 'wizDeploy',
   },
 ];
 

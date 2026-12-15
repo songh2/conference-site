@@ -1,3 +1,4 @@
+import hashlib
 """웹 도구(index.html)와 저장소 스크립트를 잇는 연결 모듈 — 브라우저 안 파이썬(Pyodide)에서 실행된다.
 
 새 계산 로직을 넣지 않는다. 홈페이지·검사·포스터·등록 스크립트는 모두 scripts/*.py 를 그대로 불러 쓰므로
@@ -753,3 +754,23 @@ def nano_banana_two_directions(data_json, aspect_ratio="16:9", title_safe_zone="
         ],
         "pricing_usd": NB.STANDARD_IMAGE_OUTPUT_USD,
     }, ensure_ascii=False)
+
+
+def public_build_version(data_json):
+    """현재 원고와 등록된 공개 허용 자산으로부터 결정론적 공개 버전 식별값을 즉시 계산한다."""
+    raw = copy.deepcopy(_loads(data_json))
+    raw.pop("_virtual_sample", None)
+    filtered, _notes = PP.filter_data_for_public_deploy(raw, allow_pending_preview=False)
+    pub, _ = B.protect_emails(filtered)
+    asset_hashes = {}
+    for rel in PF.collect_public_asset_refs(pub, want_ics=False):
+        p = ASSETS / rel[len("assets/"):]
+        if p.exists() and p.is_file() and not p.is_symlink():
+            asset_hashes[rel] = hashlib.sha256(p.read_bytes()).hexdigest()[:16]
+    return json.dumps({"build_version": PF.compute_public_build_version(pub, asset_hashes)}, ensure_ascii=False)
+
+
+def removed_github_files(prev_paths_json, cur_paths_json):
+    prev_list = json.loads(prev_paths_json)
+    cur_list = json.loads(cur_paths_json)
+    return json.dumps({"removed_assets": PF.compute_removed_github_files(prev_list, cur_list)}, ensure_ascii=False)

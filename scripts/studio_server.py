@@ -258,6 +258,8 @@ def make_handler(runtime: StudioRuntimeState):
                 return self._handle_bridge_asset()
             if parsed_path == "/api/bridge/call":
                 return self._handle_bridge_call()
+            if parsed_path == "/api/github-ops/check-live":
+                return self._handle_github_check_live()
             if parsed_path == "/api/nano-banana/generate":
                 return self._handle_nano_generate()
             if parsed_path == "/api/nano-banana/cancel":
@@ -277,6 +279,62 @@ def make_handler(runtime: StudioRuntimeState):
             if parsed_path == "/api/factchat/unlock-settlement":
                 return self._handle_factchat_unlock_settlement()
             return self._send_json(404, {"ok": False, "error": "알 수 없는 API 경로입니다."})
+
+
+        def _handle_github_check_live(self):
+            import ipaddress
+            import socket
+            import urllib.parse
+            try:
+                body = self._read_json_body(8192)
+            except Exception as exc:
+                return self._send_json(400, {"ok": False, "error": str(exc)})
+            target_url = str(body.get("url") or "").strip()
+            parsed = urllib.parse.urlparse(target_url)
+            if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+                return self._send_json(400, {"ok": False, "error": "유효한 https:// 공개 홈페이지 주소만 확인할 수 있습니다."})
+            host = parsed.hostname.lower()
+            if host in ("github.com", "www.github.com", "localhost") or host.endswith((".local", ".localtest")):
+                return self._send_json(400, {"ok": False, "error": "관리 저장소나 로컬 주소는 참가자 공개 확인 대상이 아닙니다."})
+            try:
+                infos = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
+                for info in infos:
+                    ip_obj = ipaddress.ip_address(info[4][0])
+                    if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved or ip_obj.is_multicast:
+                        return self._send_json(403, {"ok": False, "error": "내부망·루프백 주소로의 원격 조회는 차단됩니다."})
+            except Exception as exc:
+                return self._send_json(200, {"ok": False, "unverifiable": True, "error": f"호스트 조회 불가: {exc}"})
+
+            class _SafePublicRedirect(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, req, fp, code, msg, headers, newurl):
+                    np = urllib.parse.urlparse(newurl)
+                    if np.scheme != "https" or not np.hostname:
+                        raise ValueError("비보안 리다이렉트 차단")
+                    for inf in socket.getaddrinfo(np.hostname, np.port or 443, type=socket.SOCK_STREAM):
+                        ip2 = ipaddress.ip_address(inf[4][0])
+                        if ip2.is_private or ip2.is_loopback or ip2.is_link_local or ip2.is_reserved:
+                            raise ValueError("사설망 리다이렉트 차단")
+                    return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+            req = urllib.request.Request(
+                target_url,
+                headers={"Accept": "text/html,application/xhtml+xml;q=0.9", "User-Agent": "conference-site-version-checker/1.0"},
+                method="GET",
+            )
+            try:
+                opener = urllib.request.build_opener(_SafePublicRedirect())
+                with opener.open(req, timeout=7) as resp:
+                    status = resp.status
+                    html_bytes = resp.read(512 * 1024)
+                return self._send_json(200, {
+                    "ok": status == 200,
+                    "http_status": status,
+                    "html_excerpt": html_bytes.decode("utf-8", errors="replace"),
+                })
+            except urllib.error.HTTPError as he:
+                return self._send_json(200, {"ok": False, "http_status": he.code, "error": f"HTTP {he.code}"})
+            except Exception as exc:
+                return self._send_json(200, {"ok": False, "unverifiable": True, "error": str(exc)})
 
         def _handle_bridge_asset(self):
             try:

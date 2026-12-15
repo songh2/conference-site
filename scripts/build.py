@@ -300,5 +300,72 @@ def main():
     build(site_dir, Path(args.deploy) if args.deploy else None, quiet=args.quiet, allow_pending_preview=args.allow_pending_preview)
 
 
+# --- BUNDLE_D_VERSION_STAMP_WRAPPER ---
+def _inject_public_version_stamp(html_doc, public_data, base_dir_for_assets):
+    """공개 HTML 에 비자기참조 결정론적 버전 식별값(meta + 하단 푸터 표식)을 삽입한다 (§7.3)."""
+    import hashlib as _hl
+    import html as _ht
+    import preflight as PF
+    asset_hashes = {}
+    if base_dir_for_assets and Path(base_dir_for_assets).is_dir():
+        for rel in PF.collect_public_asset_refs(public_data, want_ics=False):
+            ap = Path(base_dir_for_assets) / rel
+            if ap.is_file() and not ap.is_symlink():
+                try:
+                    asset_hashes[rel] = _hl.sha256(ap.read_bytes()).hexdigest()[:16]
+                except OSError:
+                    pass
+    ver_id = PF.compute_public_build_version(public_data, asset_hashes)
+    slug_safe = _ht.escape(str((public_data or {}).get("slug") or ""), quote=True)
+    meta_tag = f'  <meta name="conf-site-version" content="{ver_id}">\n  <meta name="conf-site-slug" content="{slug_safe}">\n</head>'
+    if 'name="conf-site-version"' not in html_doc and "</head>" in html_doc:
+        html_doc = html_doc.replace("</head>", meta_tag, 1)
+    stamp_html = (
+        f'<div class="conf-build-version-bar" data-conf-version="{ver_id}" '
+        f'style="font-size:11px;opacity:0.68;text-align:center;padding:6px 12px 10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace">'
+        f'배포 버전 {ver_id}</div>'
+    )
+    if 'data-conf-version=' not in html_doc:
+        if "</footer>" in html_doc:
+            rpos = html_doc.rfind("</footer>")
+            html_doc = html_doc[:rpos] + stamp_html + html_doc[rpos:]
+        elif "</body>" in html_doc:
+            rpos = html_doc.rfind("</body>")
+            html_doc = html_doc[:rpos] + stamp_html + html_doc[rpos:]
+    return html_doc, ver_id
+
+
+_orig_build_for_version = build
+def build(site_dir, deploy_dir=None, *args, **kwargs):
+    out_index = _orig_build_for_version(site_dir, deploy_dir, *args, **kwargs)
+    candidates = []
+    if out_index:
+        p_out = Path(out_index)
+        candidates.append(p_out / "index.html" if p_out.is_dir() else p_out)
+    if deploy_dir:
+        candidates.append(Path(deploy_dir) / "index.html")
+    candidates.append(Path(site_dir) / "index.html")
+    seen_p = set()
+    for target_path in candidates:
+        if not target_path.is_file():
+            continue
+        rp = str(target_path.resolve())
+        if rp in seen_p:
+            continue
+        seen_p.add(rp)
+        base_dir = target_path.parent
+        deploy_conf = base_dir / "conference.json"
+        raw_conf = Path(site_dir) / "conference.json"
+        conf_file = deploy_conf if deploy_conf.is_file() else raw_conf
+        if conf_file.is_file():
+            conf_obj = json.loads(conf_file.read_text(encoding="utf-8"))
+            pub_obj, _ = protect_emails(conf_obj)
+            html_doc = target_path.read_text(encoding="utf-8")
+            stamped_doc, _ver = _inject_public_version_stamp(html_doc, pub_obj, base_dir)
+            if stamped_doc != html_doc:
+                target_path.write_text(stamped_doc, encoding="utf-8")
+    return out_index
+
+
 if __name__ == "__main__":
     main()

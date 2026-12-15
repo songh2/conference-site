@@ -14,6 +14,9 @@ import {
   renderReadinessPanel, refreshFactchatSessionStatus, openReadinessCard,
   renderReadinessReturnChip, readinessUiState, loadOrgReadiness,
 } from './readiness_panel.js';
+import {
+  renderGithubOpsStudio, getIsolatedDeployRecord, resolveEffectiveDeployState, DEPLOY_VERIFY_STATES,
+} from './github_ops.js';
 
 const ICON_ALERT = '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>';
 const ICON_KEY = '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3m-3 3 3 3m-5.5-.5 2.5 2.5"/></svg>';
@@ -47,7 +50,7 @@ const state = {
     showQuickDrawer: false,
     hadExistingDraftOnBoot: false,
   },
-  lastZipAudit: null, zipAuditLoading: false,
+  lastZipAudit: null, zipAuditLoading: false, lastPublicBuildVersion: '',
   baselinePublicAssets: [], showImageFinder: false, commonsResults: null, commonsLoading: false,
 };
 // Expose read-only diagnostics hook for automated browser verification in Phase 5
@@ -63,7 +66,7 @@ window.__confStudioDiag = () => ({
   engineReady: E.isReady(),
   perfLog: state.lastPerfLog.slice(-60),
   hasVirtualSampleInData: Boolean(state.data && state.data._virtual_sample), iframeH1: state.iframeObserved.h1, iframeLang: state.iframeObserved.lang, iframeScrollY: state.iframeObserved.scrollY,
-  readinessOrg: loadOrgReadiness(), factchatState: readinessUiState.factchat.state, legacyKeyInfo: AI.inspectLegacyBrowserKey(),
+  readinessOrg: loadOrgReadiness(), factchatState: readinessUiState.factchat.state, legacyKeyInfo: AI.inspectLegacyBrowserKey(), wizardStepsCount: WIZARD_STEPS.length, activeTab: state.tab, deployRecord: getIsolatedDeployRecord(state.data).rec, lastPublicBuildVersion: (state.lastZipAudit && state.lastZipAudit.build_version) || state.lastPublicBuildVersion || '',
 });
 
 const $ = (sel) => document.querySelector(sel);
@@ -368,12 +371,13 @@ function loadMode() {
   try { return localStorage.getItem(MODE_KEY) === 'full' ? 'full' : 'wizard'; } catch (e) { return 'wizard'; }
 }
 
-const WIZ_TO_FULL = { 'wiz-basic': 'basic', 'wiz-schedule': 'program', 'wiz-theme': 'design', 'wiz-finish': 'export' };
+const WIZ_TO_FULL = { 'wiz-basic': 'basic', 'wiz-schedule': 'program', 'wiz-theme': 'design', 'wiz-finish': 'export', 'wiz-deploy': 'deploy' };
 const FULL_TO_WIZ = {
   start: 'wiz-basic', basic: 'wiz-basic', people: 'wiz-basic', registration: 'wiz-basic', more: 'wiz-basic',
   program: 'wiz-schedule', speakers: 'wiz-schedule',
   design: 'wiz-theme',
-  poster: 'wiz-finish', signage: 'wiz-finish', export: 'wiz-finish', deploy: 'wiz-finish', json: 'wiz-finish',
+  poster: 'wiz-finish', signage: 'wiz-finish', export: 'wiz-finish', json: 'wiz-finish',
+  deploy: 'wiz-deploy',
 };
 
 // ---------------------------------------------------------------- 시작
@@ -800,13 +804,21 @@ function wizardStepBadge(stepId) {
     if (w) return h('span', { class: 'badge warn', text: `참고 ${w}` });
     return h('span', { class: 'badge ok', text: '✓' });
   }
+  if (stepId === 'wiz-deploy') {
+    const { rec } = getIsolatedDeployRecord(state.data);
+    const curVer = (state.lastZipAudit && state.lastZipAudit.build_version) || state.lastPublicBuildVersion || '';
+    const eff = resolveEffectiveDeployState(rec, curVer);
+    if (eff === 'user_inspection_done' || eff === 'latest_version_verified') return h('span', { class: 'badge ok', text: '✓' });
+    if (eff === 'redeploy_needed') return h('span', { class: 'badge bad', text: '재배포' });
+    if (eff !== 'preparing') return h('span', { class: 'badge warn', text: (DEPLOY_VERIFY_STATES[eff] && DEPLOY_VERIFY_STATES[eff].label) || '진행' });
+  }
   return null;
 }
 function renderNav() {
   const nav = $('#tabs');
   nav.innerHTML = '';
   if (state.mode === 'wizard') {
-    nav.appendChild(h('div', { class: 'nav-cap', text: '초보자 4단계 안내' }));
+    nav.appendChild(h('div', { class: 'nav-cap', text: '초보자 5단계 안내' }));
     for (const s of WIZARD_STEPS) {
       const on = s.id === state.tab;
       const b = h('button', {
@@ -857,7 +869,7 @@ function renderNav() {
   paintTabs();
   nav.appendChild(listBox);
   nav.appendChild(h('div', { class: 'nav-switch' }, [
-    h('button', { type: 'button', text: '← 초보자용 4단계 안내로 보기', onclick: () => setMode('wizard') }),
+    h('button', { type: 'button', text: '← 초보자용 5단계 안내로 보기', onclick: () => setMode('wizard') }),
   ]));
 }
 
@@ -2010,6 +2022,12 @@ function onPasteApplied(kind, msg) {
   if (msg) toast(msg);
 }
 function renderTab() {
+  if (!['wiz-deploy', 'deploy'].includes(state.tab)) {
+    const ghOv = document.getElementById('gh-right-pane-overlay');
+    const fStage = document.getElementById('frame-stage');
+    if (ghOv) ghOv.hidden = true;
+    if (fStage) fStage.style.display = '';
+  }
   const list = state.mode === 'wizard' ? WIZARD_STEPS : TABS;
   const tab = list.find((t) => t.id === state.tab) || list[0];
   state.tab = tab.id;
@@ -2432,7 +2450,8 @@ async function refreshZipAudit(silent = false) {
   state.zipAuditLoading = true;
   try {
     state.lastZipAudit = await E.callJson('audit_zip', JSON.stringify(state.data));
-    if (['wiz-finish', 'export', 'deploy'].includes(state.tab)) {
+    if (state.lastZipAudit && state.lastZipAudit.build_version) state.lastPublicBuildVersion = state.lastZipAudit.build_version;
+    if (['wiz-finish', 'wiz-deploy', 'export', 'deploy'].includes(state.tab)) {
       const p = $('#panel');
       const top = p ? p.scrollTop : 0;
       renderTab();
@@ -3086,7 +3105,7 @@ const CUSTOM = {
     box.appendChild(renderReadinessPanel({ onRerender: () => { saveNow(); renderTab(); }, toast }));
     box.appendChild(renderEventTypeStarterPanel({ closable: false }));
     box.appendChild(h('div', { class: 'mode-callout' }, [
-      h('p', { text: '처음 홈페이지를 만드시나요? 어려운 기술 용어 없이 4단계만 따라가며 완성할 수 있는 초보자 안내 모드가 준비되어 있습니다.' }),
+      h('p', { text: '처음 홈페이지를 만드시나요? 어려운 기술 용어 없이 5단계만 따라가며 완성할 수 있는 초보자 안내 모드가 준비되어 있습니다.' }),
       h('button', { type: 'button', class: 'btn-sm', text: '단계별 안내 (초보자) 모드로 전환', onclick: () => setMode('wizard', 'wiz-basic') }),
     ]));
     box.appendChild(h('p', { class: 'lead', text: '행사 정보를 채우면 오른쪽에 홈페이지가 바로 보입니다. 다 되면 ZIP 을 받아 GitHub 에 올리면 끝입니다. 입력한 내용은 이 브라우저에만 자동 저장되며, 이 도구는 어떤 서버에도 내용을 보내지 않습니다(아래 AI 기능을 쓸 때만 고른 AI 서비스로 자료가 전송됩니다).' }));
@@ -3415,22 +3434,44 @@ const CUSTOM = {
     return box;
   },
 
+  wizDeploy() {
+    return CUSTOM.deploy();
+  },
+
   deploy() {
     const box = h('div', { class: 'custom' });
-    box.appendChild(h('div', { class: 'row', style: 'justify-content:flex-end;margin-bottom:8px' }, [
-      renderReadinessReturnChip('account', '업무용 계정·GitHub 기관 조직 준비 안내 열기 →', () => {
-        state.tab = state.mode === 'wizard' ? 'wiz-basic' : 'start';
-        renderNav(); renderTab();
-      }),
-    ]));
-    box.appendChild(renderDeployGuide({
-      getRoot: () => state.data,
+    box.appendChild(renderGithubOpsStudio({
+      getState: () => state,
       onChanged: changed,
+      saveNow,
+      renderNav,
+      renderTab,
+      setPreviewBuildMode,
+      refreshPreview,
+      refreshCheck,
+      refreshZipAudit,
       downloadZip,
       downloadHandover,
       downloadOriginal,
-      getZipAudit: () => state.lastZipAudit,
-      refreshZipAudit: () => refreshZipAudit(false),
+      jumpToPath,
+      openAccountReadiness: () => {
+        state.tab = state.mode === 'wizard' ? 'wiz-basic' : 'start';
+        openReadinessCard('account', () => { renderNav(); renderTab(); });
+      },
+      verifyRemoteUrlViaServer: async (url) => {
+        if (!heroUiState.serverInfo || !heroUiState.serverInfo.connected || !heroUiState.serverInfo.sessionToken) return '';
+        const r = await fetch('/api/github-ops/check-live', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Studio-Session': heroUiState.serverInfo.sessionToken },
+          body: JSON.stringify({ url }),
+        });
+        const j = await r.json();
+        if (j && j.ok && j.html_excerpt) return j.html_excerpt;
+        if (j && j.http_status && j.http_status !== 200) {
+          throw Object.assign(new Error('HTTP ' + j.http_status), { httpStatus: j.http_status });
+        }
+        return '';
+      },
       toast,
     }));
     box.appendChild(renderPrepChecklist({
@@ -3462,7 +3503,8 @@ function wizStepForPath(p) {
   if (/^registration\.(status|deadline|fee|form_url|note)$/.test(p)) return 'wiz-basic';
   if (p.startsWith('speakers') || p.startsWith('program')) return 'wiz-schedule';
   if (p === 'theme' || p === 'web_style' || p.startsWith('web_design') || p.startsWith('scene_design') || p.startsWith('editorial_design') || p.startsWith('photo_rights') || p.startsWith('hero') || p === 'logo.src' || p === 'logo.alt') return 'wiz-theme';
-  if (p.startsWith('published_poster') || p.startsWith('abstract_book') || p === 'site_url') return 'wiz-finish';
+  if (p === 'site_url') return 'wiz-deploy';
+  if (p.startsWith('published_poster') || p.startsWith('abstract_book')) return 'wiz-finish';
   return null;
 }
 function fullTabForPath(p) {
@@ -3824,8 +3866,50 @@ function renderExportSeparatedCards() {
       ]) : h('div', { class: 'row', style: 'margin-bottom:10px' }, [
         h('button', { type: 'button', class: 'btn-sm ghost', text: '내려받기 전 실제 ZIP 파일 목록 확인', onclick: () => refreshZipAudit(false) }),
       ]),
-      h('div', { class: 'row' }, [
+      h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;margin-bottom:10px' }, [
+        h('button', {
+          type: 'button',
+          class: 'btn-sm ghost',
+          id: 'btn-step4-compare-draft',
+          text: '오른쪽: 편집 시안 보기',
+          onclick: () => setPreviewBuildMode('draft'),
+        }),
+        h('button', {
+          type: 'button',
+          class: 'btn-sm ghost',
+          id: 'btn-step4-compare-public',
+          text: '오른쪽: 실제 공개본 보기 (미승인·모의 이미지 제외 대조)',
+          onclick: () => setPreviewBuildMode('public'),
+        }),
+        audit && audit.build_version ? h('span', { class: 'badge ok', text: `공개본 버전: ${audit.build_version}` }) : null,
+      ]),
+      h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, [
         h('button', { type: 'button', class: 'btn', text: '홈페이지 게시용 ZIP 받기', onclick: downloadZip }),
+        (!state.check || state.check.errors.length === 0) ? h('button', {
+          type: 'button',
+          class: 'btn',
+          id: 'btn-go-github-deploy',
+          style: 'background:var(--ink);border-color:var(--ink)',
+          text: 'GitHub에 홈페이지 올리기 (⑤ 공개·운영) →',
+          onclick: () => {
+            state.tab = state.mode === 'wizard' ? 'wiz-deploy' : 'deploy';
+            renderNav();
+            renderTab();
+            $('#panel').scrollTop = 0;
+          },
+        }) : null,
+        h('button', {
+          type: 'button',
+          class: 'btn-sm ghost',
+          id: 'btn-already-have-zip-deploy',
+          text: '이미 ZIP을 받았습니다 · 업로드 안내 열기 →',
+          onclick: () => {
+            state.tab = state.mode === 'wizard' ? 'wiz-deploy' : 'deploy';
+            renderNav();
+            renderTab();
+            $('#panel').scrollTop = 0;
+          },
+        }),
         h('a', { class: 'btn-sm ghost', href: 'docs/manual-github-pages.html', target: '_blank', rel: 'noopener', text: 'GitHub Pages 운영 매뉴얼 ↗' }),
       ]),
     ]),
