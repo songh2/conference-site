@@ -617,6 +617,26 @@ def stage_public_site(site_dir, index_html_text, public_data, want_ics=False, ic
         dst.write_bytes(raw_bytes)
         copied.append(norm_ref)
 
+    # v4.2: 공개 허용된 순수 벡터 일러스트·세션 픽토그램 SVG 원본 복사 (내부 구도 비교 스케치·안전영역 가이드·내부 프롬프트 제외)
+    illust_src_dir = site_root / "assets" / "illustrations"
+    ed_cfg = public_data.get("editorial_design") if isinstance(public_data.get("editorial_design"), dict) else {}
+    if (
+        illust_src_dir.is_dir()
+        and not illust_src_dir.is_symlink()
+        and ed_cfg.get("active_fallback") != "monograph-ledger"
+        and ed_cfg.get("visual_mode") != "typographic"
+    ):
+        for svg_cand in sorted(illust_src_dir.glob("*.svg")):
+            if svg_cand.name.startswith(("sketch-", "safe-zone-")):
+                continue
+            rel_ref = f"assets/illustrations/{svg_cand.name}"
+            safe_ok, _ = is_safe_local_asset_file(site_root, rel_ref)
+            if safe_ok:
+                dst_svg = stage_dir / rel_ref
+                dst_svg.parent.mkdir(parents=True, exist_ok=True)
+                dst_svg.write_bytes(svg_cand.read_bytes())
+                copied.append(rel_ref)
+
     if want_ics and ics_text:
         ics_dst = stage_dir / "assets" / "conference.ics"
         ics_dst.parent.mkdir(parents=True, exist_ok=True)

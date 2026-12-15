@@ -164,6 +164,7 @@ def build(site_dir, deploy_dir=None, quiet=False, allow_pending_preview=False):
     from ics_export import build_ics
     from preflight import SITE_README_TEMPLATE, compute_removed_github_files, inspect_public_asset_policy, stage_public_site, sync_staged_to_deploy
     from editorial_engine import EDITORIAL_STYLE_ID, build_editorial_web_html, resolve_editorial_plan
+    import topic_illustration as TI
     from photo_pipeline import filter_data_for_public_deploy
     from scene_engine import SCENE_STYLE_ID, build_scene_web_html
     from web_design import NEW_WEB_STYLE_IDS, build_web_composition
@@ -184,17 +185,29 @@ def build(site_dir, deploy_dir=None, quiet=False, allow_pending_preview=False):
     )
     web_style = str(data.get("web_style") or "default").strip()
 
+    # v4.2: editorial 모드일 때 주제 일러스트·세션 픽토그램 독립 SVG 원본을 site_dir/assets/illustrations 에 준비하고 고정 해시를 유지한다.
+    ti_ws = None
+    if web_style == EDITORIAL_STYLE_ID:
+        ti_ws = TI.ensure_illustration_workspace(data, site_dir=site_dir, write_files=True)
+        for iw in ti_ws.get("warnings") or []:
+            if not quiet:
+                print(f"WARN  {iw}")
+
     # JSON 을 <script> 안에 넣을 때 '</' 가 태그 종료로 해석되지 않도록 이스케이프
     data_json = json.dumps(public, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 
     def _render_html_for(pub_obj):
         p_json = json.dumps(pub_obj, ensure_ascii=False, separators=(",", ":")).replace("</", "<\/")
         if web_style == EDITORIAL_STYLE_ID:
-            plan = resolve_editorial_plan(pub_obj)
+            render_in = copy.deepcopy(pub_obj)
+            render_in["_site_dir"] = str(site_dir)
+            if ti_ws and isinstance(ti_ws.get("ledger"), dict):
+                render_in["_illustration_ledger"] = ti_ws["ledger"]
+            plan = resolve_editorial_plan(render_in)
             for cw in plan.get("crop_warnings") or []:
                 if not quiet:
                     print(f"WARN  {cw}")
-            return build_editorial_web_html(pub_obj, embedded_only=False, compare_preview=False, has_static_ics=want_ics)
+            return build_editorial_web_html(render_in, embedded_only=False, compare_preview=False, has_static_ics=want_ics)
         if web_style == SCENE_STYLE_ID:
             return build_scene_web_html(pub_obj, embedded_only=False, compare_preview=False, has_static_ics=want_ics)
         if web_style in NEW_WEB_STYLE_IDS:

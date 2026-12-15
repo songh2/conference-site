@@ -3,7 +3,7 @@
 //       group(하위 항목), list(반복 항목), bilist(한/영 문구 목록), asset(파일 올리기),
 //       speakerRef(연사 연결), days(참석일 선택), slides(발표자료), theme(배색)
 
-const KIND = [['talk', '강연'], ['registration', '등록'], ['break', '휴식'], ['meal', '식사'], ['social', '만찬·친교'], ['meeting', '회의'], ['other', '기타']];
+const KIND = [['talk', '강연'], ['session', '주제 세션 표제 (픽토그램 자동 연결)'], ['part', '부(Part) 표제 (보조 삽화 연결)'], ['registration', '등록'], ['break', '휴식'], ['meal', '식사'], ['social', '만찬·친교'], ['meeting', '회의'], ['other', '기타']];
 const ROUTE_ICONS = [['subway', '지하철'], ['bus', '버스'], ['taxi', '택시'], ['plane', '공항·비행기'], ['walk', '도보'], ['pin', '기타 (위치 핀)']];
 const ROUTE_ICON_LABEL = Object.fromEntries(ROUTE_ICONS);
 export const NEW_WEB_STYLES = [

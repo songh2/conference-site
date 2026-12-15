@@ -28,7 +28,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import editorial_engine as EE  # noqa: E402
 import photo_pipeline as PP  # noqa: E402
-import signage_preflight as SP  # noqa: E402
+import signage_preflight as SP
+import topic_illustration as TI  # noqa: E402
 
 SERIF_STACK_SVG = "'Noto Serif CJK KR', 'Source Han Serif K', 'AppleMyungjo', 'Nanum Myeongjo', serif"
 SANS_STACK_SVG = "'Noto Sans CJK KR', 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif"
@@ -320,6 +321,19 @@ def _render_vector_motif_svg(ident, x_mm, y_mm, w_mm, h_mm, side="left", accent_
 
     if w_mm <= 8 or h_mm <= 8:
         return ""
+
+    if fam in ("orbital-limb-horizon", "performance-ribbon-notation", "mathematical-modular-plate", "editorial-synthesis-plate"):
+        ipal = ((ident.get("illustration_scope") or {}).get("palette")) or {}
+        return TI.render_signage_extracted_motif_svg(
+            fam,
+            ipal,
+            x_mm,
+            y_mm,
+            w_mm,
+            h_mm,
+            side=side,
+            dark_bg=dark_bg,
+        )
 
     if fam == "gate-diagonal":
         y_a = y_mm + h_mm * (0.76 if side == "left" else 0.34)

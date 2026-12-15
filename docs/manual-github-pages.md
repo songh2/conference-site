@@ -302,3 +302,71 @@ GitHub 저장소에 파일을 업로드하고 배포가 끝난 뒤 실제 참가
 ### 12-3. 제작 업체 사양 확인용 표준 문의 문안 (복사용)
 
 > 학회 현수막 제작을 준비하고 있습니다. 첨부 예정인 설치 위치별 완성 크기와 수량을 기준으로 권장 소재, 후가공 방식, 실제 인쇄 가능 영역, 사방 여백과 도련, 원고 축척, 최소 해상도와 선 굵기, 색상 프로파일, 글꼴 처리, 파일 형식, 교정 방법을 알려 주십시오. 가능하면 해당 규격의 원고 틀도 부탁드립니다. 현재는 제작 사양 확인 단계이며 발주 확정은 별도로 안내드리겠습니다.
+
+
+## 13. 사진 없이 주제 일러스트로 시작·교체·복원·무과금 재출력 (v4.2)
+
+실사진이 없거나 장소 사진이 학회 주제를 설명하지 못할 때, 학회 제목·개최 취지·세션/부 제목·발표 초록의 핵심 사물과 관계를 분석해 **순수 편집 가능 벡터(SVG) 대표 일러스트**와 **세션 ID 귀속 맞춤형 픽토그램(24×24 표준판 + 16px 뭉침 방지 전용판)**을 비용 없이(`$0.00`) 생성·관리합니다.
+
+### 13-1. 사진 없이 시작하기
+
+- **클릭 위치**: 웹 편집기 **3. 디자인 선택 → 편집 디자인 3.0 구성 선택 → v4.2 시각 제작 방식**에서 **사진 없이 주제 그림 제작** 클릭 (세부 시간표에서 주제 세션 구분 행은 `구분`을 **주제 세션 표제 (픽토그램 자동 연결)** 또는 **부(Part) 표제**로 선택).
+- **실제 파일명**: `conference.json` (`editorial_design.visual_mode`), `assets/illustrations/hero-topic.svg`, `assets/illustrations/picto-*.svg`, `assets/illustrations/illustration_manifest.json`
+- **변경 예시 (사진 폴더와 API 키 없이 즉시 제작)**:
+  ```json
+  "web_style": "editorial",
+  "hero": { "image": "" },
+  "editorial_design": {
+    "visual_mode": "illustration",
+    "composition": "illustrated-plate",
+    "session_pictograms": true
+  }
+  ```
+  ```sh
+  python3 scripts/topic_illustration.py sites/example-2027 --mode build
+  python3 scripts/build.py sites/example-2027 --deploy dist/example-2027
+  ```
+- **성공 화면**: 사진 폴더가 있어도 래스터 사진을 불러오지 않으며, 빈 이미지 상자나 무관한 대학 사진 없이 학회 주제에 맞춘 순수 벡터 대표 도판과 주제 세션별 픽토그램(개회·휴식·식사·폐회 제외)이 홈페이지·A2 포스터·무대 현수막·6초 GIF/MP4에 일관되게 반영됩니다.
+- **실패 시 복구법**:
+  - 대표 그림과 세션 표식을 모두 생략한 순수 텍스트 조판이 필요하면 **활자 중심**(`"visual_mode": "typographic"`)을 선택해 즉시 전환합니다.
+
+### 13-2. 그림 한 개만 교체하기 (외부 제작 SVG 가져오기 및 단일 재생성)
+
+- **클릭 위치**: 웹 편집기 **3. 디자인 선택 → v4.2 시각 제작 방식**에서 **내 SVG 파일로 교체** 클릭(또는 **한국어 생성 문안 복사 ($0.00)**로 개인정보가 제거된 문안을 복사해 외부 도구에서 벡터 제작 후 업로드, 특정 항목만 다시 그릴 때는 **대표 그림만 다시 만들기 ($0.00)** 클릭).
+- **실제 파일명**: `assets/illustrations/hero-topic.svg` 또는 `assets/illustrations/picto-세션ID-24.svg`, `assets/illustrations/safe-zone-guide.svg`
+- **변경 예시 (특정 세션 픽토그램 1개만 교체 또는 재생성)**:
+  ```sh
+  python3 scripts/topic_illustration.py sites/example-2027 --mode replace --target hero --file custom-hero.svg
+  python3 scripts/topic_illustration.py sites/example-2027 --mode regenerate-one --target session:sess-01
+  ```
+- **성공 화면**: 지정한 그림 1개만 살균 검증(`<script>`, `on*` 이벤트, 원격 주소, 비트맵 `<image>` 위장 차단)과 제목 안전 영역 가이드를 거쳐 교체되며, 나머지 고정된 대표 그림과 다른 세션 픽토그램의 SHA-256 해시는 그대로 유지됩니다.
+- **실패 시 복구법**:
+  - 가져온 SVG 안에 비트맵(`<image>`)이 들어 있으면 순수 벡터 원본 보호를 위해 교체가 거부됩니다. 벡터 경로(`<path>`, `<circle>` 등)로 저장한 SVG를 다시 지정하세요.
+
+### 13-3. 승인본 복원하기
+
+- **클릭 위치**: 웹 편집기 **3. 디자인 선택 → v4.2 시각 제작 방식 → 이전 버전 복원** 클릭.
+- **실제 파일명**: `conference.json` (`_illustration_ledger.assets`), `assets/illustrations/hero-topic.svg`
+- **변경 예시 (직전 승인 원본 즉시 복원)**:
+  ```sh
+  python3 scripts/topic_illustration.py sites/example-2027 --mode restore --target hero
+  python3 scripts/build.py sites/example-2027 --deploy dist/example-2027
+  ```
+- **성공 화면**: 교체하거나 다시 만든 그림이 마음에 들지 않을 때 보관된 직전 승인 SVG와 원래 해시로 즉시 되돌아가며, 작업 중 파일이 실수로 삭제되어도 승인 백업본에서 자동 복구됩니다.
+- **실패 시 복구법**:
+  - 복원 이력이 비어 있을 때는 `git checkout -- sites/example-2027/conference.json`으로 커밋된 승인 원고를 되돌린 뒤 다시 빌드합니다.
+
+### 13-4. 비용 없이 재출력하기 ($0.00 무과금 문구·시간 수정 및 전 매체 재출력)
+
+- **클릭 위치**: 웹 편집기 **2. 일정·연사**에서 연사명·발표 시각·강의실을 수정한 뒤 **4. 결과물·배포**에서 **배포용 ZIP 받기**, **인쇄용 포스터 만들기**, **현장 인쇄물 바로 만들기** 클릭.
+- **실제 파일명**: `dist/example-2027/index.html`, `poster-A2.pdf`, `stage-01_front_6000x900mm_scale-1-10_r01_PROOF.pdf`, `motion-example-2027-ko-typo-600x750-email.gif`
+- **변경 예시 (유료 API 호출 0회로 전 매체 일괄 재출력)**:
+  ```sh
+  python3 scripts/build.py sites/example-2027 --deploy dist/example-2027
+  python3 scripts/make_poster.py sites/example-2027 --layout editorial --size A2 --lang both
+  python3 scripts/make_signage.py sites/example-2027 --out dist/example-2027-signage --rev 1
+  python3 scripts/make_motion_poster.py sites/example-2027 --out dist/example-2027-motion --lang ko --photo-mode typographic
+  ```
+- **성공 화면**: 연사명이나 발표 시각을 고쳐도 승인·고정된 SVG 원화는 단 1바이트도 다시 생성되지 않고(해시 불변, API 호출 `0회`, 비용 `$0.00`), 홈페이지·A2 포스터·무대 현수막·6초 홍보 영상/GIF의 글자만 최신 원고로 정확히 갱신됩니다.
+- **실패 시 복구법**:
+  - 선택형 이미지 API 미리보기(`python3 scripts/topic_illustration.py sites/example-2027 --mode api-preview`)는 전송 예정 문안과 예산 상한만 점검하며 키가 없거나 허용하지 않으면 절대 외부로 요청을 보내지 않습니다.

@@ -36,7 +36,8 @@ import archetypes as ARCH  # noqa: E402
 import web_design as WD  # noqa: E402
 import preflight as PF  # noqa: E402
 import scene_engine as SE  # noqa: E402
-import photo_pipeline as PP  # noqa: E402
+import photo_pipeline as PP
+import topic_illustration as TI  # noqa: E402
 import editorial_engine as EE  # noqa: E402
 import make_motion_poster as MMP  # noqa: E402
 import signage_preflight as SP  # noqa: E402
@@ -509,20 +510,85 @@ def deleted_github_files(previous_paths_json, data_json):
 
 
 def editorial_plan(data_json):
-    """v3.0 편집 디자인 결정값(표지 구성·본문 구조·서체·사진 크롭 경고·권리 보류 상태)을 반환한다."""
+    """v3.0~4.2 편집 디자인 결정값(시각 모드·추천 사유·표지 구성·본문 구조·서체·사진 크롭 경고·권리 보류 상태)을 반환한다."""
     raw = _loads(data_json)
     plan = EE.resolve_editorial_plan(raw)
     gov = PP.inspect_photo_governance(raw, for_public_deploy=True)
     return json.dumps({
         "style": EE.EDITORIAL_STYLE_ID,
+        "visual_mode": plan["visual_mode"],
+        "visual_mode_requested": plan["visual_mode_requested"],
+        "visual_mode_reason_ko": plan["visual_mode_reason_ko"],
+        "illustration_grammar": plan["illustration_grammar"],
+        "session_pictograms_enabled": plan["session_pictograms_enabled"],
+        "thematic_session_count": len(plan["thematic_sessions"]),
         "composition": plan["composition"],
         "body_mode": plan["body_mode"],
         "title_font": plan["title_font"],
         "paper_tone": plan["paper_tone"],
         "crop_warnings": plan["crop_warnings"],
+        "illustration_warnings": plan["illustration_warnings"],
         "governance_warnings": gov["warnings"],
         "excluded_public_refs": gov["excluded_public_refs"],
     }, ensure_ascii=False)
+
+
+def topic_illustration_plan(data_json):
+    """v4.2 학회 주제·세션 의미 분석 결과, 1문장 추천 사유, 한국어 프롬프트, SVG 미리보기 및 자산 해시를 반환한다."""
+    raw = _loads(data_json)
+    ws = TI.ensure_illustration_workspace(raw, site_dir=None, write_files=False)
+    return json.dumps({
+        "visual_mode": ws["visual_mode"],
+        "grammar": ws["analysis"]["grammar"],
+        "internal_thesis_ko": ws["analysis"]["internal_thesis_ko"],
+        "prompt_ko": ws["analysis"]["prompt_ko"],
+        "sessions": ws["analysis"]["sessions"],
+        "hero_svg": ws["svgs"].get("hero") or "",
+        "composition_sketch_svg": ws["svgs"].get("composition_sketch") or "",
+        "pictograms_24": ws["svgs"].get("pictograms_24") or {},
+        "pictograms_16": ws["svgs"].get("pictograms_16") or {},
+        "ledger": ws["ledger"],
+        "warnings": ws["warnings"],
+        "cost_usd": 0.0,
+    }, ensure_ascii=False)
+
+
+def topic_illustration_regenerate_one(data_json, target_key="hero"):
+    """v4.2 지정된 단일 그림(hero 또는 session:<id>)만 재생성하고 나머지 고정 자산 해시는 그대로 유지한다."""
+    raw = _loads(data_json)
+    ws = TI.ensure_illustration_workspace(raw, site_dir=None, write_files=False, force_regenerate_keys=[str(target_key or "hero")])
+    raw["_illustration_ledger"] = ws["ledger"]
+    return json.dumps({
+        "updated_data": raw,
+        "target_key": target_key,
+        "asset": (ws["ledger"].get("assets") or {}).get(target_key),
+    }, ensure_ascii=False)
+
+
+def topic_illustration_replace_svg(data_json, target_key, external_svg_text):
+    """v4.2 운영자가 가져온 외부 SVG를 살균 검증한 뒤 지정 그림만 교체하고 제목 안전 영역 가이드를 반환한다."""
+    raw = _loads(data_json)
+    res = TI.replace_illustration_with_external_svg(raw, str(target_key or "hero"), str(external_svg_text or ""), site_dir=None)
+    return json.dumps({
+        "updated_data": raw,
+        "result": res,
+    }, ensure_ascii=False)
+
+
+def topic_illustration_restore(data_json, target_key="hero"):
+    """v4.2 지정 그림을 직전 승인 버전으로 즉시 복원한다."""
+    raw = _loads(data_json)
+    res = TI.restore_previous_illustration(raw, str(target_key or "hero"), site_dir=None)
+    return json.dumps({
+        "updated_data": raw,
+        "result": res,
+    }, ensure_ascii=False)
+
+
+def topic_illustration_api_preview(data_json):
+    """v4.2 선택형 유료 API 비과금 사전 미리보기(개인정보 제거 확인·예산 상한·중단 조건)를 반환한다."""
+    raw = _loads(data_json)
+    return json.dumps(TI.build_optional_api_gate_preview(raw), ensure_ascii=False)
 
 
 

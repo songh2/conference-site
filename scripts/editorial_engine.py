@@ -31,6 +31,7 @@ import re
 from pathlib import Path
 
 import photo_pipeline as PP
+import topic_illustration as TI
 import preflight as PF
 
 EDITORIAL_STYLE_ID = "editorial"
@@ -40,6 +41,7 @@ COMPOSITIONS = (
     "threshold-nocturne",
     "monograph-ledger",
     "split-panorama",
+    "illustrated-plate",
 )
 BODY_MODES = (
     "auto",
@@ -362,8 +364,18 @@ def resolve_editorial_plan(data):
     locked_rec = d.get("_design_record") if isinstance(d.get("_design_record"), dict) else {}
 
     hero = d.get("hero") if isinstance(d.get("hero"), dict) else {}
-    hero_img = str(hero.get("image") or "").strip()
+    raw_hero_img = str(hero.get("image") or "").strip()
     active_fallback = str(ed.get("active_fallback") or "").strip()
+
+    # v4.2: 시각 모드(auto / photo / illustration / typographic) 및 주제 일러스트·세션 픽토그램 워크스페이스 해석
+    ti_ws = TI.ensure_illustration_workspace(d, site_dir=d.get("_site_dir"), write_files=False)
+    vmode_info = ti_ws["visual_mode"]
+    ti_ana = ti_ws["analysis"]
+    # '사진 없이 주제 그림 제작' 또는 '활자 중심'일 때는 사진 폴더가 있어도 래스터 사진을 불러오지 않는다 (4.2 ①)
+    if vmode_info["ignores_photo_folder"] or raw_hero_img.startswith("assets/illustrations/") or raw_hero_img.endswith(".svg"):
+        hero_img = ""
+    else:
+        hero_img = raw_hero_img
 
     # 사진 권리 대장에서 자산 가이드 조회(있을 경우 피사체 보존 영역·암부 특성만 일반 속성으로 참조)
     rights_map = {}
@@ -387,7 +399,11 @@ def resolve_editorial_plan(data):
 
     # 1) 표지 공간 구성(composition) 결정
     req_comp = str(ed.get("composition") or locked_rec.get("editorial_composition") or "auto").strip()
-    if active_fallback == "monograph-ledger" or not hero_img:
+    if active_fallback == "monograph-ledger" or req_comp == "monograph-ledger" or vmode_info["effective_mode"] == "typographic":
+        composition = "monograph-ledger"
+    elif req_comp == "illustrated-plate" or (vmode_info["effective_mode"] == "illustration" and req_comp in ("", "auto", "illustrated-plate")):
+        composition = "illustrated-plate" if ti_ws["svgs"].get("hero") else "monograph-ledger"
+    elif not hero_img:
         composition = "monograph-ledger"
     elif req_comp in COMPOSITIONS and req_comp != "auto":
         composition = req_comp
@@ -430,9 +446,19 @@ def resolve_editorial_plan(data):
     if paper_tone not in PAPER_TONES:
         paper_tone = "warm-paper"
     pal = dict(PAPER_PALETTES[paper_tone])
+    if composition == "illustrated-plate":
+        tpal = ti_ana["palette"]
+        pal["bg"] = tpal["paper"]
+        pal["surface"] = tpal["surface"]
+        pal["band_bg"] = tpal["surface"]
+        pal["ink"] = tpal["ink"]
+        pal["muted"] = tpal["muted"]
+        pal["rule"] = tpal["rule"]
+        pal["rule_strong"] = tpal["primary_plane"]
+        pal["default_accent"] = tpal["accent"]
 
     raw_accent = str(ed.get("accent") or "").strip() or pal["default_accent"]
-    accent = ensure_accessible_accent(raw_accent, pal["bg"], min_ratio=4.6)
+    accent = ensure_accessible_accent(raw_accent, pal["bg"], min_ratio=4.5 if composition == "illustrated-plate" else 4.6)
 
     # 4) 데스크톱·모바일 초점 및 크롭 박스
     desk_crop = ed.get("desktop_crop") or guide.get("desktop_crop") or [0.0, 0.14, 1.0, 0.90]
@@ -482,6 +508,20 @@ def resolve_editorial_plan(data):
         "responsive_picture": ed.get("responsive_picture") if isinstance(ed.get("responsive_picture"), dict) else None,
         "poster_photo_mode": str(ed.get("poster_photo_mode") or "auto").strip(),
         "crop_warnings": crop_warnings,
+        "visual_mode": vmode_info["effective_mode"],
+        "visual_mode_requested": vmode_info["requested_mode"],
+        "visual_mode_reason_ko": vmode_info["recommendation_reason_ko"],
+        "illustration_grammar": ti_ana["grammar"],
+        "illustration_palette": ti_ana["palette"],
+        "illustration_hero_svg": ti_ws["svgs"].get("hero") or "",
+        "illustration_bridge_svg": ti_ws["svgs"].get("bridge") or "",
+        "illustration_caption": ti_ana["concept_caption"],
+        "session_pictograms_enabled": bool(vmode_info["session_pictograms_enabled"]),
+        "session_pictograms_24": ti_ws["svgs"].get("pictograms_24") or {},
+        "session_pictograms_16": ti_ws["svgs"].get("pictograms_16") or {},
+        "thematic_sessions": ti_ana["sessions"],
+        "illustration_warnings": ti_ws["warnings"],
+        "illustration_ledger": ti_ws["ledger"],
     }
 
 
@@ -509,10 +549,16 @@ def validate_editorial_design(ed, errors, warnings):
     acc = ed.get("accent")
     if acc not in (None, "") and not re.match(r"^#[0-9a-fA-F]{6}$", str(acc)):
         errors.append(f"editorial_design.accent 는 #RRGGBB 형식이어야 합니다 → {acc!r}")
+    vm = ed.get("visual_mode")
+    if vm not in (None, "") and vm not in TI.VISUAL_MODES:
+        errors.append(f"editorial_design.visual_mode 는 {', '.join(TI.VISUAL_MODES)} 중 하나여야 합니다 → {vm!r}")
+    sp_flag = ed.get("session_pictograms")
+    if sp_flag is not None and not isinstance(sp_flag, bool):
+        errors.append("editorial_design.session_pictograms 는 불리언(true/false)이어야 합니다")
 
 
 MOTION_MODES = ("auto", "off", "custom")
-MOTION_MOTIFS = ("auto", "none", "window-rule", "gate-diagonal", "dome-luminance", "series-step", "ledger-rule")
+MOTION_MOTIFS = ("auto", "none", "window-rule", "gate-diagonal", "dome-luminance", "series-step", "ledger-rule", "orbital-arc", "sangmo-ribbon", "congruence-axis", "synthesis-strata")
 MOTION_SCROLL_TARGETS = ("program", "speakers", "registration", "venue")
 MOTION_MOBILES = ("short", "off", "match")
 MOTION_FALLBACKS = ("static",)
@@ -562,7 +608,9 @@ def resolve_shared_identity(data):
     main_en, yr_en = split_title_and_year(t_en)
 
     # 대표 벡터 모티프 계열 도출
-    if comp == "threshold-nocturne":
+    if comp == "illustrated-plate":
+        motif_family = plan["illustration_grammar"]
+    elif comp == "threshold-nocturne":
         motif_family = "gate-diagonal"
     elif comp == "split-panorama" and plan["bottom_anchored_photo"]:
         motif_family = "dome-horizon"
@@ -570,7 +618,7 @@ def resolve_shared_identity(data):
         motif_family = "window-perspective"
     else:
         ed = d.get("editorial_design") if isinstance(d.get("editorial_design"), dict) else {}
-        if str(ed.get("motif_family") or "") in ("window-perspective", "gate-diagonal", "dome-horizon", "ledger-spine"):
+        if str(ed.get("motif_family") or "") in ("window-perspective", "gate-diagonal", "dome-horizon", "ledger-spine", "orbital-limb-horizon", "performance-ribbon-notation", "mathematical-modular-plate", "editorial-synthesis-plate"):
             motif_family = str(ed["motif_family"])
         elif plan.get("asset_id") == "B02":
             motif_family = "window-perspective"
@@ -578,14 +626,24 @@ def resolve_shared_identity(data):
             motif_family = "ledger-spine"
 
     is_dark_family = (motif_family == "gate-diagonal")
-    print_stage_bg = "#0E131D" if is_dark_family else "#F8F6F1"
-    print_stage_ink = "#F7F4EC" if is_dark_family else "#141619"
-    print_accent = "#D98A2B" if is_dark_family else "#9E5610"
-    print_color_note = (
-        "야간 정문 계열: 무대 조명 반사에서도 암부 묻힘을 막기 위해 바탕 명도를 #080C13→#0E131D로 +4% 보정하고 명조 획 굵기를 Bold(700)로 고정"
-        if is_dark_family else
-        "따뜻한 종이 계열: 강연장 무대 상부 조명과 원단 반사를 고려해 바탕을 #F6F4EF→#F8F6F1(미색 원단 기준)로 보정하고 창빛 강조색(#9E5610)은 창 1곳·기준선 1곳에만 제한"
-    )
+    if comp == "illustrated-plate":
+        ipal = plan["illustration_palette"]
+        print_stage_bg = ipal["print_stage_bg"]
+        print_stage_ink = ipal["print_stage_ink"]
+        print_accent = ipal["print_accent"]
+        print_color_note = (
+            f"주제 일러스트({motif_family}) 계열: 무대 조명 반사를 고려한 미색 원단({print_stage_bg}) 위에 "
+            f"인물·세부 장식을 덜어 낸 대표 선·면 모티프와 별색({print_accent})만 추출해 원거리 가독성을 확보"
+        )
+    else:
+        print_stage_bg = "#0E131D" if is_dark_family else "#F8F6F1"
+        print_stage_ink = "#F7F4EC" if is_dark_family else "#141619"
+        print_accent = "#D98A2B" if is_dark_family else "#9E5610"
+        print_color_note = (
+            "야간 정문 계열: 무대 조명 반사에서도 암부 묻힘을 막기 위해 바탕 명도를 #080C13→#0E131D로 +4% 보정하고 명조 획 굵기를 Bold(700)로 고정"
+            if is_dark_family else
+            "따뜻한 종이 계열: 강연장 무대 상부 조명과 원단 반사를 고려해 바탕을 #F6F4EF→#F8F6F1(미색 원단 기준)로 보정하고 창빛 강조색(#9E5610)은 창 1곳·기준선 1곳에만 제한"
+        )
 
     sponsors = []
     for idx, sp in enumerate(d.get("sponsors") or []):
@@ -671,6 +729,16 @@ def resolve_shared_identity(data):
             "allowed_media": allowed_media,
             "large_print_allowed": ("large_print" in allowed_media and photo_status == "approved"),
             "public_web_allowed": (hero_img not in gov.get("excluded_public_refs", [])) if hero_img else False,
+        },
+        "illustration_scope": {
+            "visual_mode": plan["visual_mode"],
+            "grammar": plan["illustration_grammar"],
+            "palette": plan["illustration_palette"],
+            "provenance": "직접 제작 SVG",
+            "paid_api_calls": 0,
+            "cost_usd": 0.0,
+            "session_pictograms_enabled": plan["session_pictograms_enabled"],
+            "thematic_session_count": len(plan["thematic_sessions"]),
         },
     }
 
@@ -786,6 +854,14 @@ def resolve_motion_plan(data, plan=None):
             motif = "series-step"
         elif plan["composition"] == "threshold-nocturne":
             motif = "gate-diagonal"
+        elif plan["composition"] == "illustrated-plate":
+            g_map = {
+                "orbital-limb-horizon": "orbital-arc",
+                "performance-ribbon-notation": "sangmo-ribbon",
+                "mathematical-modular-plate": "congruence-axis",
+                "editorial-synthesis-plate": "synthesis-strata",
+            }
+            motif = g_map.get(plan["illustration_grammar"], "synthesis-strata")
         elif plan["composition"] == "band-architecture":
             motif = "window-rule"
         elif plan["composition"] == "monograph-ledger":
@@ -1213,7 +1289,55 @@ def _render_cover_html(data, plan, reg_state, lang="ko"):
           </div>
         </section>"""
 
-    # 4) monograph-ledger (사진 없음 · 공개 배포 활자 대체본 · 연속 강연 · 장문 제목 표지)
+    # 4) v4.2 illustrated-plate (사진 없이 학회 주제·세션 분석으로 제작한 순수 벡터 대표 도판 + 표지-본문 경계 연결선)
+    if comp == "illustrated-plate" and plan.get("illustration_hero_svg"):
+        masthead = _render_masthead_html(data, plan, reg_state, lang, dark_mode=False)
+        cta_html = _render_primary_cta_html(reg_state, lang, variant="editorial")
+        host_obj = (data or {}).get("host")
+        host_html = (
+            f'<p class="ed-illust-host">{render_bi(host_obj, lang)}</p>'
+            if (isinstance(host_obj, dict) and (host_obj.get("ko") or host_obj.get("en")))
+            else ""
+        )
+        cap_obj = plan.get("illustration_caption") or {}
+        cap_html = (
+            f'<figcaption class="ed-illust-caption">{render_bi(cap_obj, lang)}</figcaption>'
+            if (cap_obj.get("ko") or cap_obj.get("en"))
+            else ""
+        )
+        bridge_svg = plan.get("illustration_bridge_svg") or ""
+        return f"""
+        {masthead}
+        <section class="ed-cover ed-cover-illustrated" aria-label="행사 표지" data-illustration-grammar="{esc(plan['illustration_grammar'])}">
+          <div class="ed-grid-wrap ed-illust-canvas">
+            <div class="ed-illust-copy">
+              {host_html}
+              {h1_block}
+              <div class="ed-illust-facts">
+                <div class="ed-illust-fact-row">
+                  <span class="ed-mono-k">{render_bi({"ko": "일시", "en": "Dates"}, lang)}</span>
+                  <span class="ed-mono-v">{render_bi(date_obj, lang)} <span class="ed-fact-tz">{esc(tz)}</span></span>
+                </div>
+                <div class="ed-illust-fact-row">
+                  <span class="ed-mono-k">{render_bi({"ko": "장소", "en": "Venue"}, lang)}</span>
+                  <span class="ed-mono-v">{render_bi(venue_obj, lang)} {copy_btn_html}</span>
+                </div>
+              </div>
+              <div class="ed-illust-actions">{cta_html}</div>
+            </div>
+            <figure class="ed-illust-plate-wrap" id="ed-motion-anchor-illust">
+              <div class="ed-illust-svg-frame" role="img" aria-label="{esc(tx(cap_obj, lang) or tx(data.get('title'), lang))}">
+                {plan['illustration_hero_svg']}
+              </div>
+              {cap_html}
+            </figure>
+          </div>
+          <div class="ed-grid-wrap ed-illust-bridge-wrap" aria-hidden="true">
+            {bridge_svg}
+          </div>
+        </section>"""
+
+    # 5) monograph-ledger (사진 없음 · 공개 배포 활자 대체본 · 연속 강연 · 장문 제목 표지)
     masthead = _render_masthead_html(data, plan, reg_state, lang, dark_mode=False)
     cta_html = _render_primary_cta_html(reg_state, lang, variant="editorial")
     program = [p for p in ((data or {}).get("program") or []) if isinstance(p, dict)]
@@ -1470,6 +1594,7 @@ def _render_program_and_speakers_html(data, plan, lang="ko", has_static_ics=Fals
             day_note_html = f'<p class="ed-day-note">{render_bi(note_obj, lang)}</p>'
 
         rows_html = []
+        sess_seq_counter = 0
         for i_idx, it in enumerate(day.get("items") or []):
             if not isinstance(it, dict):
                 continue
@@ -1477,6 +1602,54 @@ def _render_program_and_speakers_html(data, plan, lang="ko", has_static_ics=Fals
             talk_id = f"talk-d{d_idx + 1}-{i_idx + 1}"
             abs_id = f"abs-{talk_id}"
             tm_raw = str(it.get("time") or "").strip()
+
+            # v4.2 주제 세션 / 부(Part) 헤더 행: 번호 -> 픽토그램(aria-hidden) -> 전체 세션명 -> 시간 (좁은 화면에서 시간 줄바꿈)
+            if kind.lower() in ("session", "part") or bool(it.get("is_session_header")):
+                is_non_them = TI.is_non_thematic_item(it)
+                sid_hdr = TI._stable_session_id(it.get("session_id") or it.get("id"), it.get("title"), i_idx + 1)
+                t_hdr_obj = it.get("title") or {"ko": "", "en": ""}
+                code_obj = it.get("code")
+                if not is_non_them:
+                    sess_seq_counter += 1
+                if isinstance(code_obj, dict) and (tx(code_obj, "ko") or tx(code_obj, "en")):
+                    ord_html = f'<span class="ed-sess-ord">{render_bi(code_obj, lang)}</span>'
+                elif isinstance(code_obj, str) and code_obj.strip():
+                    ord_html = f'<span class="ed-sess-ord">{esc(code_obj.strip())}</span>'
+                elif not is_non_them:
+                    ord_lbl = (
+                        {"ko": f"제{sess_seq_counter}부", "en": f"Part {sess_seq_counter}"}
+                        if kind.lower() == "part"
+                        else {"ko": f"{sess_seq_counter:02d}", "en": f"{sess_seq_counter:02d}"}
+                    )
+                    ord_html = f'<span class="ed-sess-ord">{render_bi(ord_lbl, lang)}</span>'
+                else:
+                    ord_html = ""
+
+                picto_24 = ""
+                if (not is_non_them) and plan.get("session_pictograms_enabled"):
+                    raw_p24 = (plan.get("session_pictograms_24") or {}).get(sid_hdr) or ""
+                    if raw_p24:
+                        picto_24 = f'<span class="ed-sess-picto" aria-hidden="true">{raw_p24}</span>'
+
+                sess_note = it.get("note") or it.get("summary")
+                sess_note_html = (
+                    f'<p class="ed-sess-summary">{render_bi(sess_note, lang)}</p>'
+                    if isinstance(sess_note, dict) and (tx(sess_note, "ko") or tx(sess_note, "en"))
+                    else ""
+                )
+                time_hdr_html = f'<span class="ed-sess-time">{esc(tm_raw)}</span>' if tm_raw else ""
+                cls_non = " is-non-thematic-header" if is_non_them else ""
+                rows_html.append(f"""
+                <div class="ed-sched-session-head{cls_non}" id="session-{esc(sid_hdr)}" data-session-id="{esc(sid_hdr)}" role="listitem">
+                  <div class="ed-sess-head-main">
+                    {ord_html}
+                    {picto_24}
+                    <h4 class="ed-sess-title">{render_bi(t_hdr_obj, lang, show_untranslated_badge=True)}</h4>
+                    {time_hdr_html}
+                  </div>
+                  {sess_note_html}
+                </div>""")
+                continue
             tm_html = (
                 f'<span class="ed-time-val">{esc(tm_raw)}</span>'
                 if tm_raw
@@ -1615,6 +1788,25 @@ def _render_program_and_speakers_html(data, plan, lang="ko", has_static_ics=Fals
             f'{render_bi({"ko": "전체 일정", "en": "All Days"}, lang)}</button>'
         )
 
+    # v4.2: 주제 세션 바로가기 레일 (16px 뭉침 방지 전용 픽토그램 + 세션명 — 표지 궤도/리본 연결선과 직결)
+    sess_jump_rail = ""
+    them_sessions = plan.get("thematic_sessions") or []
+    if len(them_sessions) >= 2:
+        chips = []
+        for idx_s, s_item in enumerate(them_sessions, 1):
+            sid_j = s_item["session_id"]
+            p16 = ((plan.get("session_pictograms_16") or {}).get(sid_j) or "") if plan.get("session_pictograms_enabled") else ""
+            p16_span = f'<span class="ed-jump-picto" aria-hidden="true">{p16}</span>' if p16 else ""
+            ord_txt = f"0{idx_s}" if idx_s < 10 else str(idx_s)
+            chips.append(
+                f'<a href="#session-{esc(sid_j)}" class="ed-session-jump-chip" data-jump-session="{esc(sid_j)}">'
+                f'<span class="ed-jump-ord">{esc(ord_txt)}</span>'
+                f'{p16_span}'
+                f'<span class="ed-jump-lbl">{render_bi(s_item["title"], lang)}</span>'
+                f"</a>"
+            )
+        sess_jump_rail = f'<nav class="ed-session-jump-rail" aria-label="{esc("주제별 세션 바로가기" if lang == "ko" else "Jump to thematic sessions")}">{"".join(chips)}</nav>'
+
     prog_html = f"""
     <section class="ed-section ed-program-section" id="program" aria-labelledby="ed-prog-h2">
       <div class="ed-grid-wrap">
@@ -1625,6 +1817,7 @@ def _render_program_and_speakers_html(data, plan, lang="ko", has_static_ics=Fals
           </div>
           <div class="ed-sec-tools">{ics_link}</div>
         </div>
+        {sess_jump_rail}
         {role_bar}
         <div class="ed-day-tabs" role="tablist" aria-label="날짜별 일정 선택">
           {"".join(day_tabs)}{all_btn}
@@ -2113,6 +2306,7 @@ def _build_editorial_css(plan):
     .ed-brand {{
       font-weight: 650; font-size: 0.94rem; letter-spacing: -0.01em;
       text-decoration: none; white-space: nowrap;
+      max-width: min(64vw, 520px); overflow: hidden; text-overflow: ellipsis;
     }}
     .ed-nav {{
       display: flex; align-items: center; flex-wrap: wrap; gap: 18px 24px;
@@ -2787,11 +2981,195 @@ def _build_editorial_css(plan):
     .ed-modal-row {{ display: flex; gap: 8px; align-items: center; margin: 10px 0; }}
     .ed-modal input {{ flex: 1; min-height: 36px; padding: 6px 8px; font: inherit; border: 1px solid var(--ed-rule-strong); }}
 
+
+    /* --- v4.2 주제 일러스트 표지(ed-cover-illustrated) 및 세션 픽토그램 행 --- */
+    .ed-cover-illustrated {{
+      background: var(--ed-bg);
+      padding-top: 34px;
+      position: relative;
+      overflow: hidden;
+    }}
+    .ed-illust-canvas {{
+      position: relative;
+      display: flex;
+      flex-direction: column;
+    }}
+    .ed-illust-copy {{
+      position: relative;
+      z-index: 3;
+      width: 53%;
+      max-width: 680px;
+      padding-bottom: 18px;
+    }}
+    .ed-illust-host {{
+      margin: 0 0 10px;
+      font-size: 0.88rem;
+      font-weight: 650;
+      letter-spacing: 0.03em;
+      color: var(--ed-muted);
+    }}
+    .ed-illust-facts {{
+      margin-top: 20px;
+      padding-top: 14px;
+      border-top: 1.5px solid var(--ed-rule-strong);
+      display: grid;
+      gap: 8px;
+      font-size: 0.96rem;
+    }}
+    .ed-illust-fact-row {{
+      display: grid;
+      grid-template-columns: 56px 1fr;
+      gap: 10px;
+      align-items: baseline;
+    }}
+    .ed-illust-actions {{
+      margin-top: 18px;
+    }}
+    .ed-illust-plate-wrap {{
+      margin: -315px 0 0;
+      position: relative;
+      z-index: 1;
+      width: 100%;
+    }}
+    .ed-illust-svg-frame {{
+      width: 100%;
+      overflow: hidden;
+    }}
+    .ed-illust-svg-frame > svg {{
+      width: 100%;
+      height: auto;
+      display: block;
+    }}
+    .ed-illust-caption {{
+      margin-top: 8px;
+      font-size: 0.8rem;
+      color: var(--ed-muted);
+      text-align: right;
+    }}
+    .ed-illust-bridge-wrap {{
+      margin-top: 4px;
+    }}
+    .ed-illust-bridge-svg {{
+      width: 100%;
+      height: 46px;
+      display: block;
+    }}
+    html[data-motion-active="1"] #layer-motion-orbit,
+    html[data-motion-active="1"] #layer-motion-ribbon,
+    html[data-motion-active="1"] #layer-motion-congruence,
+    html[data-motion-active="1"] #layer-motion-synthesis {{
+      animation: ed-illust-layer-settle 0.95s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }}
+    @keyframes ed-illust-layer-settle {{
+      from {{ transform: translateY(6px); }}
+      to {{ transform: translateY(0); }}
+    }}
+
+    /* 주제 세션 바로가기 칩 (16px 전용 픽토그램) */
+    .ed-session-jump-rail {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 10px;
+      margin: 0 0 20px;
+      padding: 12px 0 14px;
+      border-top: 1px solid var(--ed-rule);
+      border-bottom: 1px solid var(--ed-rule);
+    }}
+    .ed-session-jump-chip {{
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      background: var(--ed-surface);
+      border: 1px solid var(--ed-rule);
+      text-decoration: none;
+      font-size: 0.88rem;
+      font-weight: 600;
+    }}
+    .ed-session-jump-chip:hover {{
+      border-color: var(--ed-accent);
+    }}
+    .ed-jump-ord {{
+      font-variant-numeric: tabular-nums;
+      font-size: 0.78rem;
+      color: var(--ed-accent);
+      font-weight: 700;
+    }}
+    .ed-jump-picto {{
+      display: inline-flex;
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+    }}
+    .ed-jump-picto svg {{ width: 16px; height: 16px; display: block; }}
+
+    /* 프로그램 표 내 주제 세션 표제 행: 번호 -> 24px 픽토그램 -> 전체 세션명 -> 시간 */
+    .ed-sched-session-head {{
+      margin-top: 18px;
+      padding: 14px 14px 12px;
+      background: var(--ed-surface);
+      border-top: 2px solid var(--ed-rule-strong);
+      border-bottom: 1px solid var(--ed-rule);
+    }}
+    .ed-sched-session-head:first-child {{ margin-top: 0; }}
+    .ed-sess-head-main {{
+      display: flex;
+      align-items: center;
+      gap: 11px;
+    }}
+    .ed-sess-ord {{
+      font-variant-numeric: tabular-nums;
+      font-size: 0.84rem;
+      font-weight: 750;
+      letter-spacing: 0.03em;
+      color: var(--ed-accent);
+      flex-shrink: 0;
+      min-width: 26px;
+    }}
+    .ed-sess-picto {{
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 26px;
+      height: 26px;
+      flex-shrink: 0;
+    }}
+    .ed-sess-picto svg {{
+      width: 24px;
+      height: 24px;
+      display: block;
+    }}
+    .ed-sess-title {{
+      margin: 0;
+      font-family: var(--ed-font-title);
+      font-size: 1.12rem;
+      font-weight: 700;
+      line-height: 1.32;
+      color: var(--ed-ink);
+      flex: 1 1 auto;
+    }}
+    .ed-sess-time {{
+      margin-left: auto;
+      font-variant-numeric: tabular-nums;
+      font-size: 0.92rem;
+      font-weight: 650;
+      color: var(--ed-muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }}
+    .ed-sess-summary {{
+      margin: 6px 0 0 37px;
+      font-size: 0.88rem;
+      color: var(--ed-muted);
+    }}
+
     /* --- 태블릿 & 모바일 반응형 (390px 여백 20px, 320px 및 200% 확대 가로 넘침 0px) --- */
     @media (max-width: 1024px) {{
       :root {{ --ed-margin: 36px; --ed-time-col: 132px; --ed-who-col: 196px; }}
       .ed-split-grid {{ grid-template-columns: 1fr; gap: 22px; }}
       .ed-monograph-columns {{ grid-template-columns: 1fr; }}
+      .ed-illust-copy {{ width: 100%; max-width: none; }}
+      .ed-illust-plate-wrap {{ margin-top: 0; }}
     }}
     @media (max-width: 760px) {{
       :root {{ --ed-margin: 20px; }}
@@ -2831,6 +3209,16 @@ def _build_editorial_css(plan):
       }}
       .ed-nocturne-threshold {{ background: #080C13; border-top: 1px solid rgba(245,242,234,0.14); padding: 12px 0 10px; }}
 
+      .ed-illust-copy {{ width: 100%; max-width: none; padding-bottom: 12px; }}
+      .ed-illust-plate-wrap {{ margin-top: 0; }}
+      /* 모바일 390px/320px: 왼쪽 빈 종이 여백만 덜어내고 오른쪽 핵심 피사체(위성·연희자·합동류 격자)를 절대 자르지 않음 */
+      .ed-illust-svg-frame > svg {{ width: 126%; margin-left: -26%; max-width: none; }}
+      .ed-cover-illustrated {{ padding-top: 18px; }}
+      /* 4.2 ④: 좁은 화면에서는 세션 시간을 다음 줄로 보낸다 */
+      .ed-sess-head-main {{ flex-wrap: wrap; row-gap: 4px; }}
+      .ed-sess-time {{ flex-basis: 100%; margin-left: 0; padding-left: 37px; font-size: 0.86rem; }}
+      .ed-sess-summary {{ margin-left: 0; }}
+
       /* 모바일 시간표: 1줄에 시각 + 발표자, 2줄에 긴 제목 (표가 화면 밖으로 밀리지 않음) */
       .ed-sched-row {{
         grid-template-columns: auto 1fr;
@@ -2847,7 +3235,13 @@ def _build_editorial_css(plan):
       .ed-col-topic {{ grid-area: topic; margin-top: 2px; }}
 
       .ed-series-grid, .ed-spk-grid, .ed-routes-grid, .ed-comm-grid, .ed-form-grid, .ed-reg-summary {{
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
+      }}
+      .ed-field, .ed-field-wide, .ed-field input, .ed-field select, .ed-field textarea {{
+        grid-column: 1 / -1 !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+        width: 100% !important;
       }}
     }}
     @media (max-height: 460px) {{
@@ -3443,6 +3837,12 @@ def build_editorial_web_html(public_data, embedded_only=False, compare_preview=F
     motion_plan = resolve_motion_plan(d, plan)
     reg_state = _detect_registration_state(d)
     d = copy.deepcopy(d)
+    for k_priv in list(d.keys()):
+        if str(k_priv).startswith("_"):
+            d.pop(k_priv, None)
+    if plan.get("visual_mode") in ("illustration", "typographic") and isinstance(d.get("hero"), dict):
+        d["hero"]["image"] = ""
+        d["hero"].pop("sources", None)
     if motion_plan["present"]:
         d["_motion_resolved"] = motion_plan
 
@@ -3674,6 +4074,224 @@ def build_editorial_poster_html(data, size="A2", lang="both", image_dims=None):
 
     title_stack = FONT_STACK_SERIF if plan["title_font"] == "serif" else FONT_STACK_SANS
     h1_pt = "39pt" if plan["is_long_title"] else ("64pt" if not hero_src else "56pt")
+    if comp == "illustrated-plate" and plan.get("illustration_hero_svg"):
+        # v4.2: 학회 주제 순수 벡터 대표 도판 + 세션별 맞춤형 픽토그램(주제 헤더에만 부착, 발표 행·휴식 행 생략) A2 인쇄 조판
+        p_sess_blocks = []
+        sess_ord_counter = 0
+        for d_idx, day in enumerate(program[:5]):
+            dl = tx(day.get("label"), p_lang) or str(day.get("date") or "")
+            d_items = [it for it in (day.get("items") or []) if isinstance(it, dict)]
+            row_frags = []
+            for i_idx, it in enumerate(d_items[:18]):
+                kind_i = str(it.get("kind") or "talk").strip().lower()
+                tm_i = str(it.get("time") or "").strip()
+                t_i = tx(it.get("title"), p_lang)
+                if kind_i in ("session", "part") or bool(it.get("is_session_header")):
+                    non_th = TI.is_non_thematic_item(it)
+                    sid_p = TI._stable_session_id(it.get("session_id") or it.get("id"), it.get("title"), i_idx + 1)
+                    if not non_th:
+                        sess_ord_counter += 1
+                    c_obj = it.get("code")
+                    ord_p = tx(c_obj, p_lang) if c_obj else (
+                        (f"제{sess_ord_counter}부" if p_lang == "ko" else f"Part {sess_ord_counter}")
+                        if (kind_i == "part" and not non_th)
+                        else (f"{sess_ord_counter:02d}" if not non_th else "")
+                    )
+                    pic_p = ""
+                    if (not non_th) and plan.get("session_pictograms_enabled"):
+                        raw_svg_p = (plan.get("session_pictograms_24") or {}).get(sid_p) or ""
+                        if raw_svg_p:
+                            pic_p = f'<span class="p-sess-pic">{raw_svg_p}</span>'
+                    ord_span_p = f'<span class="p-sess-ord">{esc(ord_p)}</span>' if ord_p else ""
+                    tm_span_p = f'<span class="p-sess-tm">{esc(tm_i)}</span>' if tm_i else ""
+                    row_frags.append(
+                        f'<div class="p-sess-hdr" data-session-id="{esc(sid_p)}">'
+                        f'{ord_span_p}{pic_p}<strong class="p-sess-nm">{esc(t_i)}</strong>{tm_span_p}</div>'
+                    )
+                else:
+                    sid_spk = str(it.get("speaker_id") or "").strip()
+                    sp_i = spk_by_id.get(sid_spk)
+                    if sp_i:
+                        sp_nm_i = tx(sp_i.get("name"), p_lang)
+                        sp_aff_i = tx(sp_i.get("affiliation"), p_lang)
+                        sp_t_i = tx(sp_i.get("title"), p_lang)
+                        talk_lbl = sp_t_i if (t_i in ("", "강연", "발표", "초청강연", "Talk", "Invited Talk") and sp_t_i) else (t_i or sp_t_i)
+                        who_lbl = f"{sp_nm_i} ({sp_aff_i})" if sp_aff_i else sp_nm_i
+                        desc_html = f'<span class="p-talk-t">{esc(talk_lbl)}</span> <span class="p-talk-w">— {esc(who_lbl)}</span>'
+                    else:
+                        inl_s = tx(it.get("speaker"), p_lang)
+                        desc_html = f'<span class="p-talk-t">{esc(t_i)}</span>' + (f' <span class="p-talk-w">— {esc(inl_s)}</span>' if inl_s else "")
+                    quiet_cls = " is-quiet" if TI.is_non_thematic_item(it) else ""
+                    row_frags.append(
+                        f'<div class="p-sched-it{quiet_cls}">'
+                        f'<span class="p-sched-tm">{esc(tm_i or ("추후" if p_lang == "ko" else "TBA"))}</span>'
+                        f'<span class="p-sched-desc">{desc_html}</span>'
+                        f"</div>"
+                    )
+            if len(d_items) > 18:
+                rem_n = len(d_items) - 18
+                row_frags.append(
+                    f'<div class="p-mini-more">{esc(f"외 {rem_n}개 항목 · 전체 일정은 홈페이지 참조" if p_lang == "ko" else f"+ {rem_n} more items on website")}</div>'
+                )
+            day_ban_p = f'<div class="p-day-banner"><strong>{esc(dl)}</strong></div>' if len(program) > 1 else ""
+            p_sess_blocks.append(
+                f'<div class="p-day-card">{day_ban_p}<div class="p-sched-rows">{"".join(row_frags)}</div></div>'
+            )
+
+        has_them_sess = len(plan.get("thematic_sessions") or []) >= 1
+        h1_illust_pt = "31pt" if len(main_t) >= 24 else ("37pt" if plan["is_long_title"] else "48pt")
+        cap_illust = tx(plan.get("illustration_caption"), p_lang)
+        prov_note = "직접 제작 순수 벡터 SVG · 유료 API 호출 0회 ($0.00) · 인쇄 교정본(Proof)"
+        body_cols_css = "1fr" if (has_them_sess and len(program) == 1) else ("1.15fr 0.95fr" if (not has_them_sess and spk_items) else f"repeat({min(2, max(1, len(program)))}, minmax(0, 1fr))")
+
+        return f"""<!DOCTYPE html>
+<html lang="{esc(p_lang)}">
+<head>
+<meta charset="utf-8">
+<title>{esc(title_ko)} — {esc(sz)} Poster</title>
+<style>
+  @page {{ size: {w_mm}mm {h_mm}mm; margin: 0; }}
+  :root {{ --p-deep: {pal['bg']}; --p-accent: {accent}; }}
+  * {{ box-sizing: border-box; }}
+  html, body {{
+    margin: 0; padding: 0; width: {w_mm}mm; height: {h_mm}mm;
+    background: {pal['bg']}; color: {pal['ink']};
+    font-family: {FONT_STACK_SANS}; overflow: hidden; word-break: keep-all;
+  }}
+  .sheet {{
+    width: {w_mm}mm; height: {h_mm}mm;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }}
+  .illust-hero {{
+    position: relative; width: {w_mm}mm; height: 214mm; overflow: hidden;
+    border-bottom: 0.6mm solid {pal['rule_strong']}; background: {pal['bg']}; flex-shrink: 0;
+  }}
+  .illust-art {{
+    position: absolute; inset: 0; z-index: 1;
+  }}
+  .illust-art > svg {{
+    width: 100%; height: 100%; display: block;
+  }}
+  .illust-title-safe {{
+    position: relative; z-index: 2;
+    width: 60%; padding: 20mm 0 0 24mm;
+  }}
+  .p-host-kicker {{
+    margin: 0 0 2.5mm; font-size: 9.5pt; font-weight: 700; color: {pal['muted']}; letter-spacing: 0.03em;
+  }}
+  h1 {{
+    margin: 0; font-family: {title_stack}; font-size: {h1_illust_pt}; font-weight: 700;
+    line-height: 1.09; letter-spacing: -0.028em; color: {pal['ink']};
+  }}
+  .yr {{ display: inline-block; font-size: 0.62em; font-weight: 600; color: {accent}; margin-left: 2.5mm; font-variant-numeric: tabular-nums; }}
+  .sub-en {{ margin: 2.8mm 0 0; font-size: 11.2pt; color: {pal['muted']}; line-height: 1.32; }}
+  .illust-meta-strip {{
+    margin: 0 24mm; padding: 4.2mm 0;
+    border-bottom: 0.45mm solid {pal['rule_strong']};
+    display: flex; justify-content: space-between; align-items: baseline; gap: 8mm;
+    font-size: 11.6pt; font-variant-numeric: tabular-nums; flex-shrink: 0;
+  }}
+  .illust-program-zone {{
+    flex: 1 1 auto; padding: 5.5mm 24mm 4mm;
+    display: grid; grid-template-columns: {body_cols_css}; gap: 10mm;
+    align-content: start; overflow: hidden;
+  }}
+  .p-day-banner {{
+    font-size: 10pt; padding-bottom: 1.4mm; margin-bottom: 2mm;
+    border-bottom: 0.4mm solid {pal['rule_strong']}; color: {pal['ink']};
+  }}
+  .p-sched-rows {{ display: grid; gap: 1.25mm; }}
+  .p-sess-hdr {{
+    margin-top: 2.2mm; padding: 1.8mm 2.6mm;
+    background: {pal['surface']}; border-top: 0.45mm solid {pal['rule_strong']}; border-bottom: 0.22mm solid {pal['rule']};
+    display: flex; align-items: center; gap: 2.4mm;
+  }}
+  .p-sess-hdr:first-child {{ margin-top: 0; }}
+  .p-sess-ord {{ font-size: 8.8pt; font-weight: 700; color: {accent}; font-variant-numeric: tabular-nums; min-width: 6.5mm; }}
+  .p-sess-pic {{ display: inline-flex; width: 5.8mm; height: 5.8mm; flex-shrink: 0; }}
+  .p-sess-pic svg {{ width: 5.8mm; height: 5.8mm; display: block; }}
+  .p-sess-nm {{ font-family: {title_stack}; font-size: 10.6pt; font-weight: 700; color: {pal['ink']}; flex: 1 1 auto; }}
+  .p-sess-tm {{ font-size: 8.8pt; font-weight: 600; color: {pal['muted']}; font-variant-numeric: tabular-nums; white-space: nowrap; }}
+  .p-sched-it {{
+    display: grid; grid-template-columns: 23mm 1fr; gap: 2.4mm;
+    font-size: 8.9pt; line-height: 1.36; padding: 0.55mm 0; border-bottom: 0.16mm solid {pal['rule']};
+  }}
+  .p-sched-it.is-quiet {{ color: {pal['muted']}; font-size: 8.4pt; }}
+  .p-sched-tm {{ font-variant-numeric: tabular-nums; font-weight: 600; color: {pal['muted']}; }}
+  .p-talk-t {{ font-weight: 600; color: {pal['ink']}; }}
+  .p-sched-it.is-quiet .p-talk-t {{ font-weight: 500; color: {pal['muted']}; }}
+  .p-talk-w {{ color: {pal['muted']}; }}
+  .spk-side-head {{
+    margin: 0 0 2.5mm; font-size: 9.8pt; font-weight: 700; color: {pal['muted']};
+    border-bottom: 0.4mm solid {pal['rule_strong']}; padding-bottom: 1.3mm;
+  }}
+  .spk-grid {{
+    list-style: none; margin: 0; padding: 0;
+    display: grid; grid-template-columns: 1fr; gap: 1.8mm;
+  }}
+  .spk-grid.is-2col {{ grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2mm 6mm; }}
+  .p-them-bottom-grid {{
+    margin-top: 3mm; padding-top: 3.5mm; border-top: 0.4mm solid {pal['rule_strong']};
+    display: grid; grid-template-columns: 1.45fr 0.85fr; gap: 8mm; align-items: start;
+  }}
+  .p-venue-box p {{ margin: 0 0 1.6mm; font-size: 8.7pt; line-height: 1.45; color: {pal['ink']}; }}
+  .spk-grid li {{ font-size: 9.6pt; padding-bottom: 1.3mm; border-bottom: 0.18mm solid {pal['rule']}; }}
+  .p-spk-main {{ display: flex; justify-content: space-between; align-items: baseline; gap: 2mm; }}
+  .p-spk-en {{ font-size: 8.2pt; color: {pal['muted']}; margin-left: 1mm; }}
+  .p-spk-right {{ font-size: 8.5pt; color: {pal['muted']}; text-align: right; }}
+  .p-spk-slot {{ font-size: 7.8pt; color: {accent}; margin-left: 1.2mm; font-variant-numeric: tabular-nums; font-weight: 600; }}
+  .p-spk-topic {{ font-size: 8.3pt; color: {pal['ink']}; margin-top: 0.4mm; }}
+  .colophon {{
+    padding: 4mm 24mm 10mm; border-top: 0.35mm solid {pal['rule_strong']};
+    display: flex; justify-content: space-between; align-items: flex-end; gap: 10mm; flex-shrink: 0;
+  }}
+  .org-col {{ font-size: 9pt; color: {pal['muted']}; line-height: 1.42; }}
+  .org-col strong {{ display: block; color: {pal['ink']}; font-size: 10.2pt; }}
+  .p-sponsors {{ display: flex; align-items: center; gap: 5mm; margin-top: 1.4mm; }}
+  .p-sp-item {{ display: inline-flex; align-items: center; gap: 2mm; font-size: 8.8pt; color: {pal['ink']}; white-space: nowrap; }}
+  .ed-kw {{ display: inline-block; white-space: nowrap; }}
+  .p-sp-item img {{ height: 6.4mm; width: auto; }}
+  .proof-line {{ font-size: 7.3pt; color: {pal['muted']}; margin-top: 1.2mm; font-variant-numeric: tabular-nums; }}
+  .p-qr-card {{
+    display: flex; align-items: center; gap: 3.2mm;
+    background: #FFFFFF; border: 0.35mm solid {pal['rule_strong']}; padding: 2.2mm 3.4mm;
+  }}
+  .p-qr-svg svg {{ width: 25mm; height: 25mm; display: block; }}
+  .p-qr-text strong {{ display: block; font-size: 8.5pt; color: #141619; }}
+  .p-qr-url {{ display: block; font-size: 7.8pt; color: #4E525B; margin-top: 0.6mm; word-break: break-all; max-width: 40mm; }}
+</style>
+</head>
+<body>
+  <div class="sheet" data-layout="editorial" data-poster-variant="illustrated" data-illustration-grammar="{esc(plan['illustration_grammar'])}">
+    <div class="illust-hero">
+      <div class="illust-art">{plan['illustration_hero_svg']}</div>
+      <div class="illust-title-safe">
+        {f'<p class="p-host-kicker">{esc(tx(d.get("host"), p_lang))}</p>' if tx(d.get("host"), p_lang) else ""}
+        <h1><span>{prevent_orphan_korean_chunks(main_t)}</span>{f'<span class="yr">{esc(yr_t)}</span>' if yr_t else ""}</h1>
+        {f'<p class="sub-en">{esc(title_sub)}</p>' if title_sub else ""}
+      </div>
+    </div>
+    <div class="illust-meta-strip">
+      <strong>{esc(date_txt)}</strong>
+      <span>{esc(venue_txt)}</span>
+    </div>
+    <div class="illust-program-zone">
+      {"".join(p_sess_blocks)}
+      {f'<div><h2 class="spk-side-head">{esc(f"초청 연사 · Invited Speakers ({len(speakers)})")}</h2><ul class="spk-grid">{"".join(spk_items)}</ul></div>' if ((not has_them_sess) and spk_items) else ""}
+      {f'<div class="p-them-bottom-grid"><div><h2 class="spk-side-head">{esc(f"발표 연사 · Speakers ({len(speakers)})")}</h2><ul class="spk-grid is-2col">{"".join(spk_items[:8])}</ul></div><div class="p-venue-box"><h2 class="spk-side-head">{esc("장소 및 참가 안내 · Venue & Info" if p_lang == "ko" else "Venue & Registration")}</h2><p><strong>{esc(venue_txt)}</strong></p>{f"<p>{esc(addr_txt)}</p>" if addr_txt else ""}<p>{esc(tx((d.get("registration") or {}).get("fee") or (d.get("registration") or {}).get("note"), p_lang) or ("세부 안내 및 초록은 QR 홈페이지 참조" if p_lang == "ko" else "Scan QR for full abstracts and updates"))}</p></div></div>' if (has_them_sess and spk_items) else ""}
+    </div>
+    <div class="colophon">
+      <div class="org-col">
+        <strong>{esc(footer_org)}</strong>
+        {sponsor_html}
+        <div class="proof-line">{esc(cap_illust)}{" · " if cap_illust else ""}{esc(prov_note)}</div>
+      </div>
+      {qr_block}
+    </div>
+  </div>
+</body>
+</html>"""
+
     is_nocturne = comp == "threshold-nocturne" and bool(hero_src)
     is_night_dome = comp == "split-panorama" and plan["bottom_anchored_photo"] and bool(hero_src)
 
@@ -4007,7 +4625,9 @@ def build_editorial_og_html(data, lang="ko"):
     fs = "52px" if plan["is_long_title"] else "74px"
 
     photo_strip = ""
-    if hero_src:
+    if plan["composition"] == "illustrated-plate" and plan.get("illustration_hero_svg"):
+        photo_strip = f'<div class="og-photo og-illust">{plan["illustration_hero_svg"]}</div>'
+    elif hero_src:
         photo_strip = (
             f'<div class="og-photo"><img src="{esc(hero_src)}" alt="" '
             f'style="object-position:{esc(plan["focal_css"])};"></div>'
@@ -4042,7 +4662,7 @@ def build_editorial_og_html(data, lang="ko"):
     font-size: 27px; font-weight: 600; font-variant-numeric: tabular-nums;
   }}
   .og-photo {{ width: 1200px; height: 236px; overflow: hidden; margin-top: auto; border-top: 1px solid {rule}; }}
-  .og-photo img {{ width: 100%; height: 100%; object-fit: cover; display: block; }}
+  .og-photo img, .og-illust > svg {{ width: 100%; height: 100%; object-fit: cover; display: block; }}
   .og-typobar {{ padding: 0 64px 52px; font-size: 22px; color: {muted}; }}
 </style>
 </head>

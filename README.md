@@ -132,3 +132,10 @@ MIT — `LICENSE`. 자유롭게 수정·재배포할 수 있습니다. 이 소�
   python3 scripts/make_motion_poster.py sites/example-2027 --out dist/example-2027-motion --lang ko --photo-mode typographic
   ```
   `1080×1350` 24fps 무음 MP4(144프레임)와 `600×750` 이메일용 3MB 이내 1회 재생(마지막 프레임 정지) GIF를 동일 조판 좌표에서 생성합니다.
+
+## v4.2 실사진 없는 학회 주제 일러스트 및 맞춤형 세션 픽토그램
+
+- `python3 scripts/topic_illustration.py sites/example-2027 --mode build`
+  학회 제목·개최 취지·세션/부 제목·발표 초록의 핵심 사물과 관계를 분석해(연사 이름·소속 제외) 문자·숫자·가짜 좌표가 없는 순수 편집 가능 SVG 대표 도판(`assets/illustrations/hero-topic.svg`), 흑백 2구도 구조 비교 스케치(`sketch-bw-compositions.svg`), 세션 ID 귀속 `24×24`(+ `16px` 뭉침 방지 전용판) 픽토그램을 비용 없이(`$0.00`) 생성합니다.
+- 4가지 시각 제작 방식(`auto`, `photo`, `illustration`, `typographic`), 단일 그림 교체(`--mode replace`), 단일 그림 재생성(`--mode regenerate-one`), 직전 승인본 복원(`--mode restore`), 선택형 API 비과금 사전 점검(`--mode api-preview`)을 지원합니다.
+

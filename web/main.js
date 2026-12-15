@@ -513,6 +513,7 @@ const EDITORIAL_GALLERY_CHOICES = [
   { id: 'band-architecture', title: '수평 사진 띠와 광폭 제목 면', sub: '한 줄 제목·기준선 연도 + 풀블리드 사진 띠 + 시간표 직결' },
   { id: 'threshold-nocturne', title: '야간 전면 사진과 암부 제목', sub: '암부 명조 제목 + 하단 문턱 바 → 밝은 첫날 일정' },
   { id: 'split-panorama', title: '비대칭 분할 · 하단 피사체 보존', sub: '관측 돔·파노라마·다인 심포지엄 비대칭 조판' },
+  { id: 'illustrated-plate', title: '주제 일러스트 도판 (v4.2)', sub: '실사진 없이 학회 주제·세션 내용을 분석한 순수 벡터 판화 + 맞춤형 세션 픽토그램' },
   { id: 'monograph-ledger', title: '순수 활자 학술지 원장 (공개 안전)', sub: '사진 미보유·권리 확인 대기 시 활자 비례만으로 완결' },
 ];
 
@@ -889,7 +890,127 @@ function renderUnifiedDesignPicker(isFullMode) {
   const curEdComp = edObj.composition || 'auto';
   const edBox = h('div', { class: 'box nearby-controls', style: 'margin-top:14px' }, [
     h('h3', { style: 'margin:0 0 6px', text: '편집 디자인 3.0 구성 선택 (권장 — 실사진·순수 활자 겸용)' }),
-    h('p', { class: 'f-help', style: 'margin:0 0 10px', text: '색상만 바꾸는 대신 제목 면·사진 구도·본문 진입 구조가 독립적으로 달라집니다. 권리 미확인(검토 대기) 사진은 미리보기에서만 보이고 공개 ZIP에서는 활자 대체 표지로 자동 전환됩니다.' }),
+    h('p', { class: 'f-help', style: 'margin:0 0 10px', text: '색상만 바꾸는 대신 제목 면·사진/주제 그림 구도·본문 진입 구조가 독립적으로 달라집니다. 권리 미확인(검토 대기) 사진은 미리보기에서만 보이고 공개 ZIP에서는 활자 대체 표지로 자동 전환됩니다.' }),
+    (() => {
+      const curVm = edObj.visual_mode || 'auto';
+      const hasHeroPhoto = Boolean(d.hero && d.hero.image && !String(d.hero.image).endsWith('.svg'));
+      const reasonTxt = curVm === 'illustration'
+        ? '사진 폴더를 불러오지 않고 학회 제목·세션 연구 내용을 분석해 직접 제작한 순수 벡터 도판과 세션 픽토그램을 배치합니다 ($0.00).'
+        : (curVm === 'photo'
+          ? (hasHeroPhoto ? '허용된 행사 사진을 중심으로 조판합니다.' : '선택된 사진이 없어 활자 중심 조판으로 안전하게 대체됩니다.')
+          : (curVm === 'typographic'
+            ? '사진과 대표 그림을 생략하고 제목과 일정 정보 위계만으로 조판합니다.'
+            : (hasHeroPhoto ? '추천 이유: 등록된 행사 장소 사진이 확인되어 기존 사진 중심 구도를 우선 유지합니다.' : '추천 이유: 승인된 실사진이 없어 무관한 캠퍼스 사진 대신 학회 주제·세션 기반 벡터 일러스트 도판을 추천합니다.')));
+      const vmModes = [
+        ['auto', '자동 (추천)'],
+        ['photo', '사진 사용'],
+        ['illustration', '사진 없이 주제 그림 제작'],
+        ['typographic', '활자 중심'],
+      ];
+      const setVm = (m) => {
+        pushDesignUndo('시각 제작 방식 변경');
+        state.data.web_style = 'editorial';
+        const eo = ensureEditorialDesignObj();
+        eo.visual_mode = m;
+        if (m === 'illustration') eo.composition = 'illustrated-plate';
+        else if (m === 'typographic') eo.composition = 'monograph-ledger';
+        else if (eo.composition === 'illustrated-plate' && m === 'photo') eo.composition = 'auto';
+        saveNow(); renderNav(); renderTab(); refreshPreview(); refreshCheck();
+      };
+      return h('div', { class: 'f-group', style: 'margin:0 0 12px;padding:10px 12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px' }, [
+        h('div', { style: 'font-weight:700;font-size:0.86rem;margin-bottom:6px', text: 'v4.2 시각 제작 방식 (실사진 유무 및 주제 일러스트·픽토그램)' }),
+        h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin-bottom:6px' }, vmModes.map(([id, lbl]) =>
+          h('button', { type: 'button', class: 'btn-sm' + (curVm === id ? '' : ' ghost'), text: lbl, onclick: () => setVm(id) })
+        )),
+        h('p', { class: 'f-help', style: 'margin:0 0 8px;color:#1e293b', text: reasonTxt }),
+        h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, [
+          h('button', {
+            type: 'button', class: 'btn-sm ghost',
+            text: (edObj.session_pictograms === false ? '세션 픽토그램: 꺼짐' : '세션 픽토그램: 켜짐'),
+            onclick: () => {
+              state.data.web_style = 'editorial';
+              const eo = ensureEditorialDesignObj();
+              eo.session_pictograms = (eo.session_pictograms === false);
+              saveNow(); renderTab(); refreshPreview();
+            },
+          }),
+          h('button', {
+            type: 'button', class: 'btn-sm ghost',
+            text: '대표 그림만 다시 만들기 ($0.00)',
+            onclick: async () => {
+              if (!state.py) return toast('파이썬 엔진 준비 중입니다.');
+              state.py.globals.set('_ti_in', JSON.stringify(state.data));
+              const raw = state.py.runPython('bridge.topic_illustration_regenerate_one(_ti_in, "hero")');
+              const parsed = JSON.parse(raw);
+              state.data = parsed.updated_data;
+              state.data.web_style = 'editorial';
+              ensureEditorialDesignObj().visual_mode = 'illustration';
+              saveNow(); renderTab(); refreshPreview();
+              toast('대표 벡터 도판만 새로 제작했으며 이전 버전은 복원 이력에 보관했습니다.');
+            },
+          }),
+          h('button', {
+            type: 'button', class: 'btn-sm ghost',
+            text: '내 SVG 파일로 교체',
+            onclick: () => {
+              const inp = document.createElement('input');
+              inp.type = 'file';
+              inp.accept = '.svg,image/svg+xml';
+              inp.onchange = async () => {
+                const file = inp.files && inp.files[0];
+                if (!file || !state.py) return;
+                const txt = await file.text();
+                try {
+                  state.py.globals.set('_ti_in', JSON.stringify(state.data));
+                  state.py.globals.set('_ti_svg', txt);
+                  const raw = state.py.runPython('bridge.topic_illustration_replace_svg(_ti_in, "hero", _ti_svg)');
+                  const parsed = JSON.parse(raw);
+                  state.data = parsed.updated_data;
+                  state.data.web_style = 'editorial';
+                  ensureEditorialDesignObj().visual_mode = 'illustration';
+                  saveNow(); renderTab(); refreshPreview();
+                  toast('외부 SVG 살균 검증을 거쳐 대표 그림을 교체했습니다.');
+                } catch (err) {
+                  toast('SVG 교체 거부: ' + err.message);
+                }
+              };
+              inp.click();
+            },
+          }),
+          h('button', {
+            type: 'button', class: 'btn-sm ghost',
+            text: '이전 버전 복원',
+            onclick: () => {
+              if (!state.py) return;
+              try {
+                state.py.globals.set('_ti_in', JSON.stringify(state.data));
+                const raw = state.py.runPython('bridge.topic_illustration_restore(_ti_in, "hero")');
+                const parsed = JSON.parse(raw);
+                state.data = parsed.updated_data;
+                saveNow(); renderTab(); refreshPreview();
+                toast('직전 승인 그림으로 복원했습니다.');
+              } catch (err) {
+                toast('복원할 이전 버전 이력이 없습니다.');
+              }
+            },
+          }),
+          h('button', {
+            type: 'button', class: 'btn-sm ghost',
+            text: '한국어 생성 문안 복사 ($0.00)',
+            onclick: async () => {
+              if (!state.py) return;
+              state.py.globals.set('_ti_in', JSON.stringify(state.data));
+              const raw = state.py.runPython('bridge.topic_illustration_plan(_ti_in)');
+              const parsed = JSON.parse(raw);
+              if (navigator.clipboard && parsed.prompt_ko) {
+                await navigator.clipboard.writeText(parsed.prompt_ko);
+                toast('연사 개인정보가 제외된 한국어 일러스트 문안을 클립보드에 복사했습니다.');
+              }
+            },
+          }),
+        ]),
+      ]);
+    })(),
     h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:8px;margin-bottom:10px' },
       EDITORIAL_GALLERY_CHOICES.map((ch) => {
         const on = isEditorial && curEdComp === ch.id;

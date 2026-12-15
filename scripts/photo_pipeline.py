@@ -431,6 +431,15 @@ def inspect_photo_governance(data, for_public_deploy=False):
 def filter_data_for_public_deploy(raw_data, allow_pending_preview=False):
     """공개 배포(--deploy) 시 권리 미승인(review_pending/rejected) 사진 및 파생본을 제외하고 활자 대체 구조로 안전 전환한다."""
     out = copy.deepcopy(raw_data or {})
+    ed_vm = ((out.get("editorial_design") or {}).get("visual_mode") if isinstance(out.get("editorial_design"), dict) else "") or ""
+    if ed_vm in ("illustration", "typographic"):
+        if isinstance(out.get("hero"), dict):
+            out["hero"]["image"] = ""
+            out["hero"].pop("sources", None)
+        if isinstance(out.get("poster"), dict):
+            out["poster"]["image"] = ""
+        out.pop("photo_rights", None)
+        return out, []
     if allow_pending_preview:
         return out, []
 
@@ -451,9 +460,10 @@ def filter_data_for_public_deploy(raw_data, allow_pending_preview=False):
             hero["image"] = ""
             hero.pop("sources", None)
             hero["credit"] = {"ko": "", "en": ""}
-            if isinstance(out.get("editorial_design"), dict):
-                out["editorial_design"]["active_fallback"] = "monograph-ledger"
-                out["editorial_design"].pop("responsive_picture", None)
+            if not isinstance(out.get("editorial_design"), dict):
+                out["editorial_design"] = {}
+            out["editorial_design"]["active_fallback"] = "monograph-ledger"
+            out["editorial_design"].pop("responsive_picture", None)
             if not any(h_img in n for n in notes):
                 notes.append(f"[공개 배포 사진 보류] '{h_img}'의 공개 재게시 권리가 확정되지 않아 배포본에서 제외하고 활자 대체 표지를 적용했습니다.")
 

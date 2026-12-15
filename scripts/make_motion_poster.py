@@ -187,7 +187,53 @@ def build_motion_poster_svg_keyframe(data, t_sec=6.0, lang="ko", photo_mode="typ
     panes_svg = []
     scene_bg = "#131926" if is_dark else "#EAE5DA"
     panes_svg.append(f'<rect x="{pad_x}" y="510" width="{avail_w}" height="380" fill="{scene_bg}"/>')
-    if spec["motif_family"] == "gate-diagonal":
+    prog_t = min(1.0, max(0.08, beat["rule_progress"] * 0.55 + beat["accent_progress"] * 0.45))
+    if spec["motif_family"] == "orbital-limb-horizon":
+        end_x = pad_x + 80 + (avail_w - 170) * prog_t
+        end_y = 860 - 270 * prog_t
+        panes_svg.append(
+            f'<path d="M {pad_x + 210} 890 A 470 470 0 0 1 {pad_x + avail_w} 684 L {pad_x + avail_w} 890 Z" fill="{c["screen_rule_strong"]}" fill-opacity="0.16"/>'
+            f'<path d="M {pad_x + 210} 890 A 470 470 0 0 1 {pad_x + avail_w} 684" fill="none" stroke="{ink}" stroke-width="3"/>'
+            f'<path d="M {pad_x + 56} 884 Q {pad_x + 340} 670 {end_x:.1f} {end_y:.1f}" fill="none" stroke="{accent}" stroke-width="4.5" stroke-linecap="round"/>'
+            f'<g transform="translate({pad_x + avail_w - 118}, 584) rotate(-16)">'
+            f'<rect x="-12" y="-12" width="24" height="24" rx="3" fill="{accent}" stroke="{ink}" stroke-width="2.5"/>'
+            f'<rect x="-42" y="-8" width="24" height="16" fill="{bg}" stroke="{ink}" stroke-width="2"/>'
+            f'<rect x="18" y="-8" width="24" height="16" fill="{bg}" stroke="{ink}" stroke-width="2"/>'
+            f'</g>'
+        )
+    elif spec["motif_family"] == "performance-ribbon-notation":
+        # 인물은 고정되고 분리된 상모 리본 경로와 기록 점만 시간(prog_t)에 따라 전개됨 (4.2 ③)
+        dash_len = int(920 * prog_t)
+        dots_n = int(round(8 * beat["detail_opacity"]))
+        dots_svg = "".join(
+            f'<circle cx="{pad_x + 76 + i * 28}" cy="{838 + (i % 2) * 16}" r="4.5" fill="{accent if i % 2 == 0 else c["screen_rule_strong"]}"/>'
+            for i in range(dots_n)
+        )
+        panes_svg.append(
+            f'<polygon points="{pad_x + 520},890 {pad_x + 620},660 {pad_x + avail_w},615 {pad_x + avail_w},890" fill="{c["screen_rule_strong"]}" fill-opacity="0.12"/>'
+            f'<g id="static-performer">'
+            f'<polygon points="{pad_x + 710},675 {pad_x + 776},664 {pad_x + 818},776 {pad_x + 756},786 {pad_x + 686},768" fill="{c["screen_rule_strong"]}"/>'
+            f'<circle cx="{pad_x + 742}" cy="634" r="18" fill="{bg}" stroke="{ink}" stroke-width="2.6"/>'
+            f'<circle cx="{pad_x + 738}" cy="596" r="5" fill="{accent}"/>'
+            f'</g>'
+            f'<path d="M {pad_x + 738} 596 C {pad_x + 760} 520, {pad_x + 882} 524, {pad_x + 850} 610 C {pad_x + 816} 690, {pad_x + 610} 540, {pad_x + 540} 668 C {pad_x + 492} 758, {pad_x + 360} 790, {pad_x + 260} 816" '
+            f'fill="none" stroke="{accent}" stroke-width="5" stroke-linecap="round" stroke-dasharray="{dash_len} 1200"/>'
+            f'{dots_svg}'
+        )
+    elif spec["motif_family"] == "mathematical-modular-plate":
+        lat_svg = []
+        lit_rows = max(1, int(round(4 * prog_t)))
+        for n in range(24):
+            cc = n % 6
+            rr = n // 6
+            gx = pad_x + 460 + cc * 68
+            gy = 568 + rr * 58
+            is_c1 = (cc == 1 and rr < lit_rows)
+            lat_svg.append(
+                f'<circle cx="{gx}" cy="{gy}" r="{10 if is_c1 else 5}" fill="{accent if is_c1 else bg}" stroke="{ink if is_c1 else c["screen_rule_strong"]}" stroke-width="2.4"/>'
+            )
+        panes_svg.append("".join(lat_svg) + f'<line x1="{pad_x + 44}" y1="846" x2="{pad_x + avail_w - 44}" y2="846" stroke="{ink}" stroke-width="2.6"/>')
+    elif spec["motif_family"] == "gate-diagonal":
         panes_svg.append(
             f'<polygon points="{pad_x},890 {pad_x + avail_w},795 {pad_x + avail_w},890" fill="{accent}" fill-opacity="{0.22 + 0.35 * beat["scene_clarity"]:.2f}"/>'
             f'<line x1="{pad_x}" y1="862" x2="{pad_x + avail_w}" y2="778" stroke="{accent}" stroke-width="4"/>'
@@ -388,7 +434,11 @@ def render_motion_poster_files(site_dir, out_dir, lang="ko", photo_mode="auto", 
         dd.text((pad_x + 18, by + 10), txt["reg_badge"], font=f_badge, fill=accent_rgba)
 
     # 3) 중앙 대표 장면(y=456..896, 폭 916×440): 실사진 또는 순수 벡터 창 간격 모티프
-    scene_box_x, scene_box_y, scene_box_w, scene_box_h = pad_x, 456, avail_w, 440
+    datum_y = max(424, y_cur + 24)
+    scene_box_x = pad_x
+    scene_box_y = datum_y + 28
+    scene_box_w = avail_w
+    scene_box_h = max(340, 896 - scene_box_y)
     photo_path = None
     if photo_override_path and Path(photo_override_path).is_file():
         photo_path = Path(photo_override_path)
@@ -425,7 +475,7 @@ def render_motion_poster_files(site_dir, out_dir, lang="ko", photo_mode="auto", 
     def render_frame(t_sec):
         beat = compute_beat_state(t_sec)
         frame = Image.new("RGBA", (MASTER_W, MASTER_H), bg_rgb + (255,))
-        fd = ImageDraw.Draw(frame)
+        fd = ImageDraw.Draw(frame, "RGBA")
 
         # 중앙 장면 합성
         if photo_crop_full is not None and photo_crop_soft is not None:
@@ -436,7 +486,128 @@ def render_motion_poster_files(site_dir, out_dir, lang="ko", photo_mode="auto", 
             # 순수 활자·원근 창 간격 벡터 구성 (공개 배포용)
             plane_bg = _hex_rgba("#141B29" if is_dark else "#ECE7DC")
             fd.rectangle([scene_box_x, scene_box_y, scene_box_x + scene_box_w, scene_box_y + scene_box_h], fill=plane_bg, outline=rule_rgba, width=2)
-            if spec["motif_family"] == "gate-diagonal":
+            prog_t = min(1.0, max(0.06, beat["rule_progress"] * 0.52 + beat["accent_progress"] * 0.48))
+            if spec["motif_family"] == "orbital-limb-horizon":
+                # 정지된 행성 망점 곡면 + 소형 위성 위로 분리된 단일 궤도선만 호를 그리며 진행
+                cx_p, cy_p, r_p = scene_box_x + int(scene_box_w * 0.76), scene_box_y + scene_box_h + 210, 430
+                for gx in range(scene_box_x + 180, scene_box_x + scene_box_w - 8, 22):
+                    for gy in range(scene_box_y + 150, scene_box_y + scene_box_h - 6, 22):
+                        dist = math.hypot(gx - cx_p, gy - cy_p)
+                        if dist <= r_p - 6:
+                            dens = max(0.15, min(1.0, (dist / r_p)))
+                            rr = max(2, int(round(2 + (1.0 - dens) * 5)))
+                            col_d = accent_rgba if dist >= r_p - 24 else _hex_rgba(c["screen_rule_strong"], 155)
+                            fd.ellipse([gx - rr, gy - rr, gx + rr, gy + rr], fill=col_d)
+                # 관측 위성 (우상단 고정)
+                sx_s, sy_s = scene_box_x + scene_box_w - 134, scene_box_y + 112
+                fd.rectangle([sx_s - 44, sy_s - 9, sx_s - 18, sy_s + 9], fill=_hex_rgba(c["screen_bg"]), outline=ink_rgba, width=2)
+                fd.rectangle([sx_s + 18, sy_s - 9, sx_s + 44, sy_s + 9], fill=_hex_rgba(c["screen_bg"]), outline=ink_rgba, width=2)
+                fd.rectangle([sx_s - 13, sy_s - 13, sx_s + 13, sy_s + 13], fill=accent_rgba, outline=ink_rgba, width=3)
+                # 분리된 궤도 경로 애니메이션
+                pts_orb = []
+                steps_n = max(3, int(round(48 * prog_t)))
+                for s_i in range(steps_n + 1):
+                    u = (s_i / 48.0)
+                    ox = (1 - u) ** 2 * (scene_box_x + 48) + 2 * (1 - u) * u * (scene_box_x + 360) + (u ** 2) * sx_s
+                    oy = (1 - u) ** 2 * (scene_box_y + scene_box_h - 18) + 2 * (1 - u) * u * (scene_box_y + 165) + (u ** 2) * sy_s
+                    pts_orb.append((int(round(ox)), int(round(oy))))
+                if len(pts_orb) >= 2:
+                    fd.line(pts_orb, fill=accent_rgba, width=5)
+                for n_u in (0.18, 0.42, 0.68, 0.90):
+                    if prog_t >= n_u:
+                        nx_o = int((1 - n_u) ** 2 * (scene_box_x + 48) + 2 * (1 - n_u) * n_u * (scene_box_x + 360) + (n_u ** 2) * sx_s)
+                        ny_o = int((1 - n_u) ** 2 * (scene_box_y + scene_box_h - 18) + 2 * (1 - n_u) * n_u * (scene_box_y + 165) + (n_u ** 2) * sy_s)
+                        fd.ellipse([nx_o - 6, ny_o - 6, nx_o + 6, ny_o + 6], fill=_hex_rgba(c["screen_bg"]), outline=accent_rgba, width=3)
+            elif spec["motif_family"] == "performance-ribbon-notation":
+                # 종이 오리기 연희자 면은 완전히 정지하고, 분리된 상모 리본 궤적과 기록 점만 전개됨 (4.2 ③)
+                indigo_c = _hex_rgba(c["screen_rule_strong"], 255)
+                courtyard_c = (229, 222, 206, 255)
+                paper_c = _hex_rgba(c["screen_bg"], 255)
+                fd.polygon([
+                    (scene_box_x + 430, scene_box_y + scene_box_h - 2),
+                    (scene_box_x + 548, scene_box_y + 220),
+                    (scene_box_x + scene_box_w - 2, scene_box_y + 182),
+                    (scene_box_x + scene_box_w - 2, scene_box_y + scene_box_h - 2),
+                ], fill=courtyard_c)
+                px_b, py_b = scene_box_x + 706, scene_box_y + 206
+                # 디딤 다리 & 소매 (밝은 한지색 종이 오리기 면)
+                fd.polygon([(px_b - 28, py_b + 124), (px_b + 2, py_b + 120), (px_b - 18, py_b + 196), (px_b - 48, py_b + 192)], fill=paper_c, outline=indigo_c, width=3)
+                fd.polygon([(px_b + 18, py_b + 122), (px_b + 48, py_b + 116), (px_b + 82, py_b + 182), (px_b + 52, py_b + 190)], fill=paper_c, outline=indigo_c, width=3)
+                fd.polygon([(px_b - 24, py_b + 30), (px_b - 94, py_b + 62), (px_b - 80, py_b + 88), (px_b - 16, py_b + 62)], fill=paper_c, outline=indigo_c, width=3)
+                fd.polygon([(px_b + 36, py_b + 24), (px_b + 106, py_b + 54), (px_b + 92, py_b + 80), (px_b + 28, py_b + 54)], fill=paper_c, outline=indigo_c, width=3)
+                # 쾌자 주 실루엣 (짙은 남색 단색 면 — 밝은 마당 면 위에서 선명한 대비)
+                fd.polygon([(px_b - 30, py_b + 24), (px_b + 42, py_b + 18), (px_b + 78, py_b + 134), (px_b + 16, py_b + 138), (px_b + 4, py_b + 110), (px_b - 14, py_b + 138), (px_b - 64, py_b + 124)], fill=indigo_c)
+                fd.polygon([(px_b - 34, py_b + 66), (px_b + 46, py_b + 58), (px_b + 50, py_b + 76), (px_b - 38, py_b + 84)], fill=accent_rgba)
+                # 왼손 소고와 오른손 소고채
+                fd.ellipse([px_b - 122, py_b + 46, px_b - 82, py_b + 86], fill=accent_rgba, outline=ink_rgba, width=3)
+                fd.ellipse([px_b - 114, py_b + 54, px_b - 90, py_b + 78], fill=paper_c)
+                fd.line([(px_b + 98, py_b + 64), (px_b + 132, py_b + 38)], fill=ink_rgba, width=3)
+                # 두상과 상모 꼭짓점
+                fd.ellipse([px_b - 10, py_b - 22, px_b + 26, py_b + 14], fill=paper_c, outline=ink_rgba, width=3)
+                fd.polygon([(px_b - 22, py_b - 18), (px_b + 38, py_b - 24), (px_b + 28, py_b - 38), (px_b - 12, py_b - 32)], fill=ink_rgba)
+                cap_x, cap_y = px_b + 6, py_b - 52
+                fd.line([(px_b + 8, py_b - 36), (cap_x, cap_y)], fill=ink_rgba, width=3)
+                fd.ellipse([cap_x - 5, cap_y - 5, cap_x + 5, cap_y + 5], fill=accent_rgba)
+                # 분리된 상모 리본 3단 3차 베지어 원호 샘플링 (SVG 원화 곡률과 1:1 일치하는 매끄러운 원운동)
+                cubics = [
+                    ((cap_x, cap_y), (cap_x + 18, cap_y - 96), (cap_x + 162, cap_y - 128), (cap_x + 188, cap_y - 42)),
+                    ((cap_x + 188, cap_y - 42), (cap_x + 214, cap_y + 38), (cap_x + 112, cap_y + 102), (cap_x + 14, cap_y + 4)),
+                    ((cap_x + 14, cap_y + 4), (cap_x - 78, cap_y - 86), (cap_x - 186, cap_y - 118), (cap_x - 152, cap_y - 6)),
+                    ((cap_x - 152, cap_y - 6), (cap_x - 124, cap_y + 84), (cap_x - 216, cap_y + 128), (scene_box_x + 316, scene_box_y + 292)),
+                ]
+                all_pts = []
+                for p0, p1, p2, p3 in cubics:
+                    for s_k in range(25):
+                        tt = s_k / 24.0
+                        mt = 1.0 - tt
+                        bx = (mt**3)*p0[0] + 3*(mt**2)*tt*p1[0] + 3*mt*(tt**2)*p2[0] + (tt**3)*p3[0]
+                        by = (mt**3)*p0[1] + 3*(mt**2)*tt*p1[1] + 3*mt*(tt**2)*p2[1] + (tt**3)*p3[1]
+                        all_pts.append((int(round(bx)), int(round(by))))
+                cur_n = max(4, int(round(len(all_pts) * prog_t)))
+                ribbon_pts = all_pts[:cur_n]
+                echo_pts = [(px_i - 5, py_i + 9) for (px_i, py_i) in ribbon_pts]
+                if len(echo_pts) >= 2:
+                    fd.line(echo_pts, fill=indigo_c, width=2)
+                if len(ribbon_pts) >= 2:
+                    fd.line(ribbon_pts, fill=accent_rgba, width=5)
+                if prog_t > 0.55:
+                    vis_ratio = min(1.0, (prog_t - 0.55) / 0.45)
+                    n_bars = int(round(5 * vis_ratio))
+                    for b_i in range(n_bars):
+                        bx_n = scene_box_x + 280 - b_i * 34
+                        by_n = scene_box_y + 306 + b_i * 18
+                        fd.line([(bx_n, by_n), (bx_n + 24, by_n)], fill=accent_rgba if b_i % 2 == 0 else indigo_c, width=4)
+                    n_cols = int(round(6 * vis_ratio))
+                    for r_d in range(3):
+                        for c_d in range(n_cols):
+                            dx_d = scene_box_x + 58 + c_d * 24
+                            dy_d = scene_box_y + 356 + r_d * 20
+                            col_dot = accent_rgba if (r_d + c_d) % 3 == 0 else indigo_c
+                            fd.ellipse([dx_d - 4, dy_d - 4, dx_d + 4, dy_d + 4], fill=col_dot)
+            elif spec["motif_family"] == "mathematical-modular-plate":
+                # 6열 x 4행 합동류 격자(n ≡ 1 mod 6 순차 점등) + 하단 Farey 기약분수 간격 눈금
+                lit_rows = max(1, int(round(4 * prog_t)))
+                c1_x = scene_box_x + 430 + 68
+                fd.line([(c1_x, scene_box_y + 42), (c1_x, scene_box_y + 372)], fill=accent_rgba, width=2)
+                for n_v in range(24):
+                    cc = n_v % 6
+                    rr = n_v // 6
+                    gx = scene_box_x + 430 + cc * 68
+                    gy = scene_box_y + 72 + rr * 62
+                    if cc == 1 and rr < lit_rows:
+                        fd.ellipse([gx - 11, gy - 11, gx + 11, gy + 11], fill=accent_rgba, outline=ink_rgba, width=3)
+                        fd.ellipse([gx - 4, gy - 4, gx + 4, gy + 4], fill=_hex_rgba(c["screen_bg"]))
+                    else:
+                        fd.ellipse([gx - 6, gy - 6, gx + 6, gy + 6], fill=_hex_rgba(c["screen_bg"]), outline=strong_rgba, width=2)
+                base_fy = scene_box_y + 372
+                fd.line([(scene_box_x + 54, base_fy), (scene_box_x + scene_box_w - 54, base_fy)], fill=ink_rgba, width=3)
+                for p_f, q_f in ((0, 1), (1, 4), (1, 3), (1, 2), (2, 3), (3, 4), (1, 1)):
+                    fx_p = int(round(scene_box_x + 74 + (p_f / float(q_f)) * (scene_box_w - 148)))
+                    rad_f = max(7, int(round(136.0 / (2.0 * (q_f ** 2)))))
+                    if q_f >= 2:
+                        fd.ellipse([fx_p - rad_f, base_fy - 2 * rad_f, fx_p + rad_f, base_fy], outline=accent_rgba if (p_f == 1 and q_f == 2) else strong_rgba, width=2)
+                    fd.line([(fx_p, base_fy - 4), (fx_p, base_fy + int(22 / q_f) + 6)], fill=ink_rgba, width=2)
+            elif spec["motif_family"] == "gate-diagonal":
                 y_left = scene_box_y + scene_box_h - 36
                 y_right = scene_box_y + scene_box_h - int(130 + 24 * beat["scene_clarity"])
                 fd.polygon([(scene_box_x, scene_box_y + scene_box_h), (scene_box_x, y_left), (scene_box_x + scene_box_w, y_right), (scene_box_x + scene_box_w, scene_box_y + scene_box_h)], fill=_hex_rgba(c["print_accent"], int(60 + 70 * beat["scene_clarity"])))
@@ -469,8 +640,7 @@ def render_motion_poster_files(site_dir, out_dir, lang="ko", photo_mode="auto", 
                     mid_muntin_y = int(round(py0 + (py1 - py0) * 0.62))
                     fd.line([(px0, mid_muntin_y), (px0 + pw, mid_muntin_y)], fill=_hex_rgba(c["screen_bg"], 175), width=2)
 
-        # 0~1.2s 공통 기준선 전개 & 1.2~2.4s 강조색 스침 (y=424)
-        datum_y = 424
+        # 0~1.2s 공통 기준선 전개 & 1.2~2.4s 강조색 스침 (제목 높이에 맞춰 충돌 원천 차단)
         cur_rule_w = int(round(max(36.0, avail_w * beat["rule_progress"])))
         fd.line([(pad_x, datum_y), (pad_x + cur_rule_w, datum_y)], fill=strong_rgba, width=3)
         fd.line([(pad_x, datum_y - 10), (pad_x, datum_y + 10)], fill=strong_rgba, width=3)
