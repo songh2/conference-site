@@ -421,7 +421,13 @@ def resolve_editorial_plan(data):
     ti_ws = TI.ensure_illustration_workspace(d, site_dir=d.get("_site_dir"), write_files=False)
     vmode_info = ti_ws["visual_mode"]
     ti_ana = ti_ws["analysis"]
-    if art_state["effective_kind"] in ("raster_editorial", "verified_math_plate") or vmode_info["ignores_photo_folder"] or raw_hero_img.startswith("assets/illustrations/") or raw_hero_img.endswith(".svg"):
+    explicit_photo_mode = str(ed.get("visual_mode") or "").strip() == "photo"
+    is_raster_hero = bool(raw_hero_img and not raw_hero_img.startswith("assets/illustrations/") and not raw_hero_img.endswith(".svg"))
+    if active_fallback == "monograph-ledger":
+        hero_img = ""
+    elif explicit_photo_mode and is_raster_hero:
+        hero_img = raw_hero_img
+    elif art_state["effective_kind"] in ("raster_editorial", "verified_math_plate") or vmode_info["ignores_photo_folder"] or not is_raster_hero:
         hero_img = ""
     else:
         hero_img = raw_hero_img
@@ -453,7 +459,25 @@ def resolve_editorial_plan(data):
     ground_hex = str(art_manifest.get("ground_hex") or ed.get("cover_ground") or "").strip()
     is_dark_ground_art = bool(ground_hex and _rel_lum(ground_hex) < 0.08)
 
-    if active_fallback == "monograph-ledger" or req_comp == "monograph-ledger" or vmode_info["effective_mode"] == "typographic" or art_state["artwork_mode"] == "typographic":
+    PHOTO_COMPATIBLE_COMPOSITIONS = ("band-architecture", "threshold-nocturne", "split-panorama")
+    if active_fallback == "monograph-ledger":
+        composition = "monograph-ledger"
+    elif explicit_photo_mode and hero_img:
+        if req_comp in PHOTO_COMPATIBLE_COMPOSITIONS:
+            composition = req_comp
+        else:
+            dark_sky = bool(ed.get("dark_upper_sky") or guide.get("dark_upper_sky"))
+            pres_box = (ed.get("preserve_box") or (guide.get("preserve_region") or {}).get("box"))
+            bottom_subject = bool(isinstance(pres_box, (list, tuple)) and len(pres_box) == 4 and float(pres_box[1]) >= 0.65)
+            if dark_sky and bottom_subject:
+                composition = "split-panorama"
+            elif dark_sky:
+                composition = "threshold-nocturne"
+            elif len(speakers) >= 12 or has_parallel_tracks:
+                composition = "split-panorama"
+            else:
+                composition = "band-architecture"
+    elif req_comp == "monograph-ledger" or vmode_info["effective_mode"] == "typographic" or art_state["artwork_mode"] == "typographic":
         composition = "monograph-ledger"
     elif art_state["fallback_active"] and art_kind == "typographic" and not ti_ws["svgs"].get("hero"):
         composition = "monograph-ledger"
@@ -579,7 +603,7 @@ def resolve_editorial_plan(data):
     raw_accent = str(ed.get("accent") or "").strip() or pal["default_accent"]
     accent = ensure_accessible_accent(raw_accent, pal["bg"], min_ratio=4.5 if composition == "illustrated-plate" else 4.6)
 
-    # 4) 데스크톱·모바일 초점 및 크롭 박스
+    # 4) 데스크톱·모바일 초점 및 크롭 박스 + 사진별 정렬·밝기·대비·채우기 설정
     desk_crop = ed.get("desktop_crop") or guide.get("desktop_crop") or [0.0, 0.14, 1.0, 0.90]
     mob_crop = ed.get("mobile_crop") or guide.get("mobile_crop") or [0.08, 0.16, 0.88, 0.92]
     pres_box = ed.get("preserve_box") or (guide.get("preserve_region") or {}).get("box")
@@ -589,9 +613,48 @@ def resolve_editorial_plan(data):
     fy = 96.0 if bottom_anchored_photo else round((float(desk_crop[1]) + float(desk_crop[3])) * 50.0, 1)
     if composition == "threshold-nocturne" and ed.get("focal_point") is None:
         fy = 60.0
-    if isinstance(ed.get("focal_point"), (list, tuple)) and len(ed["focal_point"]) == 2:
-        fx = round(float(ed["focal_point"][0]) * 100.0, 1)
-        fy = round(float(ed["focal_point"][1]) * 100.0, 1)
+    has_custom_focal = isinstance(ed.get("focal_point"), (list, tuple)) and len(ed["focal_point"]) == 2
+    if has_custom_focal:
+        fx = round(max(0.0, min(1.0, float(ed["focal_point"][0]))) * 100.0, 1)
+        fy = round(max(0.0, min(1.0, float(ed["focal_point"][1]))) * 100.0, 1)
+
+    mfx = round((float(mob_crop[0]) + float(mob_crop[2])) * 50.0, 1)
+    mfy = 96.0 if (bottom_anchored_photo and not isinstance(ed.get("mobile_focal_point"), (list, tuple))) else round((float(mob_crop[1]) + float(mob_crop[3])) * 50.0, 1)
+    if isinstance(ed.get("mobile_focal_point"), (list, tuple)) and len(ed["mobile_focal_point"]) == 2:
+        mfx = round(max(0.0, min(1.0, float(ed["mobile_focal_point"][0]))) * 100.0, 1)
+        mfy = round(max(0.0, min(1.0, float(ed["mobile_focal_point"][1]))) * 100.0, 1)
+    elif has_custom_focal and not ed.get("mobile_crop"):
+        mfx, mfy = fx, fy
+
+    title_align = str(ed.get("title_align") or "left").strip().lower()
+    if title_align not in ("left", "center", "right"):
+        title_align = "left"
+
+    photo_fit = str(ed.get("photo_fit") or "cover").strip().lower()
+    if photo_fit not in ("cover", "contain", "original"):
+        photo_fit = "cover"
+
+    raw_aspect = str(ed.get("photo_aspect") or "").strip()
+    if re.match(r"^\d+(\.\d+)?\s*/\s*\d+(\.\d+)?$", raw_aspect):
+        photo_aspect = raw_aspect
+    elif asset_id and asset_id in PP.KNOWN_BY_ID:
+        _, _, kw, kh, _ = PP.KNOWN_BY_ID[asset_id]
+        photo_aspect = f"{kw} / {kh}"
+    else:
+        photo_aspect = "16 / 10"
+
+    try:
+        photo_brightness = round(max(0.5, min(1.5, float(ed.get("photo_brightness", 1.0)))), 3)
+    except (TypeError, ValueError):
+        photo_brightness = 1.0
+    try:
+        photo_contrast = round(max(0.6, min(1.5, float(ed.get("photo_contrast", 1.0)))), 3)
+    except (TypeError, ValueError):
+        photo_contrast = 1.0
+    try:
+        contrast_scrim = round(max(0.0, min(0.85, float(ed.get("contrast_scrim", 0.0)))), 3)
+    except (TypeError, ValueError):
+        contrast_scrim = 0.0
 
     colophon_mark = str(ed.get("colophon_mark") or "none").strip()
     if colophon_mark not in COLOPHON_MARKS:
@@ -601,7 +664,13 @@ def resolve_editorial_plan(data):
     photo_height_px = int(ed.get("photo_height_px") or (408 if composition == "band-architecture" else 412))
     photo_height_px = max(320, min(620, photo_height_px))
 
-    crop_warnings = PP.check_crop_preservation(asset_id, desk_crop) if (asset_id and hero_img) else []
+    crop_warnings = []
+    if asset_id and hero_img:
+        for w in PP.check_crop_preservation(asset_id, desk_crop):
+            crop_warnings.append(f"[PC 크롭] {w}")
+        for w in PP.check_crop_preservation(asset_id, mob_crop):
+            if f"[PC 크롭] {w}" not in crop_warnings:
+                crop_warnings.append(f"[모바일 크롭] {w}")
 
     return {
         "version": 3,
@@ -620,6 +689,14 @@ def resolve_editorial_plan(data):
         "desktop_crop": desk_crop,
         "mobile_crop": mob_crop,
         "focal_css": f"{fx}% {fy}%",
+        "mobile_focal_css": f"{mfx}% {mfy}%",
+        "has_custom_focal": has_custom_focal,
+        "title_align": title_align,
+        "photo_fit": photo_fit,
+        "photo_aspect": photo_aspect,
+        "photo_brightness": photo_brightness,
+        "photo_contrast": photo_contrast,
+        "contrast_scrim": contrast_scrim,
         "bottom_anchored_photo": bottom_anchored_photo,
         "photo_height_px": photo_height_px,
         "colophon_mark": colophon_mark,
@@ -695,6 +772,12 @@ def validate_editorial_design(ed, errors, warnings):
     ea = ed.get("event_archetype")
     if ea not in (None, "") and ea not in EVENT_ARCHETYPES:
         errors.append(f"editorial_design.event_archetype 은 {', '.join(EVENT_ARCHETYPES)} 중 하나여야 합니다 → {ea!r}")
+    ta = ed.get("title_align")
+    if ta not in (None, "") and ta not in ("left", "center", "right"):
+        errors.append(f"editorial_design.title_align 은 left, center, right 중 하나여야 합니다 → {ta!r}")
+    pf = ed.get("photo_fit")
+    if pf not in (None, "") and pf not in ("cover", "contain", "original"):
+        errors.append(f"editorial_design.photo_fit 은 cover, contain, original 중 하나여야 합니다 → {pf!r}")
 
 
 MOTION_MODES = ("auto", "off", "custom")
@@ -1057,8 +1140,15 @@ def _render_picture_html(data, plan, lang="ko", cls="ed-hero-media", sizes="100v
     alt_txt = tx(alt_obj, lang)
 
     rp = plan.get("responsive_picture")
-    obj_pos = "50% 100%" if plan["bottom_anchored_photo"] else plan["focal_css"]
-    style_pos = f'style="object-position:{esc(obj_pos)};"'
+    obj_pos = "50% 100%" if (plan["bottom_anchored_photo"] and not plan.get("has_custom_focal")) else plan["focal_css"]
+    mob_pos = plan.get("mobile_focal_css") or obj_pos
+    fit_mode = "contain" if plan.get("photo_fit") == "contain" else "cover"
+    style_pos = (
+        f'style="--ed-desk-focal:{esc(obj_pos)};--ed-mob-focal:{esc(mob_pos)};'
+        f'--ed-photo-fit:{fit_mode};'
+        f'--ed-photo-brightness:{plan.get("photo_brightness", 1.0)};'
+        f'--ed-photo-contrast:{plan.get("photo_contrast", 1.0)};"'
+    )
 
     if isinstance(rp, dict) and rp.get("desktop_sources"):
         mob_srcs = rp.get("mobile_sources") or []
@@ -1391,7 +1481,7 @@ def _render_cover_html(data, plan, reg_state, lang="ko"):
         cta_html = _render_primary_cta_html(reg_state, lang, variant="editorial")
         return f"""
         {masthead}
-        <section class="ed-cover ed-cover-band" aria-label="행사 표지">
+        <section class="ed-cover ed-cover-band" aria-label="행사 표지" data-title-align="{esc(plan['title_align'])}" data-photo-fit="{esc(plan['photo_fit'])}" style="--ed-photo-aspect:{esc(plan['photo_aspect'])};--ed-photo-scrim:{plan['contrast_scrim']};">
           <div class="ed-grid-wrap">
             <div class="ed-title-plane">
               {h1_block}
@@ -1429,7 +1519,7 @@ def _render_cover_html(data, plan, reg_state, lang="ko"):
         cap_html = _render_photo_caption_html(data, plan, lang, dark_surface=True)
         cta_html = _render_primary_cta_html(reg_state, lang, variant="nocturne")
         return f"""
-        <section class="ed-cover ed-cover-nocturne" aria-label="행사 표지">
+        <section class="ed-cover ed-cover-nocturne" aria-label="행사 표지" data-title-align="{esc(plan['title_align'])}" data-photo-fit="{esc(plan['photo_fit'])}" style="--ed-photo-aspect:{esc(plan['photo_aspect'])};--ed-photo-scrim:{plan['contrast_scrim']};">
           {masthead}
           <div class="ed-nocturne-upper">
             <div class="ed-grid-wrap">
@@ -1470,7 +1560,7 @@ def _render_cover_html(data, plan, reg_state, lang="ko"):
         host_html = f'<div class="ed-kicker-host">{render_bi(host_obj, lang)}</div>' if (isinstance(host_obj, dict) and (host_obj.get("ko") or host_obj.get("en"))) else ""
         tone_cls = "is-night-dome" if is_dark_sky else "is-day-atelier"
         return f"""
-        <section class="ed-cover ed-cover-split {tone_cls}" aria-label="행사 표지">
+        <section class="ed-cover ed-cover-split {tone_cls}" aria-label="행사 표지" data-title-align="{esc(plan['title_align'])}" data-photo-fit="{esc(plan['photo_fit'])}" style="--ed-photo-aspect:{esc(plan['photo_aspect'])};--ed-photo-scrim:{plan['contrast_scrim']};">
           {masthead}
           <div class="ed-grid-wrap ed-split-grid">
             <div class="ed-split-text">
@@ -2869,6 +2959,41 @@ def _build_editorial_css(plan):
       background: var(--ed-ink); color: var(--ed-bg); padding: 8px 14px; text-decoration: none;
     }}
     .ed-skip:focus {{ left: 16px; }}
+
+    /* === 3차 참가자 모바일 일정(시간 -> 제목 -> 연사 -> 장소) · 고대비 포커스 · 동작 줄이기 · 인쇄 스타일 === */
+    @media (max-width: 720px) {{
+      .ed-row, .ed-talk-row, .ed-tt-row, .ed-mono-sched-row {{
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: flex-start !important;
+        gap: 4px !important;
+        padding: 13px 0 !important;
+      }}
+      .ed-row > .ed-col-time, .ed-row > time, .ed-tt-time {{ order: 1 !important; font-size: 0.84rem !important; font-weight: 700 !important; color: var(--ed-accent) !important; }}
+      .ed-row > .ed-col-main, .ed-tt-main {{ order: 2 !important; width: 100% !important; }}
+      .ed-row > .ed-col-who, .ed-tt-who {{ order: 3 !important; font-size: 0.9rem !important; }}
+      .ed-row > .ed-col-where, .ed-tt-room, .ed-track-pill {{ order: 4 !important; font-size: 0.82rem !important; }}
+      .ed-cta-primary, .ed-day-tab, .ed-lang-btn, .ed-nav-toggle {{
+        min-height: 44px !important;
+        min-width: 44px !important;
+      }}
+    }}
+    @media (prefers-reduced-motion: reduce) {{
+      *, *::before, *::after {{
+        animation-duration: 0.001ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.001ms !important;
+        scroll-behavior: auto !important;
+      }}
+    }}
+    @media print {{
+      .ed-masthead, .ed-motion-toggle, .ed-copy-inline, .ed-program-tools, .ed-mock-reg-bar {{ display: none !important; }}
+      body, html {{ background: #ffffff !important; color: #000000 !important; font-size: 11pt !important; }}
+      .ed-day-panel[hidden] {{ display: block !important; }}
+      details {{ display: block !important; }}
+      .ed-section, .ed-row {{ break-inside: avoid; page-break-inside: avoid; }}
+    }}
+
     .ed-kw {{ display: inline-block; white-space: nowrap; }}
     .ed-untranslated {{
       display: inline-block; font-size: 0.72em; font-weight: 500;
@@ -3142,8 +3267,40 @@ def _build_editorial_css(plan):
       border-bottom: 1px solid var(--ed-rule);
     }}
     .ed-band-picture, .ed-band-picture img {{
-      display: block; width: 100%; height: 100%; object-fit: cover;
+      display: block; width: 100%; height: 100%;
+      object-fit: var(--ed-photo-fit, cover);
+      object-position: var(--ed-desk-focal, 50% 50%);
+      filter: brightness(var(--ed-photo-brightness, 1)) contrast(var(--ed-photo-contrast, 1));
     }}
+    .ed-band-frame, .ed-split-frame, .ed-nocturne-stage {{ position: relative; }}
+    .ed-band-frame::after, .ed-split-frame::after, .ed-nocturne-stage::after {{
+      content: ""; position: absolute; inset: 0; pointer-events: none;
+      background: rgba(6, 9, 15, var(--ed-photo-scrim, 0));
+    }}
+    .ed-cover[data-photo-fit="original"] .ed-band-frame {{
+      height: auto; max-height: 74vh; aspect-ratio: var(--ed-photo-aspect, 16 / 10);
+    }}
+    .ed-cover[data-photo-fit="original"] .ed-split-frame {{
+      aspect-ratio: var(--ed-photo-aspect, 3 / 2);
+    }}
+    .ed-cover[data-photo-fit="contain"] .ed-band-frame,
+    .ed-cover[data-photo-fit="contain"] .ed-split-frame {{
+      background: #0B101A;
+    }}
+    .ed-cover[data-title-align="center"] .ed-title-plane,
+    .ed-cover[data-title-align="center"] .ed-nocturne-title-zone,
+    .ed-cover[data-title-align="center"] .ed-split-text {{
+      text-align: center; margin-left: auto; margin-right: auto;
+    }}
+    .ed-cover[data-title-align="center"] .ed-h1 {{ justify-content: center; }}
+    .ed-cover[data-title-align="center"] .ed-h1-year {{ margin-left: 0; }}
+    .ed-cover[data-title-align="right"] .ed-title-plane,
+    .ed-cover[data-title-align="right"] .ed-nocturne-title-zone,
+    .ed-cover[data-title-align="right"] .ed-split-text {{
+      text-align: right; margin-left: auto;
+    }}
+    .ed-cover[data-title-align="right"] .ed-h1 {{ justify-content: flex-end; }}
+    .ed-cover[data-title-align="right"] .ed-h1-year {{ margin-left: 0; }}
     .ed-caption-wrap {{ display: flex; justify-content: flex-end; padding-top: 4px; padding-bottom: 3px; }}
     .ed-photo-caption {{
       font-size: 0.74rem; color: var(--ed-subtle); line-height: 1.35;
@@ -3195,7 +3352,9 @@ def _build_editorial_css(plan):
     }}
     .ed-nocturne-picture, .ed-nocturne-picture img {{
       display: block; width: 100%; height: 100%;
-      object-fit: cover;
+      object-fit: var(--ed-photo-fit, cover);
+      object-position: var(--ed-desk-focal, 50% 60%);
+      filter: brightness(var(--ed-photo-brightness, 1)) contrast(var(--ed-photo-contrast, 1));
     }}
     .ed-nocturne-threshold {{
       position: relative;
@@ -3239,7 +3398,15 @@ def _build_editorial_css(plan):
       background: #0D131F; border: 1px solid rgba(128,128,128,0.22);
     }}
     .ed-split-picture, .ed-split-picture img {{
-      display: block; width: 100%; height: 100%; object-fit: cover;
+      display: block; width: 100%; height: 100%;
+      object-fit: var(--ed-photo-fit, cover);
+      object-position: var(--ed-desk-focal, 50% 50%);
+      filter: brightness(var(--ed-photo-brightness, 1)) contrast(var(--ed-photo-contrast, 1));
+    }}
+    @media (max-width: 680px) {{
+      .ed-band-picture img, .ed-nocturne-picture img, .ed-split-picture img {{
+        object-position: var(--ed-mob-focal, var(--ed-desk-focal, 50% 50%));
+      }}
     }}
 
     /* --- 구성 4: monograph-ledger (순수 활자 공개 대체본 · 장문 제목 · 연속 강연) --- */
