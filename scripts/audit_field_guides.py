@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""4차 전 입력·설정 항목 도움말 누락 0건 자동 검출 및 경로별 매핑 표(docs/field-guide-coverage.md) 생성기."""
+"""4차·통합 스튜디오 전 입력·설정 항목 도움말 누락 0건 자동 검출 및 경로별 매핑 표(docs/field-guide-coverage.md) 생성기."""
 import json
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -10,11 +12,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 def run_audit(write_doc=True):
     node_script = """
-import { TABS, WIZARD_STEPS } from './web/fields.js';
-import { resolveFieldGuide, isExplicitlyAuthoredGuide, STUDIO_CONTROL_GUIDES } from './web/field_guides.js';
+import { TABS, WIZARD_STEPS } from './fields.mjs';
+import { resolveFieldGuide, isExplicitlyAuthoredGuide, STUDIO_CONTROL_GUIDES } from './field_guides.mjs';
 
 const rows = [];
-const seen = new Set();
 
 function walkFields(fields, prefix, modeName, tabTitle) {
   for (const f of (fields || [])) {
@@ -76,22 +77,26 @@ for (const [k, sg] of Object.entries(STUDIO_CONTROL_GUIDES)) {
 
 console.log(JSON.stringify(rows));
 """
-    import shutil
-    node_bin = shutil.which("node") or ("/opt/homebrew/bin/node" if Path("/opt/homebrew/bin/node").is_file() else "/usr/local/bin/node")
-    tmp_mjs = REPO_ROOT / ".tmp_audit_guides.mjs"
-    tmp_mjs.write_text(node_script, encoding="utf-8")
-    try:
-        proc = subprocess.run([node_bin, str(tmp_mjs)], cwd=str(REPO_ROOT), capture_output=True, text=True, check=True)
-    finally:
-        tmp_mjs.unlink(missing_ok=True)
+    node_bin = (
+        shutil.which("node")
+        or ("/opt/homebrew/bin/node" if Path("/opt/homebrew/bin/node").is_file() else "/usr/local/bin/node")
+    )
+    with tempfile.TemporaryDirectory(prefix="conf_audit_guides_") as tmpdir:
+        td = Path(tmpdir)
+        (td / "fields.mjs").write_text((REPO_ROOT / "web" / "fields.js").read_text(encoding="utf-8"), encoding="utf-8")
+        (td / "field_guides.mjs").write_text((REPO_ROOT / "web" / "field_guides.js").read_text(encoding="utf-8"), encoding="utf-8")
+        tmp_mjs = td / "audit.mjs"
+        tmp_mjs.write_text(node_script, encoding="utf-8")
+        proc = subprocess.run([node_bin, str(tmp_mjs)], cwd=str(td), capture_output=True, text=True, check=True)
     rows = json.loads(proc.stdout)
     omissions = [r for r in rows if not (r["authored"] and r["has5Parts"] and r["hasExample"] and r["hasRecovery"])]
 
     if write_doc:
+        ctrl_count = sum(1 for r in rows if "스튜디오 공통 조작" in r["modes"])
         lines = [
             "# 4차 초보자 스튜디오 전 입력·조작 항목 도움말 검수표",
             "",
-            f"- 총 점검 항목 수: **{len(rows)}개** (`fields.js` 기본·동적 행 + 스튜디오 전용 조작 6종)",
+            f"- 총 점검 항목 수: **{len(rows)}개** (`fields.js` 기본·동적 행 + 스튜디오 전용 조작 {ctrl_count}종)",
             f"- 5요소(용도·예시·필수/빈칸 동작·확인법·실수 복구) 누락 건수: **{len(omissions)}건**",
             "",
             "| 항목 경로 | 화면 항목명 | 노출 모드 | 도움말 위치 | 예시·오류 복구 포함 |",
@@ -110,5 +115,6 @@ console.log(JSON.stringify(rows));
 
 
 if __name__ == "__main__":
-    code, _rows, _om = run_audit(write_doc=True)
+    no_write = "--no-write" in sys.argv
+    code, _rows, _om = run_audit(write_doc=not no_write)
     raise SystemExit(code)
