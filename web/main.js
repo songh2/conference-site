@@ -8,6 +8,8 @@ import {
   detectManuscriptConflicts, resolveEditorialFromModifiers, buildEffectivePreviewData,
 } from './event_types.js';
 import { PRESET_HTML_CACHE } from './presets_cache.js';
+import { resolveFieldGuide, STUDIO_CONTROL_GUIDES } from './field_guides.js';
+import { renderHeroMediaSelectorPanel, refreshGalleryRuntimeState, heroUiState } from './hero_studio.js';
 
 const ICON_ALERT = '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>';
 const ICON_KEY = '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3m-3 3 3 3m-5.5-.5 2.5 2.5"/></svg>';
@@ -408,6 +410,7 @@ async function init() {
   renderPreEngineCachedPreview();
   updatePcPreviewScale();
   bootEngine();
+  refreshGalleryRuntimeState().then(() => { if ($('#hero-studio-panel')) renderTab(); });
 }
 
 function bootEngine() {
@@ -1229,6 +1232,9 @@ function renderUnifiedDesignPicker(isFullMode) {
   const isScene = curStyle === 'scene';
 
   const wrap = h('div', { class: 'design-unified' });
+  if (!state.studio.showQuickDrawer) {
+    wrap.appendChild(renderHeroMediaSelectorPanel(heroStudioHooks()));
+  }
 
   const folios = [
     ['wave', '파동', '학회 · 심포지엄', '#233be5'],
@@ -1755,6 +1761,21 @@ function updateStudioModifiers(patch) {
   refreshPreview({ immediate: true, tStart: t0, tBtn: Math.round(performance.now() - t0) });
 }
 
+function heroStudioHooks() {
+  return {
+    getState: () => state,
+    pushDesignUndo,
+    saveNow,
+    syncCheckpointToolbar,
+    renderNav,
+    renderTab,
+    refreshPreview,
+    refreshCheck,
+    fastPatchPreviewStyle,
+    toast,
+  };
+}
+
 function renderEventTypeStarterPanel(opts = {}) {
   const curType = state.studio.eventType || 'solo-single';
   const mods = state.studio.modifiers || {};
@@ -1900,6 +1921,7 @@ function renderEventTypeStarterPanel(opts = {}) {
     ]));
   }
   box.appendChild(modBox);
+  box.appendChild(renderHeroMediaSelectorPanel(heroStudioHooks()));
   return box;
 }
 
@@ -2149,11 +2171,26 @@ function withPreviewBridge(html, hash, restoreState = null) {
     var h=${safeHash};
     var st=${safeRestore}||{};
     window.addEventListener('message',function(e){
-      if(!e.data)return;
+      if(e.source!==window.parent||!e.data)return;
       if(e.data.type==='conf-preview-nav'&&typeof e.data.hash==='string'){
         var target=e.data.hash==='#home'?'#top':e.data.hash;
         if(target==='#top'){window.scrollTo(0,0);}
         else{var el=document.querySelector(target);if(el)el.scrollIntoView({block:'start'});else location.hash=e.data.hash;}
+      }
+      if(e.data.type==='conf-preview-fast-style'){
+        var cov=document.querySelector('.ed-cover');
+        if(cov){
+          if(typeof e.data.titleAlign==='string'&&/^(left|center|right)$/.test(e.data.titleAlign))cov.setAttribute('data-title-align',e.data.titleAlign);
+          if(typeof e.data.photoFit==='string'&&/^(cover|contain|original)$/.test(e.data.photoFit))cov.setAttribute('data-photo-fit',e.data.photoFit);
+          if(typeof e.data.scrim==='number')cov.style.setProperty('--ed-photo-scrim',String(Math.max(0,Math.min(0.85,e.data.scrim))));
+        }
+        document.querySelectorAll('.ed-band-picture img,.ed-nocturne-picture img,.ed-split-picture img').forEach(function(im){
+          if(typeof e.data.deskFocal==='string'&&/^[0-9.]+%\s+[0-9.]+%$/.test(e.data.deskFocal))im.style.setProperty('--ed-desk-focal',e.data.deskFocal);
+          if(typeof e.data.mobFocal==='string'&&/^[0-9.]+%\s+[0-9.]+%$/.test(e.data.mobFocal))im.style.setProperty('--ed-mob-focal',e.data.mobFocal);
+          if(typeof e.data.photoFit==='string'&&/^(cover|contain|original)$/.test(e.data.photoFit))im.style.setProperty('--ed-photo-fit',e.data.photoFit==='contain'?'contain':'cover');
+          if(typeof e.data.brightness==='number')im.style.setProperty('--ed-photo-brightness',String(Math.max(0.5,Math.min(1.5,e.data.brightness))));
+          if(typeof e.data.contrast==='number')im.style.setProperty('--ed-photo-contrast',String(Math.max(0.6,Math.min(1.5,e.data.contrast))));
+        });
       }
     });
     function applyRestore(){

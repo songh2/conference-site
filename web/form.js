@@ -1,5 +1,6 @@
 // fields.js 의 정의대로 입력 양식을 그리고, 입력하면 데이터(conference.json 객체)를 바로 고친다.
 import { putAsset, assetUrl, assets } from './engine.js';
+import { resolveFieldGuide } from './field_guides.js';
 
 export function getPath(obj, path) {
   let o = obj;
