@@ -43,10 +43,12 @@ from themes import resolve_theme, DEFAULTS  # noqa: E402
 from validate import validate  # noqa: E402
 from preflight import PAPER_MM as PAPER, check_poster_preflight, crop_marks_svg, make_qr_svg, resolve_poster_qrs  # noqa: E402
 from archetypes import POSTER_ARCHETYPE_IDS, build_poster_archetype  # noqa: E402
+from editorial_engine import EDITORIAL_STYLE_ID, build_editorial_poster_html  # noqa: E402
+from photo_pipeline import read_any_image_dimensions  # noqa: E402
 from scene_engine import POSTER_SERIES_ROLES, SCENE_STYLE_ID, build_scene_poster_html  # noqa: E402
 
 BASE_LAYOUTS = ("program", "speakers", "lecture", "photo", "classic")
-LAYOUTS = (SCENE_STYLE_ID,) + BASE_LAYOUTS + tuple(POSTER_ARCHETYPE_IDS)
+LAYOUTS = (EDITORIAL_STYLE_ID, SCENE_STYLE_ID) + BASE_LAYOUTS + tuple(POSTER_ARCHETYPE_IDS)
 SANS = '"Noto Sans KR", "Noto Sans CJK KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif'
 SERIF = '"Noto Serif KR", "Noto Serif CJK KR", "Nanum Myeongjo", serif'
 
@@ -168,6 +170,8 @@ def pick_layout(data):
     lay = poster.get("layout") or "auto"
     if lay != "auto":
         return lay
+    if str(data.get("web_style") or "").strip() == EDITORIAL_STYLE_ID or isinstance(data.get("editorial_design"), dict):
+        return EDITORIAL_STYLE_ID
     if str(data.get("web_style") or "").strip() == SCENE_STYLE_ID or isinstance(data.get("scene_design"), dict):
         return SCENE_STYLE_ID
     speakers = [s for s in data.get("speakers") or [] if isinstance(s, dict) and s.get("name")]
@@ -233,6 +237,44 @@ def build_poster(site_dir, layout=None, size=None, lang=None, theme=None, draft=
         raise SystemExit(f"size 는 {', '.join(PAPER)} 중 하나입니다 → {size}")
     if lang not in ("ko", "en", "both"):
         raise SystemExit("lang 은 ko, en, both 중 하나입니다")
+    if layout == EDITORIAL_STYLE_ID:
+        d_inlined = copy.deepcopy(data)
+        hero_dims = None
+        h_ref = str(((d_inlined.get("poster") or {}).get("image") or (d_inlined.get("hero") or {}).get("image") or "")).strip()
+        if h_ref and not h_ref.startswith(("http://", "https://", "data:")):
+            hp = (site_dir / h_ref).resolve()
+            if hp.is_file() and str(hp).startswith(str(site_dir.resolve())):
+                hero_dims = read_any_image_dimensions(hp.read_bytes())
+        if isinstance(d_inlined.get("hero"), dict) and d_inlined["hero"].get("image"):
+            u = data_uri(site_dir, d_inlined["hero"]["image"], warnings, "hero.image")
+            if u:
+                d_inlined["hero"]["image"] = u
+        if isinstance(d_inlined.get("poster"), dict) and d_inlined["poster"].get("image"):
+            u = data_uri(site_dir, d_inlined["poster"]["image"], warnings, "poster.image")
+            if u:
+                d_inlined["poster"]["image"] = u
+        for idx, sp in enumerate(d_inlined.get("sponsors") or []):
+            if isinstance(sp, dict) and sp.get("logo"):
+                u = data_uri(site_dir, sp["logo"], warnings, f"sponsors[{idx}].logo")
+                if u:
+                    sp["logo"] = u
+        doc_html = build_editorial_poster_html(d_inlined, size=size, lang=lang, image_dims=hero_dims)
+        qr_info = resolve_poster_qrs(data)
+        pf = check_poster_preflight(data, site_dir=site_dir, layout=layout, size=size)
+        warnings.extend(pf["warnings"])
+        return doc_html, {
+            "layout": layout,
+            "size": size,
+            "mm": PAPER[size],
+            "paper_mm": PAPER[size],
+            "lang": lang,
+            "qr": bool(qr_info["info_url"]),
+            "qr_url": qr_info["info_url"],
+            "registration_qr_url": qr_info["registration_url"],
+            "preflight": pf,
+            "warnings": warnings,
+            "draft": draft,
+        }
     if layout == SCENE_STYLE_ID:
         d_inlined = copy.deepcopy(data)
         if isinstance(d_inlined.get("hero"), dict) and d_inlined["hero"].get("image"):

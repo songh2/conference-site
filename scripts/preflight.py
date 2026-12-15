@@ -39,6 +39,7 @@ PAPER_MM = {
 }
 
 SLOT_LIMITS = {
+    "editorial": 40,
     "scene": 32,
     "program": 28,
     "speakers": 30,
@@ -132,11 +133,11 @@ def make_qr_svg(url, warnings=None, dark="#111111"):
         vb_w, vb_h = m.group(1), m.group(2)
         raw_svg = raw_svg.replace(
             f'viewBox="0 0 {vb_w} {vb_h}">',
-            f'viewBox="0 0 {vb_w} {vb_h}"><rect width="{vb_w}" height="{vb_h}" fill="#ffffff"/>',
+            f'viewBox="0 0 {vb_w} {vb_h}" shape-rendering="crispEdges"><rect width="{vb_w}" height="{vb_h}" fill="#ffffff"/>',
             1,
         )
+    raw_svg = raw_svg.replace(f'stroke="{dark}"', f'stroke="{dark}" stroke-width="1.06"', 1)
     return raw_svg
-
 
 def read_image_dimensions(raw_bytes):
     """표준 라이브러리만으로 PNG / JPEG 픽셀 해상도(가로, 세로)를 읽는다."""
@@ -411,6 +412,20 @@ def iter_schema_asset_fields(data, include_unconsented_portraits=False):
     for i, gl in enumerate(data.get("gallery") or []):
         if isinstance(gl, dict) and gl.get("src"):
             yield (f"gallery[{i}].src", gl.get("src"))
+    if data.get("og_image"):
+        yield ("og_image", data.get("og_image"))
+    ed = data.get("editorial_design")
+    if isinstance(ed, dict) and isinstance(ed.get("responsive_picture"), dict):
+        rp = ed["responsive_picture"]
+        for idx, item in enumerate(rp.get("desktop_sources") or []):
+            if isinstance(item, dict) and item.get("src"):
+                yield (f"editorial_design.responsive_picture.desktop_sources[{idx}].src", item["src"])
+        for idx, item in enumerate(rp.get("mobile_sources") or []):
+            if isinstance(item, dict) and item.get("src"):
+                yield (f"editorial_design.responsive_picture.mobile_sources[{idx}].src", item["src"])
+        fb = rp.get("fallback")
+        if isinstance(fb, dict) and fb.get("src"):
+            yield ("editorial_design.responsive_picture.fallback.src", fb["src"])
     for i, spn in enumerate(data.get("sponsors") or []):
         if isinstance(spn, dict) and spn.get("logo"):
             yield (f"sponsors[{i}].logo", spn.get("logo"))

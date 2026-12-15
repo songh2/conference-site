@@ -508,6 +508,21 @@ function refreshQuickPillBar() {
   setSeg('who', s.whoVal, s.whoFilled);
 }
 
+const EDITORIAL_GALLERY_CHOICES = [
+  { id: 'auto', title: '원고·사진 자동 편집', sub: '사진 특성·인원·회차에 맞춰 표지와 본문을 결정' },
+  { id: 'band-architecture', title: '수평 사진 띠와 광폭 제목 면', sub: '한 줄 제목·기준선 연도 + 풀블리드 사진 띠 + 시간표 직결' },
+  { id: 'threshold-nocturne', title: '야간 전면 사진과 암부 제목', sub: '암부 명조 제목 + 하단 문턱 바 → 밝은 첫날 일정' },
+  { id: 'split-panorama', title: '비대칭 분할 · 하단 피사체 보존', sub: '관측 돔·파노라마·다인 심포지엄 비대칭 조판' },
+  { id: 'monograph-ledger', title: '순수 활자 학술지 원장 (공개 안전)', sub: '사진 미보유·권리 확인 대기 시 활자 비례만으로 완결' },
+];
+
+function ensureEditorialDesignObj() {
+  if (!state.data.editorial_design || typeof state.data.editorial_design !== 'object' || Array.isArray(state.data.editorial_design)) {
+    state.data.editorial_design = { composition: 'auto', title_font: 'auto', paper_tone: 'warm-paper' };
+  }
+  return state.data.editorial_design;
+}
+
 const SCENE_GALLERY_CHOICES = [
   { id: 'auto', title: '원고 기반 자동 맞춤', sub: '주제·장소·계절에 따라 최적 장면 선택' },
   { id: 'ford-copperplate', title: '수리·기하 동판화 도판', sub: '등방 포드 원 · 기준선 연장 · 별색 인쇄' },
@@ -545,7 +560,10 @@ function selectWebStyle(nextId, labelForToast) {
   if (curStyle !== nextId || state.autoRecommend) pushDesignUndo(curStyle);
   state.autoRecommend = false;
   state.data.web_style = nextId;
-  if (nextId === 'scene') {
+  if (nextId === 'editorial') {
+    ensureEditorialDesignObj();
+    if (state.data.calendar_ics === undefined) state.data.calendar_ics = true;
+  } else if (nextId === 'scene') {
     ensureSceneDesignObj();
     if (state.data.calendar_ics === undefined) state.data.calendar_ics = true;
   }
@@ -864,6 +882,49 @@ function renderUnifiedDesignPicker(isFullMode) {
   if (state.showImageFinder) {
     wrap.appendChild(renderCommonsFinderPanel());
   }
+
+  // 1-B) conference-site 3.0 편집 아키텍처 (제목 면·대표 소재·공간 배분·본문 진입 독립 조판)
+  const isEditorial = curStyle === 'editorial';
+  const edObj = (d.editorial_design && typeof d.editorial_design === 'object') ? d.editorial_design : {};
+  const curEdComp = edObj.composition || 'auto';
+  const edBox = h('div', { class: 'box nearby-controls', style: 'margin-top:14px' }, [
+    h('h3', { style: 'margin:0 0 6px', text: '편집 디자인 3.0 구성 선택 (권장 — 실사진·순수 활자 겸용)' }),
+    h('p', { class: 'f-help', style: 'margin:0 0 10px', text: '색상만 바꾸는 대신 제목 면·사진 구도·본문 진입 구조가 독립적으로 달라집니다. 권리 미확인(검토 대기) 사진은 미리보기에서만 보이고 공개 ZIP에서는 활자 대체 표지로 자동 전환됩니다.' }),
+    h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:8px;margin-bottom:10px' },
+      EDITORIAL_GALLERY_CHOICES.map((ch) => {
+        const on = isEditorial && curEdComp === ch.id;
+        return h('button', {
+          type: 'button',
+          class: 'theme-card' + (on ? ' on' : ''),
+          'aria-pressed': on ? 'true' : 'false',
+          style: 'text-align:left;padding:10px 12px;display:flex;flex-direction:column;gap:3px;min-height:68px',
+          onclick: () => {
+            pushDesignUndo('편집 3.0 구성 변경');
+            state.data.web_style = 'editorial';
+            const eo = ensureEditorialDesignObj();
+            eo.composition = ch.id;
+            saveNow(); renderNav(); renderTab(); refreshPreview(); refreshCheck();
+          },
+        }, [
+          h('b', { style: 'font-size:0.88rem;color:#111827', text: ch.title + (on ? ' ✓' : '') }),
+          h('span', { style: 'font-size:0.77rem;color:#4b5563;line-height:1.35', text: ch.sub }),
+        ]);
+      })
+    ),
+    h('details', { class: 'f-group f-collapse', style: 'margin-top:6px' }, [
+      h('summary', { class: 'f-collapse-sum' }, [
+        h('span', { class: 'f-collapse-title', text: '고급 편집 설정 (제목 서체 명조/고딕 · 지면 종이색 · 사진 공개 승인 상태)' }),
+        h('span', { class: 'f-collapse-hint', text: '선택' }),
+      ]),
+      h('div', { class: 'f-collapse-body row', style: 'gap:10px;flex-wrap:wrap;padding-top:8px' }, [
+        h('button', { type: 'button', class: 'btn-sm ghost', text: '제목 서체: 명조(Serif)', onclick: () => { state.data.web_style = 'editorial'; ensureEditorialDesignObj().title_font = 'serif'; saveNow(); renderTab(); refreshPreview(); } }),
+        h('button', { type: 'button', class: 'btn-sm ghost', text: '제목 서체: 고딕(Sans)', onclick: () => { state.data.web_style = 'editorial'; ensureEditorialDesignObj().title_font = 'sans'; saveNow(); renderTab(); refreshPreview(); } }),
+        h('button', { type: 'button', class: 'btn-sm ghost', text: '지면: 따뜻한 종이색', onclick: () => { state.data.web_style = 'editorial'; ensureEditorialDesignObj().paper_tone = 'warm-paper'; saveNow(); renderTab(); refreshPreview(); } }),
+        h('button', { type: 'button', class: 'btn-sm ghost', text: '지면: 차가운 회백색', onclick: () => { state.data.web_style = 'editorial'; ensureEditorialDesignObj().paper_tone = 'cool-ash'; saveNow(); renderTab(); refreshPreview(); } }),
+      ]),
+    ]),
+  ]);
+  wrap.appendChild(edBox);
 
   // 2) 대표 장면 방향 선택 및 보유 사진·초점·로고·강조색 조정
   const controlsBox = h('div', { class: 'box nearby-controls', style: 'margin-top:16px' }, [
@@ -1999,7 +2060,7 @@ function wizStepForPath(p) {
   if (/^venue\.(name|room|address|map_query|directions|routes)/.test(p)) return 'wiz-basic';
   if (/^registration\.(status|deadline|fee|form_url|note)$/.test(p)) return 'wiz-basic';
   if (p.startsWith('speakers') || p.startsWith('program')) return 'wiz-schedule';
-  if (p === 'theme' || p === 'web_style' || p.startsWith('web_design') || p.startsWith('scene_design') || p.startsWith('hero') || p === 'logo.src' || p === 'logo.alt') return 'wiz-theme';
+  if (p === 'theme' || p === 'web_style' || p.startsWith('web_design') || p.startsWith('scene_design') || p.startsWith('editorial_design') || p.startsWith('photo_rights') || p.startsWith('hero') || p === 'logo.src' || p === 'logo.alt') return 'wiz-theme';
   if (p.startsWith('published_poster') || p.startsWith('abstract_book') || p === 'site_url') return 'wiz-finish';
   return null;
 }
@@ -2009,7 +2070,7 @@ function fullTabForPath(p) {
   if (p.startsWith('speakers') || p.startsWith('abstract_book')) return 'speakers';
   if (p.startsWith('committees') || p.startsWith('contact')) return 'people';
   if (p.startsWith('registration') || p.startsWith('participants')) return 'registration';
-  if (p === 'theme' || p === 'web_style' || p.startsWith('web_design') || p.startsWith('scene_design') || p.startsWith('hero') || p.startsWith('logo') || p === 'email_protection') return 'design';
+  if (p === 'theme' || p === 'web_style' || p.startsWith('web_design') || p.startsWith('scene_design') || p.startsWith('editorial_design') || p.startsWith('photo_rights') || p.startsWith('hero') || p.startsWith('logo') || p === 'email_protection') return 'design';
   if (p.startsWith('notices') || p.startsWith('downloads') || p.startsWith('gallery') || p.startsWith('sponsors') || p === 'accommodation' || p.startsWith('footer')) return 'more';
   if (p.startsWith('poster') || p.startsWith('published_poster')) return 'poster';
   return 'basic';

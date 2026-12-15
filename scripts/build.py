@@ -126,7 +126,7 @@ def build_blank(out_dir, quiet=False):
     return path
 
 
-def build(site_dir, deploy_dir=None, quiet=False):
+def build(site_dir, deploy_dir=None, quiet=False, allow_pending_preview=False):
     cfg_path = site_dir / "conference.json"
     data = json.loads(cfg_path.read_text(encoding="utf-8"))
 
@@ -163,6 +163,8 @@ def build(site_dir, deploy_dir=None, quiet=False):
     from archetypes import WEB_ARCHETYPE_IDS, build_web_archetype
     from ics_export import build_ics
     from preflight import SITE_README_TEMPLATE, compute_removed_github_files, inspect_public_asset_policy, stage_public_site, sync_staged_to_deploy
+    from editorial_engine import EDITORIAL_STYLE_ID, build_editorial_web_html, resolve_editorial_plan
+    from photo_pipeline import filter_data_for_public_deploy
     from scene_engine import SCENE_STYLE_ID, build_scene_web_html
     from web_design import NEW_WEB_STYLE_IDS, build_web_composition
 
@@ -185,21 +187,30 @@ def build(site_dir, deploy_dir=None, quiet=False):
     # JSON 을 <script> 안에 넣을 때 '</' 가 태그 종료로 해석되지 않도록 이스케이프
     data_json = json.dumps(public, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 
-    if web_style == SCENE_STYLE_ID:
-        out = build_scene_web_html(public, embedded_only=False, compare_preview=False, has_static_ics=want_ics)
-    elif web_style in NEW_WEB_STYLE_IDS:
-        out = build_web_composition(public, web_style, embedded_only=False, compare_preview=False, has_static_ics=want_ics)
-    elif web_style in WEB_ARCHETYPE_IDS:
-        out = build_web_archetype(public, web_style, embedded_only=False, has_static_ics=want_ics)
-    else:
-        out = (template
-               .replace("{{LANG}}", lang)
-               .replace("{{TITLE}}", html.escape(title))
-               .replace("{{DESCRIPTION}}", html.escape(desc))
-               .replace("{{NOSCRIPT_INFO}}", html.escape(" · ".join(x for x in [date_range(data, lang), venue_txt] if x)))
-               .replace("{{CSS}}", css)
-               .replace("{{JS}}", js)
-               .replace("{{DATA_JSON}}", data_json))
+    def _render_html_for(pub_obj):
+        p_json = json.dumps(pub_obj, ensure_ascii=False, separators=(",", ":")).replace("</", "<\/")
+        if web_style == EDITORIAL_STYLE_ID:
+            plan = resolve_editorial_plan(pub_obj)
+            for cw in plan.get("crop_warnings") or []:
+                if not quiet:
+                    print(f"WARN  {cw}")
+            return build_editorial_web_html(pub_obj, embedded_only=False, compare_preview=False, has_static_ics=want_ics)
+        if web_style == SCENE_STYLE_ID:
+            return build_scene_web_html(pub_obj, embedded_only=False, compare_preview=False, has_static_ics=want_ics)
+        if web_style in NEW_WEB_STYLE_IDS:
+            return build_web_composition(pub_obj, web_style, embedded_only=False, compare_preview=False, has_static_ics=want_ics)
+        if web_style in WEB_ARCHETYPE_IDS:
+            return build_web_archetype(pub_obj, web_style, embedded_only=False, has_static_ics=want_ics)
+        return (template
+                .replace("{{LANG}}", lang)
+                .replace("{{TITLE}}", html.escape(title))
+                .replace("{{DESCRIPTION}}", html.escape(desc))
+                .replace("{{NOSCRIPT_INFO}}", html.escape(" · ".join(x for x in [date_range(data, lang), venue_txt] if x)))
+                .replace("{{CSS}}", css)
+                .replace("{{JS}}", js)
+                .replace("{{DATA_JSON}}", p_json))
+
+    out = _render_html_for(public)
 
     index_path = site_dir / "index.html"
     index_path.write_text(out, encoding="utf-8")
@@ -212,13 +223,18 @@ def build(site_dir, deploy_dir=None, quiet=False):
         print("WARN  공개본에 이메일 주소가 글자로 포함되어 있습니다 (자동 수집 대상이 됩니다): " + ", ".join(leaked))
 
     if deploy_dir:
+        deploy_public, clearance_notes = filter_data_for_public_deploy(public, allow_pending_preview=allow_pending_preview)
+        for cn in clearance_notes:
+            if not quiet:
+                print(f"WARN  {cn}")
+        deploy_html = _render_html_for(deploy_public) if clearance_notes else out
         readme_title = (title or data.get("slug") or "행사 홈페이지").replace("\n", " ")
         default_readme = SITE_README_TEMPLATE.format(title=readme_title)
-        ics_body = build_ics(public, lang=lang) if want_ics else ""
+        ics_body = build_ics(deploy_public, lang=lang) if want_ics else ""
         stage_dir, _copied, skipped_warns = stage_public_site(
             site_dir=site_dir,
-            index_html_text=out,
-            public_data=public,
+            index_html_text=deploy_html,
+            public_data=deploy_public,
             want_ics=want_ics,
             ics_text=ics_body,
             default_readme_text=default_readme,
@@ -257,6 +273,7 @@ def main():
     ap.add_argument("--deploy", help="배포용 폴더 경로 (예: dist/example-2027)")
     ap.add_argument("--blank", help="내용 없는 빈 템플릿 index.html 을 이 폴더에 만든다 (예: blank)")
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--allow-pending-preview", action="store_true", help="로컬 시안 검토 전용: 권리 검토 대기(review_pending) 사진도 미리보기 폴더에 포함")
     args = ap.parse_args()
     if args.blank:
         build_blank(args.blank, quiet=args.quiet)
@@ -267,7 +284,7 @@ def main():
     site_dir = Path(args.site_dir)
     if not (site_dir / "conference.json").exists():
         raise SystemExit(f"conference.json 이 없습니다: {site_dir}")
-    build(site_dir, Path(args.deploy) if args.deploy else None, quiet=args.quiet)
+    build(site_dir, Path(args.deploy) if args.deploy else None, quiet=args.quiet, allow_pending_preview=args.allow_pending_preview)
 
 
 if __name__ == "__main__":

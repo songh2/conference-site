@@ -17,10 +17,10 @@
 | 발표자·초록 | 이름 → 초록 카드 연결, 수식(`$...$`) 렌더링, 발표자료 PDF 링크 |
 | 홈페이지 안 등록 양식 | 이름·소속·이메일·참석 구분 → 구글 시트. 참가자 명단(이름·소속, 동의자만) 자동 표시 |
 | 이메일 보호 | 위원·발표자 이메일은 그림 속 확인 코드를 입력해야 보임 (수집 방지) |
-| 구도와 디자인 | 같은 원고로 서로 다른 첫 화면·본문 리듬을 만드는 추천 3종(`form-study` 연구의 형태 · `editorial-index` 학술지 표지 · `field-forum` 현장 중심)과 기존 기본 4탭형(`default`, `themes/` 프리셋)·샘플 7종 지원. 공식 지정색 입력 시 가독성(4.5:1) 자동 보정 |
+| 구도와 디자인 | 제목 면·대표 사진 구도·본문 진입 방식이 독립적으로 달라지는 편집 디자인 3.0(`editorial`: 수평 사진 띠 · 야간 전면 무대 · 비대칭 파노라마 · 순수 활자 원장) 및 구형 행사 호환 양식(`scene`, `default`, `themes/` 선택 프리셋, 샘플 7종) 지원. 권리 미확인 사진은 공개 배포본에서 자동 제외하고 활자 대체본으로 안전 전환 |
 | 인쇄 | 메뉴·버튼 제외, 일정·초록·위원·명단이 문서로 출력 |
 | **포스터** | 같은 `conference.json` 으로 **A1~A4 인쇄용 포스터(PDF·PNG)**. 일정표형·연사형·강연형·사진형, 테마 배색, QR 코드, 글자 크기 자동 맞춤. **홈페이지 주소만으로 샘플(시안) 포스터**(덜 채워진 홈페이지도 가능, 빈 칸은 "미정") → `docs/poster.md` |
-| OpenDesign 연계 | **웹 도구 안에서** OpenDesign 디자인 규칙 + 이 행사의 디자인 시스템으로 AI 포스터 시안 만들기·고치기, 홈페이지 배색·첫 화면 그림 제안(본인 API 키 — 서울대는 팩트챗 크레딧). 브리프·디자인 시스템을 [OpenDesign](https://github.com/nexu-io/open-design) 앱으로 내보내기도 가능 → `docs/open-design.md` |
+| OpenDesign 연계 (선택) | 기본 홈페이지·포스터 제작에는 외부 API 키나 OpenDesign이 필요 없습니다. 로컬에서 추가 시안 탐색이 필요할 때만 선택적으로 브리프·디자인 시스템을 [OpenDesign](https://github.com/nexu-io/open-design) 앱으로 내보내 활용할 수 있습니다 → `docs/open-design.md` |
 | 유지 | 행사 후 발표자료·사진·포스터 추가 → 증빙 자료 주소로 보존. 종료 표시 자동 |
 
 예시 사이트: `sites/example-2027/` (모든 인물·기관은 가상). 빌드하면 `sites/example-2027/index.html` 을 더블클릭해 볼 수 있습니다.
@@ -44,11 +44,10 @@
 
 ### 사람이 직접 (파이썬 3.8 이상, 추가 설치 없음)
 ```bash
-python3 scripts/new_site.py my-workshop-2027 --from sites/example-2027   # 예시를 복사해 시작
-#   sites/my-workshop-2027/conference.json 편집 (항목 설명: references/schema.md)
-python3 scripts/validate.py sites/my-workshop-2027/conference.json       # 검사
-python3 scripts/build.py sites/my-workshop-2027 --deploy dist/my-workshop-2027   # 빌드 + 배포 폴더
-#   dist/my-workshop-2027/ 의 내용을 공개 GitHub 저장소에 올리고 Pages 켜기 → docs/manual-github-pages.md
+python3 scripts/new_site.py my-workshop-2027 --from sites/example-2027
+python3 scripts/validate.py sites/my-workshop-2027/conference.json
+python3 scripts/build.py sites/my-workshop-2027 --deploy dist/my-workshop-2027
+python3 scripts/make_poster.py sites/my-workshop-2027 --layout editorial --size A2 --lang both
 ```
 
 ### 파이썬 없이

@@ -36,6 +36,8 @@ import archetypes as ARCH  # noqa: E402
 import web_design as WD  # noqa: E402
 import preflight as PF  # noqa: E402
 import scene_engine as SE  # noqa: E402
+import photo_pipeline as PP  # noqa: E402
+import editorial_engine as EE  # noqa: E402
 import commons_search as CS  # noqa: E402
 import nano_banana as NB  # noqa: E402
 
@@ -149,7 +151,7 @@ def preview(data_json, style_override="", compare_only=False):
     B.validate = lambda d: ([], [])
     try:
         with _quiet():
-            path = B.build(site, None, quiet=True)
+            path = B.build(site, None, quiet=True, allow_pending_preview=True)
         html = path.read_text(encoding="utf-8")
         extra_attr = "data-embedded-only data-compare-preview" if compare_only else "data-embedded-only"
         return html.replace('<script id="site-data" type="application/json">', f'<script id="site-data" type="application/json" {extra_attr}>', 1)
@@ -501,3 +503,20 @@ def deleted_github_files(previous_paths_json, data_json):
     zb = make_zip(data_json)
     removed = PF.compute_removed_github_files(prev, zb)
     return json.dumps({"removed": removed}, ensure_ascii=False)
+
+
+def editorial_plan(data_json):
+    """v3.0 편집 디자인 결정값(표지 구성·본문 구조·서체·사진 크롭 경고·권리 보류 상태)을 반환한다."""
+    raw = _loads(data_json)
+    plan = EE.resolve_editorial_plan(raw)
+    gov = PP.inspect_photo_governance(raw, for_public_deploy=True)
+    return json.dumps({
+        "style": EE.EDITORIAL_STYLE_ID,
+        "composition": plan["composition"],
+        "body_mode": plan["body_mode"],
+        "title_font": plan["title_font"],
+        "paper_tone": plan["paper_tone"],
+        "crop_warnings": plan["crop_warnings"],
+        "governance_warnings": gov["warnings"],
+        "excluded_public_refs": gov["excluded_public_refs"],
+    }, ensure_ascii=False)

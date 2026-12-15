@@ -1,48 +1,37 @@
 ---
 name: conference-site
-description: 학회·워크숍·세미나·심포지엄 홈페이지(한/영 전환 단일 정적 HTML)와 인쇄용 포스터(A1~A4) 제작·수정 스킬. 행사 원고(주제·장소·시기·성격)를 분석해 대표 장면(도판·풍경·활자)과 정보 성격별 본문을 조판하고, 무료 공개 사진 검색(Wikimedia Commons) 및 선택형 원화 제작(Nano Banana 3)·검증·안전 배포까지 수행한다.
+description: 학회·워크숍·세미나·심포지엄 홈페이지(한/영 전환 단일 정적 HTML), A1~A4 인쇄 교정본 포스터, 1200×630 공유 이미지 제작·검수 스킬. 행사 원고와 보유 사진의 시선 흐름·권리 상태를 분석해 표지 구성과 정보 성격별 본문을 독립 조판하고, 미확인 자산 공개 제외·반응형 picture/srcset·안전 배포까지 수행한다.
 ---
 
-# 학회 홈페이지 · 포스터 제작 스킬 (conference-site)
+# 학회 홈페이지 · 포스터 편집 제작 스킬 (conference-site 3.0)
 
-> 행사명, 주제, 장소와 참가자가 해야 할 일을 파악한다. 사용자가 제공한 레퍼런스를 실제로 열어 보고, 그 행사를 구별하는 대표 장면을 찾거나 만든다. 사진·도판·활자 중 무엇을 중심으로 할지 정한 뒤 실제 원고를 얹어 비교한다. 선택한 표현을 웹과 인쇄 각각에 맞게 다시 조판한다. 생성 모델은 원화에만 쓰고 사실과 정확한 기호는 원본에서 그린다. 실제 화면과 PDF를 열어 보고 가장 큰 결함을 수정한다. 승인된 디자인은 저장하고, 날짜나 명단 변경 때 임의로 바꾸지 않는다. 공개 권한과 비용 한도를 지키고 검증한 결과물을 제공한다.
+> 처음 방문한 사람은 행사명을 기억하고, 다시 방문한 사람은 발표 시간과 강의실을 단번에 찾아야 한다. 사진 유무·개최 대학·날짜 개수나 학문 키워드로 특정 도판·단과대학 색상을 기계적으로 강제하지 않는다. 실제 행사 자료와 허용된 사진을 직접 열어 시선 흐름을 확인하고, 서로 다른 편집 방향을 같은 뷰포트에서 비교해 채택한다. 미승인(`review_pending`) 사진은 공개 배포 폴더에서 자동 제외하고 활자 대체 표지를 함께 검증한다.
 
-원문 사실을 단일 원본(`conference.json`)으로 보존하고 미정 사항은 내부 확인 목록(`_todo`)에 둔다. 생성한 `index.html`을 수동 편집하지 않는다. 기존 행사를 열었을 때는 저장된 레이아웃과 디자인을 자동으로 바꾸지 않으며, 공개 허용된 정보와 파일만 새 스테이징 폴더를 거쳐 내보낸다.
+원문 사실을 단일 원본(`conference.json`)으로 보존하고 미정 사항은 내부 확인 목록(`_todo`)에 둔다. 생성한 `index.html`을 수동 편집하지 않는다. 구형 행사는 명시적으로 재디자인을 선택할 때까지 기존 `web_style`과 주소를 그대로 보존한다.
 
-## 1. 제작 순서
+## 1. 제작 및 검수 순서
 
-1. **원고 확인과 디자인 의사결정**:
-   - 원문에서 주제, 장소, 계절, 행사 성격, 참가자가 가장 먼저 해야 할 일(신청/일정 확인/자료 열람), 인물·일정·로고 수, 한·영 제목 길이를 확인하고 빠진 필수 정보만 한 번에 질문한다(`references/intake-questions.md`). 없는 사실이나 가짜 인물 얼굴, 확인되지 않은 로마자 성명을 지어내지 않는다.
-   - 주제를 그릴 이유 한 문장과 장소를 보여 줄 이유 한 문장을 구분해 내부 제작 기록(`_design_record`)에 남긴다. 고정 3안이나 `'사진이 있으면 특정 상자 구도'` 같은 기계적 공식을 강제하지 않는다.
-2. **소재 조사 · 무료 사진 검색 · 선택형 원화 제작**:
-   - 주최 기관이 제공·허락한 자료를 우선 확인하고, 필요 시 제작 시점에만 Wikimedia Commons 공개 사진을 검색·검증한다:
-     ```bash
-     python3 scripts/commons_search.py --site sites/<slug>
-     ```
-     CC0·퍼블릭 도메인·CC BY 후보를 우선 선별하고(CC BY-SA는 동일조건 적용과 출처 표기 가능 시에만 선택), 해상도·인쇄 유효 PPI·초점·문자 여백을 확인한 뒤 선택한 1장만 받아 웹과 인쇄물에 저작자·출처·라이선스를 표기한다. 결과 없음·오프라인·저해상도일 때는 학문 맞춤 도판이나 활자 중심 조판으로 진행한다.
-   - 선택형 원화 생성(`gemini-nano-banana-3`)은 **기본 꺼짐**이다. 공개 GitHub Pages에는 API 키 입력창을 두지 않으며, 로컬에서 `GEMINI_API_KEY` 환경변수가 있고 사용자가 예산 상한을 확인했을 때만 배경·질감·개념 원화 생성에 사용한다(제목·날짜·수식·QR·로고·명단은 항상 별도 레이어로 합성):
-     ```bash
-     python3 scripts/nano_banana.py sites/<slug> --mode plan
-     ```
-     원고·비율·지시문 해시로 캐시하여 시간표나 연락처 문구만 고칠 때는 원화를 재생성하지 않는다(0회 호출).
-3. **웹 · 인쇄 각각 조판 및 시각 검토 루프**:
+1. **원고 대조와 편집 결정 (`editorial_design`)**:
+   - 공식 한·영 행사명, 사전행사/본행사 일시와 시간대(`KST, UTC+9`), 건물·동·호실, 연사·초록, 접수 상태를 대조한다. 없는 연사·초록·아바타·도보 추정 시간·신청 링크를 지어내지 않는다.
+   - 표지 구성(`band-architecture` 광폭 제목 면+수평 사진 띠 / `threshold-nocturne` 야간 전면 사진+암부 제목 / `split-panorama` 비대칭 분할·하단 피사체 보존 / `monograph-ledger` 순수 활자 원장), 제목 서체(`serif` 명조 / `sans` 고딕), 본문 구조(`timetable` / `symposium-2col` / `series-axis` / `congress-roles`)를 독립 결정한다. 승인한 구도는 `_design_record`에 잠가 공지 한 줄 수정 시 디자인이 바뀌지 않게 한다.
+2. **사진 대조 · 권리 경계 · 반응형 파생본 (`scripts/photo_pipeline.py`)**:
+   - 사용자가 지정한 로컬 사진 폴더만 읽고 원본은 저장소와 배포 폴더 밖에 둔다(`python3 scripts/photo_pipeline.py <사진_폴더>`).
+   - 모든 사진 권리(`photo_rights`)의 기본 상태는 `review_pending`(검토 대기)이다. 서울대 사진갤러리 이용안내(`https://photosnu.snu.ac.kr/guide`: 목적 제한·영리 금지·2차 제공 금지·출처 표시) 및 브로슈어 재게시 허가 여부를 구분하며, 비서울대 학회에 서울대 사진을 쓰지 않는다.
+   - 허용된 사진은 EXIF를 제거해 크기별 파일(`640w`, `1280w`, `1920w` 및 모바일 별도 구도)과 `<picture>`/`srcset`을 생성하고, 권리 미확인 사진은 `--deploy` 공개 산출물에서 자동 제외해 활자 대체본으로 전환한다.
+   - 제공 사진이 없을 때만 선택 기능으로 무료 공개 사진 검색(`scripts/commons_search.py`) 또는 로컬 환경변수 기반 배경 원화 계획(`scripts/nano_banana.py --mode plan`, 기본 호출 0회·비용 \$0.00)을 보조로 사용한다.
+3. **웹 · A2 포스터 · 공유 이미지 빌드 및 실제 브라우저 시각 검수**:
    ```bash
-   python3 scripts/new_site.py <slug>
-   python3 scripts/validate.py sites/<slug>/conference.json
-   python3 scripts/build.py sites/<slug> --deploy dist/<slug>
-   python3 scripts/make_poster.py sites/<slug> --size A2 --lang both
+   python3 scripts/new_site.py my-conf-2027 --from sites/example-2027
+   python3 scripts/validate.py sites/my-conf-2027/conference.json
+   python3 scripts/build.py sites/my-conf-2027 --deploy dist/my-conf-2027
+   python3 scripts/make_poster.py sites/my-conf-2027 --layout editorial --size A2 --lang both
    ```
-   - 웹(PC `1440×900`, 휴대폰 `390×844`, 좁은 화면 `320px`)과 세로 포스터(A2 등)를 단순 확대·축소하지 않고 매체별 비례로 각각 조판한다.
-   - 본문은 공지(한 줄 편집), 다일 시간표, 다인 심포지엄 명단, 균등 회차 강연 시리즈, 대형 학술대회 역할별 메뉴 등 정보 성격에 맞게 다르게 편집한다.
-   - 반드시 렌더링된 실제 화면 이미지와 포스터 PDF(글자 선택·용지 크기·래스터 QR 해독값)를 눈으로 열어 보고 가장 큰 시각적 결함을 수정한 뒤 다시 렌더링한다.
-4. **안전한 배포와 디자인 보존**:
-   - 승인된 디자인은 내부 인수인계 패키지(`internal/conference.json`)에 보존해 외부 생성 서비스가 꺼져 있어도 동일하게 재빌드되게 한다.
-   - 사진을 교체해 공개 배포본에서 빠진 옛 파일이 있으면 기존 GitHub 저장소에서 삭제해야 할 파일 목록을 함께 안내한다.
+   - 웹(`1440×900`, `390×844`, `320~1920px`, `200%` 확대, 사진 끄기, 흑백, 글꼴 실패)과 A2 세로 포스터(`420×594mm`, 남은 픽셀 기준 유효 PPI 정직 표기·교정본 명시·QR 실제 해독 및 사람이 읽을 주소 병기), `1200×630` 공유 이미지를 실제 브라우저에서 열어 결함을 원인부터 교정한다.
+   - 참가자 핵심 과제(사전행사 시각, 발표↔연사 양방향 이동 후 복귀, 주소 복사, 언어 전환 시 현재 날짜·열린 발표·스크롤 유지 및 미번역 원문 구분, 근거 있는 등록 상태)를 확인한다.
 
-## 2. 세부 참고 문서
-
+## 2. 참고 문서
+- **지침 변경 및 모듈 대응표**: `docs/v3-design-governance.md`
 - **데이터 스키마**: `references/schema.md`
-- **브라우저 제작 스튜디오(`추천안 보기` · `다른 이미지 찾기` · `이 디자인 유지` · `문구만 변경`)**: `docs/manual-web.md`
-- **GitHub Pages 게시 · 수정 · 복구 · 인수인계 매뉴얼**: `docs/manual-github-pages.md` (`docs/manual-github-pages.html`)
-- **구글 시트 내장 등록 및 외부 신청서 운영**: `docs/manual-google-sheet.md`, `references/registration-sheet.md`
-- **인쇄용 포스터 · 초록집 · 보안 점검**: `docs/poster.md`, `docs/security.md`, `references/checklist.md`
+- **웹 편집 스튜디오**: `docs/manual-web.md`
+- **GitHub Pages 운영 매뉴얼 (1~11장 필수 절차)**: `docs/manual-github-pages.md`, `docs/manual-github-pages.html`
+- **구글 시트 등록 · 포스터 · 보안**: `docs/manual-google-sheet.md`, `docs/poster.md`, `docs/security.md`

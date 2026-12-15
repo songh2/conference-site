@@ -275,6 +275,7 @@ def main():
     selftest_fetch_and_draft()
     print("12. 작업지시서 v2.0 (13종 아키타입·4모듈 QR·인쇄 프리플라이트·공개/인수인계 분리·P0-6)")
     selftest_work_order_v2()
+    selftest_v3_editorial()
     print("13. 공개 파일 화이트리스트 파이프라인 (초상권 거부/재확인/충돌·심볼릭링크·잔여파일·CLI=브라우저 일치)")
     selftest_public_asset_pipeline()
     print("14. 2026-12 재설계 (공유 코어 3종 구도·추천/스키마/대비·Asia/Seoul 5상태 등록·최소 입력·문서 정합성)")
@@ -1728,6 +1729,122 @@ async function makeDom(dataObj, artObj, comparePreview, nowIso, transportFn) {
         )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def selftest_v3_editorial():
+    """conference-site 3.0: 독립 편집 아키텍처 4종·사진 권리/공개 제외·인쇄 유효 PPI·기약분수/포드 원 접점 검산·운영 매뉴얼 11장 검증."""
+    print("15. conference-site 3.0 (독립 편집 아키텍처·사진 권리 경계·인쇄 유효 PPI·포드 원 검산·매뉴얼 11장)")
+    import editorial_engine as EE
+    import photo_pipeline as PP
+    from build import build
+    from validate import validate
+    import preflight as PF
+
+    tmp = Path(tempfile.mkdtemp(prefix="conf-v3-"))
+    try:
+        base = json.loads((ROOT / "sites" / "example-2027" / "conference.json").read_text(encoding="utf-8"))
+        base["web_style"] = "editorial"
+        base["site_url"] = "https://example.org/v3-test/"
+        base["venue"]["name"] = {"ko": "서울대학교", "en": "Seoul National University"}
+
+        dom_signatures = set()
+        for comp in ("band-architecture", "threshold-nocturne", "split-panorama", "monograph-ledger"):
+            d = json.loads(json.dumps(base))
+            d["hero"] = {"image": "assets/test-hero.jpg" if comp != "monograph-ledger" else ""}
+            d["editorial_design"] = {"composition": comp, "title_font": "serif" if comp != "band-architecture" else "sans"}
+            html_out = EE.build_editorial_web_html(d, has_static_ics=True)
+            m = re.search(r'class="ed-cover ([^"]+)"', html_out)
+            ok(bool(m) and not PF.EXTERNAL_FONT_RE.search(html_out) and html_out.count("<h1 ") == 1,
+               f"편집 3.0 '{comp}': 고유 표지 DOM·단일 H1·외부 폰트 0건")
+            if m:
+                dom_signatures.add(m.group(1).split()[0])
+        ok(len(dom_signatures) == 4, "편집 3.0 표지 4종이 모두 서로 다른 독립 DOM 구조로 렌더링됨")
+
+        s_dir = tmp / "site-pending"
+        (s_dir / "assets").mkdir(parents=True)
+        (s_dir / "assets" / "brochure-b02.jpg").write_bytes(b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9")
+        d_pend = json.loads(json.dumps(base))
+        d_pend["hero"] = {"image": "assets/brochure-b02.jpg", "caption": {"ko": "서울대학교 캠퍼스 전경", "en": "SNU Campus"}}
+        d_pend["photo_rights"] = {
+            "assets/brochure-b02.jpg": PP.build_default_rights_entry(asset_id="B02", sha256="abc", purpose="hero", source_bundle="snu_brochure_2026")
+        }
+        (s_dir / "conference.json").write_text(json.dumps(d_pend, ensure_ascii=False, indent=2), encoding="utf-8")
+        pub_out = tmp / "deploy-public"
+        prev_out = tmp / "deploy-preview"
+        build(s_dir, deploy_dir=pub_out, quiet=True, allow_pending_preview=False)
+        build(s_dir, deploy_dir=prev_out, quiet=True, allow_pending_preview=True)
+        pub_html = (pub_out / "index.html").read_text(encoding="utf-8")
+        prev_html = (prev_out / "index.html").read_text(encoding="utf-8")
+        ok(
+            not (pub_out / "assets" / "brochure-b02.jpg").exists()
+            and 'data-editorial-composition="monograph-ledger"' in pub_html
+            and (prev_out / "assets" / "brochure-b02.jpg").exists()
+            and 'data-editorial-composition="band-architecture"' in prev_html,
+            "권리 검토 대기(review_pending) 사진: 로컬 미리보기에는 포함하되 공개 배포본(--deploy)에서는 자동 제외·활자 대체본 전환",
+        )
+
+        d_non_snu = json.loads(json.dumps(d_pend))
+        d_non_snu["venue"]["name"] = {"ko": "강릉 컨벤션센터", "en": "Gangneung Convention Center"}
+        d_non_snu["venue"]["address"] = {"ko": "강원특별자치도 강릉시", "en": "Gangneung"}
+        d_non_snu["host"] = {"ko": "해안학회", "en": "Coastal Society"}
+        d_non_snu["footer"] = {"ko": "해안학회", "en": "Coastal Society"}
+        e_non_snu, _ = validate(d_non_snu)
+        d_bad_cap = json.loads(json.dumps(d_pend))
+        d_bad_cap["hero"]["credit"] = {"ko": "서울대학교 129동 전경", "en": "Building 129"}
+        e_bad_cap, _ = validate(d_bad_cap)
+        ok(
+            any("장소 불일치 사진 사용 금지" in e for e in e_non_snu)
+            and any("미확인 건물 특정 금지" in e for e in e_bad_cap),
+            "사진 오용 차단: 비서울대 행사에 서울대 사진 사용 거부 및 B02 미확인 '129동' 표기 거부",
+        )
+
+        ppi_2048 = PP.compute_crop_ppi_report(2048, 1366, [0.0, 0.0, 1.0, 1.0], 420.0, 280.1)
+        ppi_2400 = PP.compute_crop_ppi_report(2400, 1601, [0.0, 0.0, 1.0, 1.0], 420.0, 280.2)
+        ok(
+            123.0 <= ppi_2048["effective_ppi"] <= 125.0
+            and 172.0 <= ppi_2048["max_width_mm_at_300ppi"] <= 174.5
+            and ppi_2048["required_width_px_at_300ppi"] == 4961
+            and 144.5 <= ppi_2400["effective_ppi"] <= 146.0,
+            f"A2 인쇄 유효 PPI 정직 계산 (2048px->{ppi_2048['effective_ppi']}ppi/최대 {ppi_2048['max_width_mm_at_300ppi']}mm, 2400px->{ppi_2400['effective_ppi']}ppi, 300ppi={ppi_2048['required_width_px_at_300ppi']}px)",
+        )
+
+        seq3 = EE.generate_farey_sequence(3)
+        tangents_ok = all(
+            EE.verify_ford_tangency(seq3[i][0], seq3[i][1], seq3[i + 1][0], seq3[i + 1][1])["tangent_metric_ok"]
+            for i in range(len(seq3) - 1)
+        )
+        non_tangent = EE.verify_ford_tangency(1, 3, 2, 3)
+        ok(
+            seq3 == [(0, 1), (1, 3), (1, 2), (2, 3), (1, 1)] and tangents_ok and not non_tangent["adjacent_det"],
+            "기약분수 눈금(0, 1/3, 1/2, 2/3, 1) 및 포드 원 외접 조건(|ps-qr|=1) 수학적 검산 통과",
+        )
+
+        manual_txt = (ROOT / "docs" / "manual-github-pages.md").read_text(encoding="utf-8")
+        required_headings = [
+            "1. 저장소와 사이트 주소 구분",
+            "2. 현재 배포 방식과 대상 브랜치 확인",
+            "3. 최초 행사 생성",
+            "4. 등록 링크 변경",
+            "5. 긴급 장소 변경",
+            "6. 연사·초록 교체",
+            "7. 사진 출처와 공개 허용 확인",
+            "8. 미리보기 및 변경 검토",
+            "9. 게시 후 실제 주소 확인",
+            "10. 배포 오류와 직전 정상본 복구",
+            "11. 종료·보관·다음 연도 복제",
+        ]
+        ok(
+            all(h in manual_txt for h in required_headings)
+            and manual_txt.count("**클릭 위치**") >= 11
+            and manual_txt.count("**실제 파일명**") >= 11
+            and manual_txt.count("**변경 예시") >= 11
+            and manual_txt.count("**성공 화면**") >= 11
+            and manual_txt.count("**실패 시 복구법**") >= 11,
+            "GitHub Pages 운영 매뉴얼 필수 11개 장 및 5대 구성요소(클릭 위치·파일명·예시·성공·복구) 전수 포함",
+        )
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
 
 if __name__ == "__main__":
     main()
