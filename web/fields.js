@@ -3,7 +3,31 @@
 //       group(하위 항목), list(반복 항목), bilist(한/영 문구 목록), asset(파일 올리기),
 //       speakerRef(연사 연결), days(참석일 선택), slides(발표자료), theme(배색)
 
-const KIND = [['talk', '강연'], ['session', '주제 세션 표제 (픽토그램 자동 연결)'], ['part', '부(Part) 표제 (보조 삽화 연결)'], ['registration', '등록'], ['break', '휴식'], ['meal', '식사'], ['social', '만찬·친교'], ['meeting', '회의'], ['other', '기타']];
+const KIND = [
+  ['keynote', '기조강연 (Keynote)'],
+  ['invited', '초청강연 (Invited Talk)'],
+  ['talk', '연구발표 (Research Talk)'],
+  ['poster', '포스터 발표 (Poster Session)'],
+  ['panel', '패널토론 (Panel Discussion)'],
+  ['hands_on', '실습 (Hands-On Lab)'],
+  ['opening', '개회식 (Opening Ceremony)'],
+  ['closing', '폐회식 (Closing Ceremony)'],
+  ['registration', '참가 등록 (Registration)'],
+  ['break', '휴식 (Coffee Break)'],
+  ['lunch', '점심 (Lunch)'],
+  ['banquet', '만찬 (Banquet & Reception)'],
+  ['award', '시상식 (Awards Ceremony)'],
+  ['photo', '단체사진 (Group Photo)'],
+  ['assembly', '정기총회 (General Assembly)'],
+  ['tour', '기관 견학 (Technical/Campus Tour)'],
+  ['custom', '기타 사용자 지정 행사'],
+  ['session', '주제 세션 표제 (픽토그램 자동 연결)'],
+  ['part', '부(Part) 표제 (보조 삽화 연결)'],
+  ['meal', '식사 (호환)'],
+  ['social', '만찬·친교 (호환)'],
+  ['meeting', '회의 (호환)'],
+  ['other', '기타 (호환)'],
+];
 const ROUTE_ICONS = [['subway', '지하철'], ['bus', '버스'], ['taxi', '택시'], ['plane', '공항·비행기'], ['walk', '도보'], ['pin', '기타 (위치 핀)']];
 const ROUTE_ICON_LABEL = Object.fromEntries(ROUTE_ICONS);
 export const ACADEMIC_12_WEB_STYLES = [
@@ -506,12 +530,13 @@ export const WIZARD_SCHEDULE_FIELDS = [
           {
             type: 'list', key: 'items', label: '세부 시간표', addLabel: '시간표 줄 추가',
             summary: (it) => [it.time, tl(it.title)].filter(Boolean).join('  ') || '새 시간표 항목',
-            newItem: () => ({ time: '', title: { ko: '강연', en: 'Talk' }, speaker_id: '', speaker: { ko: '', en: '' }, kind: 'talk', tentative: false }),
+            newItem: () => ({ time: '', title: { ko: '강연', en: 'Talk' }, speaker_id: '', speaker: { ko: '', en: '' }, track: { ko: '', en: '' }, kind: 'talk', tentative: false }),
             item: [
               { type: 'text', key: 'time', label: '시간', placeholder: '14:00–15:00' },
               { type: 'select', key: 'kind', label: '구분', options: KIND, help: '구분을 바꾸면 아래 내용 칸에 기본 문구(휴식·식사·등록 등)가 자동으로 채워집니다.' },
               { type: 'speakerRef', key: 'speaker_id', label: '강연 연사 선택', help: '위에서 등록한 연사를 고르면 강연 제목과 초록이 시간표에 자동으로 연결됩니다.' },
               { type: 'bi', key: 'title', label: '시간표 표시 내용', required: true, placeholder: '강연 / 개회사 / 휴식', help: '연사를 선택한 강연은 연사의 강연 제목이 우선 표시됩니다.' },
+              { type: 'bi', key: 'track', label: '장소 · 분과 · 트랙 (선택)', placeholder: 'A홀 (101호) / Room A', help: '같은 시간대에 여러 강의실·홀에서 동시 진행 세션이 열릴 때 적으면 장소별 일정과 동시 진행 세션 시간표가 자동으로 구성됩니다.' },
               { type: 'bi', key: 'speaker', label: '발표자·사회자 직접 입력 (선택)', help: '위 연사 목록에 없는 사회자·축사자 이름을 적을 때만 씁니다.' },
               { type: 'check', key: 'tentative', label: '예정(미확정) 표시' },
             ],

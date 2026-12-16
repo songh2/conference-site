@@ -623,6 +623,24 @@ export function buildEffectivePreviewData(userData, studioState, opts = {}) {
     if (u.editorial_design && typeof u.editorial_design === 'object') {
       baseSample.editorial_design = Object.assign({}, baseSample.editorial_design || {}, JSON.parse(JSON.stringify(u.editorial_design)));
     }
+    if (u.program_default_view) {
+      baseSample.program_default_view = u.program_default_view;
+    }
+    if (u.lifecycle && typeof u.lifecycle === 'object') {
+      baseSample.lifecycle = JSON.parse(JSON.stringify(u.lifecycle));
+    }
+    if (u.registration && Array.isArray(u.registration.categories) && u.registration.categories.length) {
+      baseSample.registration = Object.assign({}, baseSample.registration || {}, JSON.parse(JSON.stringify(u.registration)));
+    }
+    if (u.international_guide && typeof u.international_guide === 'object') {
+      baseSample.international_guide = Object.assign({}, baseSample.international_guide || {}, JSON.parse(JSON.stringify(u.international_guide)));
+    }
+    if (u.general_assembly && typeof u.general_assembly === 'object') {
+      baseSample.general_assembly = Object.assign({}, baseSample.general_assembly || {}, JSON.parse(JSON.stringify(u.general_assembly)));
+    }
+    if (Array.isArray(u.past_events) && u.past_events.length) {
+      baseSample.past_events = JSON.parse(JSON.stringify(u.past_events));
+    }
   };
 
   const activeTplId = (userData && userData.web_style && TEMPLATE_BY_ID[userData.web_style])
@@ -695,7 +713,7 @@ export function buildEffectivePreviewData(userData, studioState, opts = {}) {
     } else if (cleared.has('program')) {
       baseSample.program = [];
     }
-    if (u.registration && (u.registration.form_url || u.registration.endpoint || u.registration.deadline || tl(u.registration.fee))) {
+    if (u.registration && (u.registration.form_url || u.registration.endpoint || u.registration.deadline || tl(u.registration.fee) || (Array.isArray(u.registration.categories) && u.registration.categories.length))) {
       baseSample.registration = Object.assign({}, baseSample.registration || {}, JSON.parse(JSON.stringify(u.registration)));
     }
     if (u.co_hosts && Array.isArray(u.co_hosts) && u.co_hosts.length) baseSample.co_hosts = JSON.parse(JSON.stringify(u.co_hosts));
@@ -720,7 +738,7 @@ export function buildEffectivePreviewData(userData, studioState, opts = {}) {
       name: { ko: '(장소·기관명을 입력해 주세요)', en: '(Enter venue)' },
     });
   }
-  if (!copy.web_style) copy.web_style = 'editorial';
+  if (!copy.web_style) copy.web_style = activeTplId || 'editorial';
   if (copy.web_style === 'editorial') {
     copy.editorial_design = Object.assign({}, copy.editorial_design || {}, edResolved, (copy.editorial_design || {}));
   }

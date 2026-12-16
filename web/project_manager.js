@@ -354,6 +354,30 @@ export async function saveProjectToVault(data, assetsSnapshot = null, opts = {})
   return record;
 }
 
+
+function computeLifecycleBadgeKo(d) {
+  if (!d || typeof d !== 'object') return '행사 준비 단계';
+  const lc = (d.lifecycle && typeof d.lifecycle === 'object') ? d.lifecycle : {};
+  const map = {
+    preparing: '행사 준비 단계',
+    registration_open: '접수 단계',
+    upcoming: '행사 임박 단계',
+    live_today: '행사 당일',
+    post_event: '행사 종료 후',
+  };
+  if (lc.mode === 'manual' && map[lc.stage]) return map[lc.stage];
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const st = (d.dates && d.dates.start) || '';
+  const ed = (d.dates && d.dates.end) || st;
+  const reg = d.registration || {};
+  const hasReg = Boolean(reg.form_url || reg.endpoint);
+  if (ed && todayIso > ed) return '행사 종료 후';
+  if (st && ed && st <= todayIso && todayIso <= ed) return '행사 당일';
+  if ((reg.status === 'open' || reg.status === 'extended' || (reg.status !== 'closed' && hasReg)) && (!reg.deadline || todayIso <= reg.deadline)) return '접수 단계';
+  if (st && st > todayIso) return '행사 임박 단계';
+  return '행사 준비 단계';
+}
+
 export async function refreshRecentProjectsList(opts = {}) {
   try {
     const db = await openProjectsDb();
@@ -418,6 +442,7 @@ export async function refreshRecentProjectsList(opts = {}) {
         publicUrl: dep.publicUrl,
         adminUrl: dep.adminUrl,
         assetCount: r.assetCount || 0,
+        lifecycleLabel: computeLifecycleBadgeKo(r.data),
       };
     });
   } catch (e) {
@@ -961,29 +986,43 @@ export function renderExistingSiteOpenPanel(hooks) {
           h('div', { class: 'row', style: 'gap:6px;align-items:center;flex-wrap:wrap' }, [
             h('b', { class: 'reedit-recent-title', text: item.titleKo }),
             h('span', { class: `badge ${item.deployClass === 'ok' ? 'ok' : (item.deployClass === 'warn' ? 'warn' : '')}`, text: item.deployLabel }),
+            item.lifecycleLabel ? h('span', { class: 'badge', text: item.lifecycleLabel }) : null,
           ]),
-          h('div', { class: 'reedit-recent-meta', text: [item.datesText, item.venueText, formatSavedTimeKo(item.savedAt) && `${formatSavedTimeKo(item.savedAt)} 저장`].filter(Boolean).join(' · ') }),
+          h('div', { class: 'reedit-recent-meta', text: [item.datesText, item.venueText, formatSavedTimeKo(item.savedAt) && `${formatSavedTimeKo(item.savedAt)} 수정`].filter(Boolean).join(' · ') }),
+          item.publicUrl ? h('div', { style: 'font-size:11.8px;margin-top:2px' }, [
+            h('a', { href: item.publicUrl, target: '_blank', rel: 'noopener', text: `공개 주소: ${item.publicUrl} ↗` }),
+          ]) : null,
         ]),
-        h('button', {
-          type: 'button',
-          class: 'btn-sm',
-          'data-open-recent-id': item.projectId,
-          text: '열기',
-          onclick: async () => {
-            await executeAtomicProjectSwitch(hooks, async () => {
-              const { proj, assets } = await loadProjectWithAssetsFromVault(item.projectId);
-              return {
-                data: proj.data,
-                assets,
-                isLocalRecent: true,
-                kindKo: '최근 작업 행사',
-                restoredItems: [`행사명(${proj.titleKo})`, `사진·첨부 ${assets.length}개`],
-                recheckItems: [],
-                toastMsg: `"${proj.titleKo}" 행사를 열었습니다.`,
-              };
-            });
-          },
-        }),
+        h('div', { class: 'row', style: 'gap:6px;margin:0;flex-wrap:wrap' }, [
+          h('button', {
+            type: 'button',
+            class: 'btn-sm',
+            'data-open-recent-id': item.projectId,
+            text: '열기',
+            onclick: async () => {
+              await executeAtomicProjectSwitch(hooks, async () => {
+                const { proj, assets } = await loadProjectWithAssetsFromVault(item.projectId);
+                return {
+                  data: proj.data,
+                  assets,
+                  isLocalRecent: true,
+                  kindKo: '최근 작업 행사',
+                  restoredItems: [`행사명(${proj.titleKo})`, `사진·첨부 ${assets.length}개`],
+                  recheckItems: [],
+                  toastMsg: `"${proj.titleKo}" 행사를 열었습니다.`,
+                };
+              });
+            },
+          }),
+          hooks.onCloneNextEditionById ? h('button', {
+            type: 'button',
+            class: 'mini ghost',
+            'data-clone-next-id': item.projectId,
+            title: '기존 공개 사이트를 덮어쓰지 않도록 새 프로젝트 ID와 새 차년도 주소(slug)로 안전하게 복제합니다',
+            text: '다음 회차 복제',
+            onclick: () => hooks.onCloneNextEditionById(item.projectId),
+          }) : null,
+        ]),
       ]));
     });
     recentSec.appendChild(listEl);

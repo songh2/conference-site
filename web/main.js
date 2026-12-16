@@ -13,6 +13,7 @@ import { TEMPLATES_12, TEMPLATE_BY_ID, recommendTemplateForManuscript } from './
 import { galleryUiState, renderFeatured3HomeTemplates, renderStudioInlineTemplateBar, renderTemplateGalleryModal } from './template_gallery_ui.js';
 import { directEditState, openDirectEditForTarget, renderDirectEditModal } from './direct_edit.js';
 import { nlEditorState, renderNaturalLanguageEditorCard, renderDocumentVerificationCard } from './nl_editor.js';
+import { renderProgram7ViewsBar, renderDeadlinesAndLifecyclePanel, renderInternationalAndSeriesPanel, cloneEventForNextEdition } from './academic_ops_panel.js';
 import { resolveFieldGuide, STUDIO_CONTROL_GUIDES } from './field_guides.js';
 import { renderHeroMediaSelectorPanel, refreshGalleryRuntimeState, applyDefaultSamplePhotoIfBlankNewEvent, heroUiState } from './hero_studio.js';
 import {
@@ -1025,6 +1026,7 @@ function makeProjectHooks() {
         toast(`선택한 파일 이름이 누락된 경로(${missingPaths.join(', ')})와 일치하지 않습니다.`, 'warn');
       }
     },
+    onCloneNextEditionById: (pid) => cloneCurrentOrVaultEventToNextEdition(pid),
     onOpenExternalAiUrlModal: () => urlBox('reedit-ext'),
     renderSectionEditor: (secId, container) => renderReeditSectionFields(secId, container),
   };
@@ -1052,6 +1054,7 @@ function renderReeditSectionFields(secId, container) {
     return;
   }
   if (secId === 'registration' || secId === 'reg') {
+    container.appendChild(renderDeadlinesAndLifecyclePanel(academicOpsHooks()));
     container.appendChild(renderRegistrationStep5Panel({
       getRoot: () => state.data,
       onChanged: changed,
@@ -3237,6 +3240,47 @@ function materializeSampleIntoManuscriptIfBlank() {
   state.studio.previewSampleMode = 'manuscript';
 }
 
+
+function academicOpsHooks() {
+  return {
+    getData: () => state.data,
+    onChanged: (pathArr, opts) => changed(pathArr, opts),
+    onRerender: () => renderTab(),
+    onSetPreviewLang: (lg) => setPreviewLanguage(lg),
+  };
+}
+
+async function cloneCurrentOrVaultEventToNextEdition(projectId = '') {
+  let srcData = state.data;
+  let srcAssets = null;
+  if (projectId) {
+    try {
+      const loaded = await loadProjectWithAssetsFromVault(projectId);
+      if (loaded && loaded.proj && loaded.proj.data) {
+        srcData = loaded.proj.data;
+        srcAssets = loaded.assets || [];
+      }
+    } catch (e) { /* fallback */ }
+  }
+  if (!srcData || isUserManuscriptBlank(srcData)) {
+    materializeSampleIntoManuscriptIfBlank();
+    srcData = state.data;
+  }
+  if (!isUserManuscriptBlank(state.data)) {
+    try { await saveProjectToVault(state.data); } catch (e) { /* keep */ }
+  }
+  if (srcAssets) {
+    await E.replaceAllAssetsAtomically(srcAssets);
+  }
+  const cloned = cloneEventForNextEdition(srcData, mintProjectId);
+  projectUiState.entryTrack = 'new';
+  projectUiState.editHubActive = false;
+  projectUiState.editBaselineData = null;
+  setData(cloned, `이전 행사를 보존하고 다음 회차("${(cloned.title && cloned.title.ko) || cloned.slug}", 새 주소 ${cloned.slug})로 안전하게 복제했습니다.`);
+  try { await saveProjectToVault(cloned); } catch (e) { /* ignore */ }
+  navigateToArea('create', 'create-4');
+}
+
 function directEditHooks() {
   return {
     getData: () => state.data,
@@ -3865,8 +3909,14 @@ function renderHomeHubPanel() {
         h('button', {
           type: 'button',
           class: 'btn-sm ghost',
+          id: 'btn-home-clone-next-edition',
           text: '작년·이전 행사를 다음 회차로 복제 →',
-          onclick: () => navigateToArea('manage', 'manage-1'),
+          onclick: () => {
+            const firstRec = (projectUiState.recentProjectsCache || [])[0];
+            if (!isUserManuscriptBlank(state.data)) cloneCurrentOrVaultEventToNextEdition('');
+            else if (firstRec && firstRec.projectId) cloneCurrentOrVaultEventToNextEdition(firstRec.projectId);
+            else navigateToArea('manage', 'manage-1');
+          },
         }),
       ]),
       h('div', { class: 'home-url-import-row' }, [
@@ -5400,6 +5450,7 @@ const CUSTOM = {
     const secSched = h('section', { class: 'wiz-content-sec', id: 'wiz-schedule-section', style: 'margin-top:20px;padding-top:18px;border-top:1.5px solid var(--line)' }, [
       h('h3', { class: 'wiz-sec-heading', text: '2. 연사 · 일정 (초록 · 수식 $...$ · 발표자료 지원)' }),
       h('p', { class: 'f-help', style: 'margin:0 0 10px', text: '엑셀·한글 시간표를 붙여넣거나 날짜별 시간표를 추가합니다.' }),
+      renderProgram7ViewsBar(academicOpsHooks()),
       renderSoloMultiDayDedupCard(),
       CUSTOM.wizScheduleTop(),
     ]);
@@ -5420,6 +5471,7 @@ const CUSTOM = {
       ]),
       extraBody,
     ]));
+    wrap.appendChild(renderInternationalAndSeriesPanel(academicOpsHooks()));
 
     // 참가 신청은 다음 단계(제작 5)로 분리하고 현재 단계에서는 요약만 표시 (§4 제작 4)
     const reg = (state.data && state.data.registration) || {};
@@ -5444,7 +5496,8 @@ const CUSTOM = {
 
   // 제작 5 — 참가 신청과 Google 연동
   createStep5Registration() {
-    return renderRegistrationStep5Panel({
+    const box = h('div', { class: 'custom' });
+    box.appendChild(renderRegistrationStep5Panel({
       getRoot: () => state.data,
       onChanged: changed,
       makeScript: () => E.callJson('registration_code', JSON.stringify(state.data)),
@@ -5452,7 +5505,9 @@ const CUSTOM = {
       onJump: jumpToPath,
       toast,
       rerender: () => { renderNav(); renderTab(); refreshPreview({ immediate: true }); },
-    });
+    }));
+    box.appendChild(renderDeadlinesAndLifecyclePanel(academicOpsHooks()));
+    return box;
   },
 
   // 제작 6 — 최종 확인과 ZIP 저장 + '이어서 GitHub에 공개하기' 원클릭 운영 인계 (§4 제작 6)
