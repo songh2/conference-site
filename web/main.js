@@ -4073,7 +4073,7 @@ function renderHomeHubPanel() {
           h('strong', { text: '3. 서울대학교 FactChat API 키 연결' }),
           h('span', { class: 'badge ' + (fcConnected ? 'ok' : ''), text: fcConnected ? '연결됨' : '선택 사항' }),
         ]),
-        h('p', { text: '행사계획서 AI 자동 정리나 맞춤 학술 이미지 생성이 필요할 때 이 컴퓨터에만 안전하게 연결합니다. 키가 없어도 모든 템플릿과 편집을 쓸 수 있습니다.' }),
+        h('p', { text: 'AI 문서 정리나 맞춤 이미지가 필요할 때만 이번 작업용으로 붙여넣어 쓰고, 창을 닫으면 흔적 없이 사라집니다. 키가 없어도 모든 템플릿과 편집을 쓸 수 있습니다.' }),
         h('div', { class: 'row', style: 'gap:6px;margin:0;flex-wrap:wrap' }, [
           h('button', {
             type: 'button',
@@ -6396,7 +6396,16 @@ function aiPanel() {
     if (on) hideTimer = setTimeout(() => setShown(false), 15000);
   };
   showBtn.addEventListener('click', () => setShown(key.type === 'password'));
-  const updShape = () => { const r = AI.keyShape(key.value); shape.textContent = r.text; shape.className = 'f-help key-shape ' + (r.ok ? 'ok' : 'bad'); };
+  const updShape = () => {
+    if (!key.value && prov.value === 'factchat' && AI.hasConnectedEphemeralFactchat()) {
+      shape.textContent = '상단 [서울대 FactChat API 키 연결]의 이번 작업용 키가 메모리에 연결되어 있습니다 (창을 닫으면 자동 삭제)';
+      shape.className = 'f-help key-shape ok';
+      return;
+    }
+    const r = AI.keyShape(key.value);
+    shape.textContent = r.text;
+    shape.className = 'f-help key-shape ' + (r.ok ? 'ok' : 'bad');
+  };
   key.addEventListener('input', updShape);
   updShape();
   const remember = h('input', { type: 'checkbox', id: 'ai-remember' }); remember.checked = s.remember;

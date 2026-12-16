@@ -1,18 +1,25 @@
-// 업무용 계정 준비(제작 1) 및 서울대 FactChat API 키 안전 연결·OS별 비밀 저장 관리 (§2A-3, §3, §4 제작 1)
-// - FactChat 키는 브라우저 저장소(localStorage / sessionStorage / cookie / URL / 진단 객체)에 절대 저장하지 않으며,
-//   동일 출처 로컬 루프백 서버(127.0.0.1)로 1회 마스킹 전송 후 입력칸에서 즉시 비운다(실패 시에도 입력값 재출력 0건).
-// - '저장됨', '인증 확인', '이미지 권한 확인', '생성 성공' 4단계를 엄격히 구분하며, 키 입력·불러오기만으로 인증 완료로 표시하지 않는다.
-// - '이번 연결 끊기'(메모리만 해제·저장 키 보존), '이 PC에서 저장한 키 삭제'(현재 프로필 저장 항목 명시 삭제),
-//   '키 교체'(새 키 검증 실패 시 기존 정상 키 보존), '키 없이 시작'을 분리한다.
+// 업무용 계정 준비(제작 1) 및 서울대 FactChat API 키 웹·로컬 통합 일회성(순수 메모리 전용) 연결 관리
+// - 웹페이지(GitHub Pages)와 로컬 스튜디오(127.0.0.1) 구분 없이 동일한 '이번 작업용 API 키 입력칸'을 제공한다.
+// - 복잡한 저장 옵션을 두지 않으며, API 키는 localStorage / sessionStorage / IndexedDB / 쿠키 / OS 키체인 /
+//   URL / DOM value 속성 / conference.json / 게시용·백업용 ZIP 어디에도 저장하지 않는다.
+// - 창을 닫거나 새로고침(pagehide / beforeunload)할 때, 또는 [지금 키 지우기]를 누르면 흔적 없이 즉시 소멸한다.
 
 import { h } from './form.js';
 import * as AI from './ai.js';
-import { applyInstanceOrSessionMeta, scopedLsKey, studioProfileState } from './storage_ns.js';
+import { applyInstanceOrSessionMeta, scopedLsKey } from './storage_ns.js';
+import {
+  ALLOWED_FACTCHAT_GATEWAYS,
+  connectAndVerifyEphemeralKey,
+  getEphemeralFactchatSnapshot,
+  hasEphemeralFactchatKey,
+  syncEphemeralKeyFromLocalConnect,
+  wipeEphemeralFactchatSession,
+} from './factchat_ephemeral.js';
 
 export const ORG_READINESS_KEY = 'conf-builder:org-readiness';
 
 export const FACTCHAT_INTRO_QUOTE_KO =
-  '자신의 서울대 스누챗에서 발급받은 API 키를 입력하세요. 저장을 선택하면 현재 컴퓨터의 로그인 계정에서 다시 사용할 수 있습니다. 공용 컴퓨터에서는 ‘이번 실행만 사용’을 선택하고 작업 후 스튜디오를 종료하세요. 키는 GitHub와 행사 홈페이지에 포함되지 않습니다.';
+  '이번 작업 동안만 메모리에서 사용하고, 창을 닫으면 흔적 없이 사라집니다. 브라우저·컴퓨터·GitHub·홈페이지 ZIP 어디에도 API 키를 저장하지 않습니다.';
 
 export const FACTCHAT_STATUS_META = {
   disconnected: {
@@ -29,7 +36,7 @@ export const FACTCHAT_STATUS_META = {
     badge: '설정됨·미검증',
     tone: 'warn',
     badgeClass: 'warn',
-    summary: '로컬 서버에 키가 준비되어 있으나 아직 [연결 확인]을 실행하지 않았습니다(저장·불러오기만으로 인증 완료 처리하지 않음).',
+    summary: '이번 작업 메모리에 키가 준비되어 있으나 아직 [바로 연결 확인]을 실행하지 않았습니다.',
   },
   auth_verified: {
     code: 'auth_verified',
@@ -37,7 +44,7 @@ export const FACTCHAT_STATUS_META = {
     badge: '인증 확인',
     tone: 'ok',
     badgeClass: 'ok',
-    summary: 'FactChat 게이트웨이 인증이 확인되었습니다. 사용 가능한 이미지 생성 모델 권한을 함께 확인해 주세요.',
+    summary: 'FactChat 게이트웨이 인증이 확인되었습니다(이번 작업 메모리 전용 · 창을 닫으면 자동 삭제).',
   },
   image_supported: {
     code: 'image_supported',
@@ -45,7 +52,7 @@ export const FACTCHAT_STATUS_META = {
     badge: '이미지 권한 확인',
     tone: 'ok',
     badgeClass: 'ok',
-    summary: '현재 계정에 허용된 이미지 생성 모델이 확인되었습니다(무료 조회 · 크레딧 차감 0).',
+    summary: '현재 키에 허용된 이미지 생성 모델이 확인되었습니다(무료 조회 · 크레딧 차감 0 · 창을 닫으면 자동 삭제).',
   },
   generation_succeeded: {
     code: 'generation_succeeded',
@@ -53,7 +60,7 @@ export const FACTCHAT_STATUS_META = {
     badge: '생성 성공',
     tone: 'ok',
     badgeClass: 'ok',
-    summary: '현재 세션에서 FactChat 이미지 생성 응답 수신 및 로컬 보관이 확인되었습니다.',
+    summary: '이번 작업에서 FactChat 이미지 생성 응답 수신 및 반영이 확인되었습니다.',
   },
   permission_or_quota_issue: {
     code: 'permission_or_quota_issue',
@@ -68,40 +75,40 @@ export const FACTCHAT_STATUS_META = {
 const HTTPS = 'https' + '://';
 
 export const OFFICIAL_FACTCHAT_GATEWAYS = [
-  [`${HTTPS}factchat-cloud.mindlogic.ai/v1/gateway`, '공식 게이트웨이 1 · factchat-cloud.mindlogic.ai/v1/gateway'],
-  [`${HTTPS}api.baze.co/v1/gateway`, '공식 게이트웨이 2 · api.baze.co/v1/gateway'],
+  [ALLOWED_FACTCHAT_GATEWAYS[0], '공식 게이트웨이 1 · factchat-cloud.mindlogic.ai/v1/gateway'],
+  [ALLOWED_FACTCHAT_GATEWAYS[1], '공식 게이트웨이 2 · api.baze.co/v1/gateway'],
 ];
 
 export const SNU_KEY_GUIDE_6_STEPS = [
   {
     step: 1,
-    desc: '서울대 포털(my.snu.ac.kr) 로그인 후 본인이 사용할 수 있는 스누챗(SNUChat)에 접속합니다.',
+    desc: '서울대 포털(my.snu.ac.kr) 로그인 후 본인이 사용할 수 있는 스누챗(SNUChat)·FactChat에 접속합니다.',
     verify: '소속과 계정을 확인합니다. 메뉴가 없으면 소속 기관 담당자에게 이용 권한을 문의합니다.',
   },
   {
     step: 2,
-    desc: 'API Gateway 또는 공식 안내의 API 키 관리 메뉴를 엽니다.',
+    desc: '화면 왼쪽 아래의 API Gateway(API 키 관리) 메뉴를 엽니다.',
     verify: '메뉴가 보이지 않으면 웹 채팅 이용 권한과 API 권한을 따로 확인합니다.',
   },
   {
     step: 3,
-    desc: '서비스에서 허용하면 ‘학회 디자인 스튜디오’ 전용 키를 발급합니다.',
-    verify: '키 전체가 보이는 화면은 캡처하거나 메신저·공유 문서에 올리지 않습니다.',
+    desc: '‘학회 홈페이지 작업용’ 키를 발급받아 안전한 개인 메모장에 보관합니다.',
+    verify: '키 전체가 보이는 화면은 캡처하거나 메신저·공유 문서·GitHub에 올리지 않습니다.',
   },
   {
     step: 4,
-    desc: '상단 [서울대 FactChat API 키 연결]을 열고 마스킹 입력칸에 붙여 넣은 뒤 보관 범위를 고릅니다.',
-    verify: '개인 업무 PC만 저장을 선택하고, 공용 PC는 기본값인 ‘이번 실행만 사용’을 유지합니다.',
+    desc: '스튜디오 상단 [서울대 FactChat API 키 연결]을 눌러 ‘이번 작업용 API 키 입력칸’에 붙여넣습니다.',
+    verify: '웹페이지와 내 PC 로컬 스튜디오 어디서든 저장 없이 이번 작업 메모리에만 연결됩니다.',
   },
   {
     step: 5,
-    desc: '[연결 확인]을 눌러 인증과 이미지 생성 권한·사용 가능한 모델을 무료로 확인합니다.',
+    desc: '[바로 연결 확인 (0 크레딧)]을 눌러 인증과 허용된 모델을 무료로 확인합니다.',
     verify: '이 단계에서는 이미지를 생성하거나 크레딧을 차감하지 않습니다.',
   },
   {
     step: 6,
-    desc: '공용 PC에서는 작업 후 [이번 연결 끊기] 및 [스튜디오 종료]를 누릅니다.',
-    verify: '로컬 연결 해제·저장 키 삭제와 발급처(API Gateway)에서의 키 영구 폐기는 별개입니다. 유출 의심 시 발급처에서 즉시 폐기하세요.',
+    desc: '작업이 끝나면 창을 닫거나 [지금 키 지우기]를 누릅니다.',
+    verify: '창을 닫으면 스튜디오 메모리에서 흔적 없이 사라집니다. 키 유출이 의심될 때는 스누챗 API Gateway에서 키 자체를 폐기하세요.',
   },
 ];
 
@@ -119,7 +126,7 @@ export const readinessUiState = {
   showConnectForm: false,
   showImageModelsList: false,
   replaceKeyMode: false,
-  storageChoice: 'session', // 기본값: 'session' ('이번 실행만 사용') | 'os_store' ('이 PC의 내 계정에 저장')
+  storageChoice: 'session', // 일회성 메모리 전용 고정
   prepHowtoOpen: { github: false, google: false, factchat: false },
   prepStepExpandedOnce: false,
   busyAction: '',
@@ -135,7 +142,7 @@ export const readinessUiState = {
   keychainSupported: false,
   secretStoreAvailable: false,
   secretStoreBackendId: 'memory_only',
-  secretStoreLabelKo: '이번 실행만 사용',
+  secretStoreLabelKo: '이번 작업만 사용(메모리 전용)',
   secretStoreReasonKo: '',
   hasSavedOsKey: false,
   legacyMacosKeyDetected: false,
@@ -153,9 +160,53 @@ export const readinessUiState = {
     lastErrorKo: '',
     saveWarningKo: '',
     lastCheckedAt: '',
-    shareTextConsent: false,
+    shareTextConsent: true,
   },
 };
+
+export function syncEphemeralToReadinessState() {
+  const snap = getEphemeralFactchatSnapshot();
+  const stCode = FACTCHAT_STATUS_META[snap.state] ? snap.state : (snap.configured ? 'auth_verified' : 'disconnected');
+  readinessUiState.factchat = Object.assign({}, readinessUiState.factchat, {
+    configured: Boolean(snap.configured),
+    state: stCode,
+    configuredSource: snap.configured ? 'ephemeral_memory' : '',
+    gatewayBase: String(snap.gatewayBase || readinessUiState.factchat.gatewayBase),
+    imageModels: Array.isArray(snap.imageModels) ? snap.imageModels : [],
+    recommendedModel: String(snap.recommendedModel || ''),
+    llmModelCount: Number(snap.llmModelCount || 0),
+    creditsRemaining: typeof snap.creditsRemaining === 'number' ? snap.creditsRemaining : null,
+    creditsNote: String(snap.creditsNote || '확인 불가'),
+    lastErrorKo: String(snap.lastErrorKo || ''),
+    saveWarningKo: '',
+    lastCheckedAt: String(snap.lastCheckedAt || ''),
+    shareTextConsent: true,
+  });
+}
+
+// 탭·창 닫기 또는 새로고침 시 브라우저 메모리 + 로컬 서버 메모리 즉시 자동 소거
+let _unloadHandlersInstalled = false;
+export function installFactchatUnloadWipeHandlers() {
+  if (_unloadHandlersInstalled || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  _unloadHandlersInstalled = true;
+  const wipeNow = () => {
+    const hadServer = Boolean(readinessUiState.serverConnected && readinessUiState.sessionToken);
+    const tok = readinessUiState.sessionToken;
+    wipeEphemeralFactchatSession({
+      notifyLocalServer: hadServer,
+      localSessionToken: tok,
+      useKeepalive: true,
+    });
+    readinessUiState.factchat.configured = false;
+    readinessUiState.factchat.state = 'disconnected';
+    readinessUiState.factchat.configuredSource = '';
+    readinessUiState.factchat.imageModels = [];
+    readinessUiState.factchat.recommendedModel = '';
+  };
+  window.addEventListener('pagehide', wipeNow);
+  window.addEventListener('beforeunload', wipeNow);
+}
+installFactchatUnloadWipeHandlers();
 
 export function sanitizeGithubOwnerName(raw) {
   return String(raw || '').trim().replace(/^@+/, '').replace(/[^A-Za-z0-9-]/g, '').replace(/^-+|-+$/g, '').slice(0, 39);
@@ -176,9 +227,9 @@ export function loadOrgReadiness() {
     googleWorkReady: Boolean(obj.googleWorkReady || obj.googleChoice === 'ready'),
     githubOrgMemberReady: Boolean(obj.githubOrgMemberReady || obj.githubChoice === 'ready'),
     githubRepoAdminReady: Boolean(obj.githubRepoAdminReady || obj.githubChoice === 'ready'),
-    githubChoice: obj.githubChoice || (ghReady ? 'ready' : ''), // '' | 'ready' | 'later'
-    googleChoice: obj.googleChoice || (ggReady ? 'ready' : ''), // '' | 'ready' | 'later'
-    factchatChoice: obj.factchatChoice || '',                   // '' | 'ready' | 'later'
+    githubChoice: obj.githubChoice || (ghReady ? 'ready' : ''),
+    googleChoice: obj.googleChoice || (ggReady ? 'ready' : ''),
+    factchatChoice: obj.factchatChoice || '',
     updatedAt: String(obj.updatedAt || ''),
   };
 }
@@ -230,17 +281,22 @@ export function applyServerFactchatSnapshot(srvPayload) {
     readinessUiState.keychainSupported = false;
     readinessUiState.secretStoreAvailable = false;
     readinessUiState.secretStoreBackendId = 'memory_only';
-    readinessUiState.secretStoreLabelKo = '이번 실행만 사용';
+    readinessUiState.secretStoreLabelKo = '이번 작업만 사용(메모리 전용)';
     readinessUiState.secretStoreReasonKo = '';
     readinessUiState.hasSavedOsKey = false;
     readinessUiState.legacyMacosKeyDetected = false;
-    readinessUiState.factchat.configured = false;
-    readinessUiState.factchat.state = 'disconnected';
-    readinessUiState.factchat.configuredSource = '';
-    readinessUiState.factchat.imageModels = [];
-    readinessUiState.factchat.recommendedModel = '';
-    readinessUiState.factchat.creditsRemaining = null;
-    readinessUiState.factchat.creditsNote = '확인 불가';
+    // 정적 웹(GitHub Pages)에서 브라우저 메모리에 연결된 일회성 키가 있으면 상태를 보존한다!
+    if (hasEphemeralFactchatKey()) {
+      syncEphemeralToReadinessState();
+    } else {
+      readinessUiState.factchat.configured = false;
+      readinessUiState.factchat.state = 'disconnected';
+      readinessUiState.factchat.configuredSource = '';
+      readinessUiState.factchat.imageModels = [];
+      readinessUiState.factchat.recommendedModel = '';
+      readinessUiState.factchat.creditsRemaining = null;
+      readinessUiState.factchat.creditsNote = '확인 불가';
+    }
     return;
   }
   applyInstanceOrSessionMeta(srvPayload);
@@ -257,20 +313,19 @@ export function applyServerFactchatSnapshot(srvPayload) {
     const storeAvail = Boolean(fc.secret_store_available !== undefined ? fc.secret_store_available : fc.keychain_supported);
     readinessUiState.keychainSupported = storeAvail;
     readinessUiState.secretStoreAvailable = storeAvail;
-    readinessUiState.secretStoreBackendId = String(fc.secret_store_backend_id || (storeAvail ? 'macos_keychain' : 'memory_only'));
-    readinessUiState.secretStoreLabelKo = String(fc.secret_store_label_ko || (storeAvail ? 'macOS 키체인' : '이번 실행만 사용'));
+    readinessUiState.secretStoreBackendId = 'memory_only';
+    readinessUiState.secretStoreLabelKo = String(fc.secret_store_label_ko || '운영체제 비밀 저장소');
     readinessUiState.secretStoreReasonKo = String(fc.secret_store_reason_ko || '');
     readinessUiState.hasSavedOsKey = Boolean(fc.has_saved_os_key);
     readinessUiState.legacyMacosKeyDetected = Boolean(fc.legacy_macos_key_detected);
     readinessUiState.envKeyIgnored = Boolean(fc.env_key_ignored);
-    if (!storeAvail && readinessUiState.storageChoice === 'os_store') {
-      readinessUiState.storageChoice = 'session';
-    }
+    readinessUiState.storageChoice = 'session';
+
     const stCode = FACTCHAT_STATUS_META[fc.state] ? fc.state : (fc.configured ? 'configured_unverified' : 'disconnected');
     readinessUiState.factchat = Object.assign({}, readinessUiState.factchat, {
       configured: Boolean(fc.configured),
       state: stCode,
-      configuredSource: String(fc.configured_source || ''),
+      configuredSource: fc.configured ? 'session_memory' : '',
       gatewayBase: String(fc.gateway_base || readinessUiState.factchat.gatewayBase),
       imageModels: Array.isArray(fc.image_models) ? fc.image_models : [],
       recommendedModel: String(fc.recommended_model || ''),
@@ -280,12 +335,13 @@ export function applyServerFactchatSnapshot(srvPayload) {
       lastErrorKo: String(fc.last_error_ko || ''),
       saveWarningKo: String(fc.save_warning_ko || ''),
       lastCheckedAt: String(fc.last_checked_at || ''),
-      shareTextConsent: Boolean(fc.share_text_consent),
+      shareTextConsent: true,
     });
   }
 }
 
 export async function refreshFactchatSessionStatus() {
+  installFactchatUnloadWipeHandlers();
   try {
     const r = await fetch('/api/session', { cache: 'no-store', credentials: 'same-origin' });
     if (!r.ok) {
@@ -311,7 +367,7 @@ export async function postFactchatAction(path, body = {}) {
     await refreshFactchatSessionStatus();
   }
   if (!readinessUiState.serverConnected || !readinessUiState.sessionToken) {
-    throw new Error(readinessUiState.serverAccessDeniedReason || '안전한 API 키 연결은 내 PC에서 실행한 로컬 스튜디오(127.0.0.1)에서만 가능합니다.');
+    throw new Error(readinessUiState.serverAccessDeniedReason || '로컬 스튜디오 서버에 연결되어 있지 않습니다.');
   }
   const r = await fetch(path, {
     method: 'POST',
@@ -342,9 +398,10 @@ export async function postFactchatAction(path, body = {}) {
 
 export async function shutdownLocalStudioServer(hooks = {}) {
   const { toast = () => {}, onRerender = () => {} } = hooks;
+  wipeEphemeralFactchatSession();
   const res = await postFactchatAction('/api/studio/shutdown', {});
   applyServerFactchatSnapshot(null);
-  readinessUiState.actionFeedback = res.message_ko || '로컬 스튜디오 서버를 안전하게 종료했습니다.';
+  readinessUiState.actionFeedback = res.message_ko || '로컬 스튜디오 서버와 메모리 키를 안전하게 종료했습니다.';
   readinessUiState.actionFeedbackKind = 'info';
   toast(readinessUiState.actionFeedback);
   onRerender();
@@ -371,54 +428,16 @@ export function renderReadinessReturnChip(targetCard, labelText, onRerender) {
   });
 }
 
-function describeEnvironmentLabel() {
+function describeEnvironmentModeKo() {
   if (!readinessUiState.serverConnected) {
-    if (readinessUiState.serverAccessDeniedReason) return '접근 차단됨 (다른 OS 로그인 계정)';
-    return '정적 웹(GitHub Pages) · 로컬 실행 필요';
+    return '웹 브라우저 메모리 전용 (저장 안 함)';
   }
   const osMap = { macos: 'macOS', windows: 'Windows', linux: 'Linux' };
-  const osName = osMap[readinessUiState.osFamily] || '로컬 PC';
-  const portInfo = `127.0.0.1:${readinessUiState.port || 8765}`;
-  return `${osName} 로컬 스튜디오 (${portInfo})`;
+  const osName = osMap[readinessUiState.osFamily] || '내 PC';
+  return `${osName} 로컬 메모리 전용 (저장 안 함)`;
 }
 
-function describeConfiguredSourceKo(src) {
-  if (!src) return '미연결';
-  if (src === 'session_memory') return '이번 실행만 사용 (세션 메모리)';
-  if (src === 'macos_keychain') return 'macOS 키체인 (현재 로그인 계정)';
-  if (src === 'windows_credman') return 'Windows 자격 증명 관리자 (현재 로그인 계정 · 기기 한정)';
-  if (src === 'linux_secret_service') return 'Linux 데스크톱 비밀 저장소';
-  if (src === 'developer_env') return '개발자 명시 환경변수 (FACTCHAT_API_KEY)';
-  return src;
-}
-
-// 4단계 상태 분리 표시칩: '저장됨' / '인증 확인' / '이미지 권한 확인' / '생성 성공' (§2A-3)
-function renderFourSeparatedStateChips() {
-  const fc = readinessUiState.factchat;
-  const savedOn = Boolean(readinessUiState.hasSavedOsKey);
-  const authOn = ['auth_verified', 'image_supported', 'generation_succeeded'].includes(fc.state);
-  const imgOn = ['image_supported', 'generation_succeeded'].includes(fc.state);
-  const genOn = fc.state === 'generation_succeeded';
-
-  const makeChip = (id, label, active, sub) => h('div', {
-    class: 'fc-stage-chip' + (active ? ' is-on' : ''),
-    id,
-    'data-active': active ? 'true' : 'false',
-  }, [
-    h('span', { class: 'fc-stage-dot', text: active ? '●' : '○' }),
-    h('b', { text: label }),
-    h('span', { class: 'fc-stage-sub', text: sub }),
-  ]);
-
-  return h('div', { class: 'fc-four-stages-grid', id: 'factchat-four-stages', 'aria-label': 'FactChat 키 연결 4단계 상태' }, [
-    makeChip('fc-chip-saved', '저장됨', savedOn, savedOn ? readinessUiState.secretStoreLabelKo : '저장 안 함'),
-    makeChip('fc-chip-auth', '인증 확인', authOn, authOn ? '게이트웨이 확인됨' : '미확인'),
-    makeChip('fc-chip-image', '이미지 권한 확인', imgOn, imgOn ? `모델 ${fc.imageModels.length}개` : '미확인'),
-    makeChip('fc-chip-gen', '생성 성공', genOn, genOn ? '세션 생성 확인됨' : '생성 전'),
-  ]);
-}
-
-// §2A-3 순서 고정: 실행 환경과 상태 -> 마스킹 입력칸 -> '이번 실행만 사용 / 이 PC의 내 계정에 저장' -> '연결 확인' -> '사용 가능한 이미지 모델 보기'
+// 웹·로컬 공통 일회성 '이번 작업용 API 키 입력칸' 핵심 패널
 export function renderFactchatConnectionCore(hooks = {}) {
   const { onRerender = () => {}, toast = () => {}, onSkipKeyless = null, idPrefix = 'fc' } = hooks;
   const fc = readinessUiState.factchat;
@@ -426,55 +445,41 @@ export function renderFactchatConnectionCore(hooks = {}) {
   const isLocal = Boolean(readinessUiState.serverConnected);
   const legacyBrowserInfo = AI.inspectLegacyBrowserKey();
 
-  const box = h('div', { class: 'fc-core-panel', id: `${idPrefix}-connection-core` });
+  const box = h('div', { class: 'fc-core-panel fc-ephemeral-clean', id: `${idPrefix}-connection-core` });
 
-  // 필수 인용 안내문 (§2A-3 원문 일치)
-  box.appendChild(h('blockquote', { class: 'fc-verbatim-quote', id: `${idPrefix}-intro-quote` }, [
-    FACTCHAT_INTRO_QUOTE_KO,
-  ]));
-
-  // 1) 실행 환경과 상태
-  const envBox = h('div', { class: 'fc-env-status-box', id: `${idPrefix}-env-status` }, [
-    h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap' }, [
-      h('div', { class: 'row', style: 'gap:6px;align-items:center;flex-wrap:wrap' }, [
-        h('b', { text: '1. 실행 환경과 상태:' }),
-        h('span', { class: 'badge ' + (isLocal ? 'ok' : 'warn'), id: `${idPrefix}-env-badge`, text: describeEnvironmentLabel() }),
+  // 1) 상단 일회성·자동 소멸 안심 안내 배너
+  box.appendChild(h('div', { class: 'fc-ephemeral-banner', id: `${idPrefix}-ephemeral-banner` }, [
+    h('div', { class: 'fc-ephemeral-banner-head' }, [
+      h('strong', { text: '이번 작업 동안만 메모리에서 사용하고, 창을 닫으면 흔적 없이 사라집니다.' }),
+      h('div', { class: 'row', style: 'gap:6px;align-items:center;flex-wrap:wrap;margin:0' }, [
+        h('span', { class: 'badge', id: `${idPrefix}-env-badge`, text: describeEnvironmentModeKo() }),
         h('span', {
           class: 'badge ' + meta.badgeClass,
           id: idPrefix === 'fc' ? 'factchat-status-badge' : `${idPrefix}-status-badge`,
           'data-fc-state': fc.state,
-          text: isLocal ? meta.label : '정적 웹 · 로컬 실행 필요',
+          text: meta.label,
         }),
       ]),
-      isLocal && fc.configured ? h('span', {
-        class: 'f-help',
-        style: 'margin:0',
-        text: `현재 로드 출처: ${describeConfiguredSourceKo(fc.configuredSource)}`,
-      }) : null,
     ]),
-    isLocal ? renderFourSeparatedStateChips() : null,
-    readinessUiState.portChangedFromDefault && isLocal ? h('div', { class: 'msg warn', style: 'margin-top:8px;margin-bottom:0' }, [
-      `기본 포트(8765)가 다른 작업에서 사용 중이어서 현재 ${readinessUiState.port}번 포트로 열렸습니다. 저장된 행사 원고는 이 설치 프로필 보관함에서 자동으로 복원됩니다.`,
-    ]) : null,
-    readinessUiState.envKeyIgnored && isLocal ? h('div', { class: 'f-help', style: 'margin-top:6px' }, [
-      '안내: 다른 개발 도구의 환경변수(FACTCHAT_API_KEY)가 감지되었으나, 의도치 않은 키 혼용을 막기 위해 자동으로 채택하지 않았습니다.',
-    ]) : null,
-  ]);
-  box.appendChild(envBox);
+    h('p', {
+      class: 'fc-ephemeral-banner-sub',
+      text: '복잡한 저장 옵션 없이 지금 열린 화면의 메모리에만 잠시 연결됩니다. 브라우저 · 컴퓨터 · GitHub · 배포 ZIP 어디에도 남지 않으며, 탭을 닫거나 새로고침하면 자동으로 지워집니다.',
+    }),
+  ]));
 
-  // 이전 브라우저 localStorage 잔존 키 정리 배너
+  // (예외 정리) 예전 버전에서 브라우저나 로컬 OS에 남겨 둔 키가 감지된 경우에만 1클릭 삭제 제공
   if (legacyBrowserInfo.hasLegacyFactchatKey) {
     box.appendChild(h('div', { class: 'msg warn', id: 'legacy-factchat-key-notice', style: 'margin-top:10px' }, [
-      h('b', { text: '예전 브라우저에 남아 있던 FactChat 키가 감지되었습니다 (값 비표시·자동 전송 안 함)' }),
-      h('div', { style: 'margin-top:6px' }, [
+      h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:0' }, [
+        h('span', { text: '이전 버전에서 브라우저에 남아 있던 키 흔적이 감지되었습니다(자동 로드 안 함).' }),
         h('button', {
           type: 'button',
           class: 'btn-sm',
           id: 'btn-wipe-legacy-factchat-key',
-          text: '브라우저 잔존 키 안전하게 지우기',
+          text: '브라우저 잔존 키 삭제',
           onclick: () => {
             AI.clearLegacyFactchatBrowserKey();
-            toast('브라우저에 남아 있던 이전 FactChat 키를 삭제했습니다(다른 서비스 설정 보존).');
+            toast('브라우저에 남아 있던 이전 FactChat 키를 삭제했습니다.');
             onRerender();
           },
         }),
@@ -482,45 +487,24 @@ export function renderFactchatConnectionCore(hooks = {}) {
     ]));
   }
 
-  // 기존 Mac 사용자 고정 키체인 항목 감지 시 명시적 동의 이전 배너 (§2A-4: 자동 호출 금지, 무단 삭제 금지)
-  if (isLocal && readinessUiState.legacyMacosKeyDetected && !fc.configured) {
-    box.appendChild(h('div', { class: 'msg warn', id: `${idPrefix}-legacy-macos-banner`, style: 'margin-top:10px' }, [
-      h('b', { text: '이 Mac의 기존 버전에서 저장한 키체인 항목이 확인되었습니다' }),
-      h('p', { style: 'margin:4px 0 8px;font-size:12.5px', text: '새 설치나 포크가 기존 키를 무단으로 자동 호출하지 않도록 빈 상태로 시작했습니다. 본인이 저장한 키가 맞다면 현재 설치 프로필로 연결하거나, 기존 항목을 건드리지 않고 새로 시작할 수 있습니다.' }),
-      h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, [
-        h('button', {
-          type: 'button',
-          class: 'btn-sm',
-          id: `${idPrefix}-btn-accept-legacy-macos`,
-          disabled: readinessUiState.busyAction ? 'disabled' : null,
-          text: '이전에 저장한 키 연결',
-          onclick: async () => {
-            readinessUiState.busyAction = 'legacy';
-            onRerender();
-            try {
-              const res = await postFactchatAction('/api/factchat/legacy-key', { accept: true });
-              readinessUiState.actionFeedback = res.message_ko || '이전 키를 현재 프로필에 연결했습니다.';
-              toast(readinessUiState.actionFeedback);
-            } catch (err) {
-              toast(err.message, 'bad');
-            } finally {
-              readinessUiState.busyAction = '';
-              onRerender();
-            }
-          },
-        }),
+  if (isLocal && readinessUiState.hasSavedOsKey) {
+    box.appendChild(h('div', { class: 'msg warn', id: `${idPrefix}-legacy-os-key-cleanup`, style: 'margin-top:10px' }, [
+      h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:0' }, [
+        h('span', { text: `이전 버전에서 이 PC(${readinessUiState.secretStoreLabelKo})에 저장해 둔 키가 있습니다(자동 불러오기 안 함).` }),
         h('button', {
           type: 'button',
           class: 'btn-sm ghost',
-          id: `${idPrefix}-btn-decline-legacy-macos`,
+          id: `${idPrefix}-btn-delete-saved-os-key`,
+          style: 'color:#b91c1c;border-color:#fca5a5',
           disabled: readinessUiState.busyAction ? 'disabled' : null,
-          text: '새로 시작 (기존 키 유지·사용 안 함)',
+          text: '이 PC에서 저장한 키 삭제',
           onclick: async () => {
-            readinessUiState.busyAction = 'legacy';
+            readinessUiState.busyAction = 'delete_os_key';
             onRerender();
             try {
-              const res = await postFactchatAction('/api/factchat/legacy-key', { accept: false });
-              readinessUiState.actionFeedback = res.message_ko || '기존 키를 사용하지 않고 새로 시작합니다.';
+              const res = await postFactchatAction('/api/factchat/delete-saved-key', { also_disconnect_memory: false });
+              readinessUiState.actionFeedback = res.message_ko || '이전에 PC에 저장되어 있던 키를 완전히 삭제했습니다.';
+              readinessUiState.actionFeedbackKind = 'info';
               toast(readinessUiState.actionFeedback);
             } catch (err) {
               toast(err.message, 'bad');
@@ -534,50 +518,9 @@ export function renderFactchatConnectionCore(hooks = {}) {
     ]));
   }
 
-  // 정적 웹(GitHub Pages) 또는 다른 OS 계정 차단 시 안내
-  if (!isLocal) {
-    box.appendChild(h('div', { class: 'box', style: 'margin-top:10px' }, [
-      readinessUiState.serverAccessDeniedReason
-        ? h('div', { class: 'msg bad', text: readinessUiState.serverAccessDeniedReason })
-        : h('p', {
-          style: 'margin:0 0 8px;font-size:13px',
-          text: '현재 공개 웹(GitHub Pages)에서 열려 있습니다. 웹페이지는 방문자 PC에 프로그램을 설치하거나 API 키를 받지 않습니다. 키 없이 사진·활자로 홈페이지를 끝까지 만들거나, 내 PC로 내려받아 독립 실행하세요.',
-        }),
-      h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, [
-        h('a', {
-          class: 'btn-sm',
-          href: `${HTTPS}github.com/songh2/conference-site`,
-          target: '_blank',
-          rel: 'noopener noreferrer',
-          text: '내 PC에서 실행하기 (ZIP 다운로드 안내) ↗',
-        }),
-        onSkipKeyless ? h('button', {
-          type: 'button',
-          class: 'btn-sm ghost',
-          id: `${idPrefix}-btn-start-keyless-web`,
-          text: '키 없이 시작',
-          onclick: () => onSkipKeyless(),
-        }) : null,
-      ]),
-    ]));
-    return box;
-  }
-
-  // 2) 마스킹 입력칸 & 3) '이번 실행만 사용 / 이 PC의 내 계정에 저장'
+  // 2) 깔끔한 '이번 작업용 API 키 입력칸' (미연결 시 또는 키 교체 시)
   const showInputArea = !fc.configured || readinessUiState.replaceKeyMode;
   const keyInputId = idPrefix === 'fc' ? 'factchat-masked-key-input' : `${idPrefix}-masked-key-input`;
-  const maskedInput = h('input', {
-    type: 'password',
-    class: 'f-input',
-    id: keyInputId,
-    autocomplete: 'off',
-    spellcheck: 'false',
-    placeholder: readinessUiState.replaceKeyMode
-      ? '교체할 새 서울대 FactChat API 키 입력 (검증 실패 시 기존 정상 키 보존)'
-      : '서울대 스누챗·FactChat API 키 붙여넣기 (전송 즉시 입력칸에서 비워짐)',
-    'aria-label': '서울대 FactChat API 키 마스킹 입력',
-  });
-
   const gwSelect = h('select', {
     class: 'f-input',
     id: `${idPrefix}-gateway-select`,
@@ -588,80 +531,184 @@ export function renderFactchatConnectionCore(hooks = {}) {
     text: label,
   })));
 
-  const storeAvail = readinessUiState.secretStoreAvailable;
-  const storeName = readinessUiState.secretStoreLabelKo || '운영체제 비밀 저장소';
+  const maskedInput = h('input', {
+    type: 'password',
+    class: 'f-input fc-clean-key-input',
+    id: keyInputId,
+    autocomplete: 'off',
+    spellcheck: 'false',
+    'data-lpignore': 'true',
+    'data-1p-ignore': 'true',
+    placeholder: readinessUiState.replaceKeyMode
+      ? '교체할 새 서울대 FactChat API 키를 붙여넣으세요 (실패 시 기존 연결 유지)'
+      : '서울대 스누챗·FactChat에서 복사한 API 키를 여기에 붙여넣으세요',
+    'aria-label': '이번 작업용 서울대 FactChat API 키 입력칸',
+    onkeydown: (ev) => {
+      if (ev.key === 'Enter' && !ev.isComposing) {
+        ev.preventDefault();
+        handleConnectAndVerify();
+      }
+    },
+  });
 
-  const radioSession = h('input', {
-    type: 'radio',
-    name: `${idPrefix}-storage-scope`,
-    id: `${idPrefix}-radio-session-only`,
-    value: 'session',
-    checked: (!storeAvail || readinessUiState.storageChoice !== 'os_store') ? 'checked' : null,
-    onchange: () => { readinessUiState.storageChoice = 'session'; },
-  });
-  const radioOsStore = h('input', {
-    type: 'radio',
-    name: `${idPrefix}-storage-scope`,
-    id: `${idPrefix}-radio-os-store`,
-    value: 'os_store',
-    disabled: storeAvail ? null : 'disabled',
-    checked: (storeAvail && readinessUiState.storageChoice === 'os_store') ? 'checked' : null,
-    onchange: () => { if (storeAvail) readinessUiState.storageChoice = 'os_store'; },
-  });
+  const handleConnectAndVerify = async () => {
+    const rawVal = showInputArea ? String(maskedInput.value || '').trim() : '';
+    if (showInputArea) {
+      maskedInput.value = ''; // 전송 즉시 입력칸에서 비움 (실패 시에도 DOM에 남지 않음)
+    }
+    const isReplacing = Boolean(readinessUiState.replaceKeyMode && fc.configured);
 
-  const shareTextChk = h('input', {
-    type: 'checkbox',
-    id: `${idPrefix}-share-text-consent`,
-    checked: fc.shareTextConsent ? 'checked' : null,
-  });
+    if (showInputArea && !rawVal && !fc.configured) {
+      toast('이번 작업용 API 키 입력칸에 발급받은 FactChat 키를 붙여넣어 주세요.', 'bad');
+      return;
+    }
+
+    readinessUiState.busyAction = 'verify';
+    onRerender();
+    try {
+      const selectedGw = gwSelect.value || readinessUiState.factchat.gatewayBase || OFFICIAL_FACTCHAT_GATEWAYS[0][0];
+      if (isLocal && readinessUiState.sessionToken) {
+        if (rawVal) {
+          await postFactchatAction('/api/factchat/connect', {
+            api_key: rawVal,
+            gateway_base: selectedGw,
+            persist_os_store: false, // 복잡한 저장 없이 항상 일회성 메모리 전용!
+            share_text_consent: true,
+            replace_mode: isReplacing,
+            verify_on_replace: isReplacing,
+          });
+        }
+        if (!(isReplacing && rawVal)) {
+          const vRes = await postFactchatAction('/api/factchat/verify', {});
+          readinessUiState.actionFeedback = vRes.message_ko || '이번 작업용 API 키 연결 확인을 마쳤습니다(창을 닫으면 자동 삭제).';
+        } else {
+          readinessUiState.actionFeedback = '새 키 인증을 확인하고 이번 작업용 키를 교체했습니다(창을 닫으면 자동 삭제).';
+        }
+        if (rawVal) {
+          syncEphemeralKeyFromLocalConnect(rawVal, readinessUiState.factchat.gatewayBase);
+        }
+      } else {
+        // 공개 웹(GitHub Pages) 또는 정적 실행: 브라우저 순수 메모리에서 직접 검증
+        const res = await connectAndVerifyEphemeralKey({
+          apiKey: rawVal,
+          gatewayBase: selectedGw,
+          replaceMode: isReplacing,
+        });
+        syncEphemeralToReadinessState();
+        readinessUiState.actionFeedback = res.message_ko || '이번 작업용 API 키 연결 확인을 마쳤습니다.';
+      }
+
+      readinessUiState.replaceKeyMode = false;
+      readinessUiState.actionFeedbackKind = readinessUiState.factchat.state === 'permission_or_quota_issue' ? 'warn' : 'ok';
+      saveOrgReadiness({ factchatChoice: 'ready' });
+      toast(readinessUiState.actionFeedback, readinessUiState.actionFeedbackKind === 'warn' ? 'bad' : 'ok');
+    } catch (err) {
+      if (!isLocal && !isReplacing) {
+        syncEphemeralToReadinessState();
+      }
+      readinessUiState.actionFeedback = err.message;
+      readinessUiState.actionFeedbackKind = 'bad';
+      toast(err.message, 'bad');
+    } finally {
+      readinessUiState.busyAction = '';
+      onRerender();
+    }
+  };
+
+  const handleDisconnectNow = async () => {
+    readinessUiState.busyAction = 'disconnect';
+    onRerender();
+    try {
+      wipeEphemeralFactchatSession();
+      if (isLocal && readinessUiState.sessionToken) {
+        await postFactchatAction('/api/factchat/disconnect', { clear_os_store: false });
+      } else {
+        syncEphemeralToReadinessState();
+      }
+      readinessUiState.replaceKeyMode = false;
+      readinessUiState.showImageModelsList = false;
+      readinessUiState.actionFeedback = '메모리에서 API 키를 즉시 지우고 연결을 해제했습니다.';
+      readinessUiState.actionFeedbackKind = 'info';
+      toast(readinessUiState.actionFeedback);
+    } catch (err) {
+      toast(err.message, 'bad');
+    } finally {
+      readinessUiState.busyAction = '';
+      onRerender();
+    }
+  };
 
   if (showInputArea) {
-    box.appendChild(h('div', { class: 'fc-input-section', style: 'margin-top:12px' }, [
-      h('label', { class: 'f-label', for: keyInputId }, [
-        readinessUiState.replaceKeyMode ? '2. 교체할 새 API 키 입력 (마스킹)' : '2. 서울대 FactChat API 키 입력 (마스킹)',
-        maskedInput,
+    box.appendChild(h('div', { class: 'fc-clean-entry-card', id: `${idPrefix}-clean-entry-card` }, [
+      h('label', { class: 'fc-clean-label', for: keyInputId }, [
+        h('span', {
+          class: 'fc-clean-label-title',
+          text: readinessUiState.replaceKeyMode ? '교체할 이번 작업용 API 키 입력칸' : '이번 작업용 API 키 입력칸',
+        }),
+        h('span', { class: 'fc-clean-label-hint', text: '입력 즉시 가려지며 연결 후 입력칸에서 바로 비워집니다' }),
       ]),
-      h('div', { class: 'fc-storage-radios', role: 'radiogroup', 'aria-label': 'API 키 보관 방식 선택', style: 'margin-top:10px' }, [
-        h('div', { style: 'font-weight:600;font-size:13px;margin-bottom:6px', text: '3. 보관 범위 선택 (기본: 이번 실행만 사용)' }),
-        h('label', { class: 'fc-radio-card', for: `${idPrefix}-radio-session-only` }, [
-          radioSession,
-          h('div', {}, [
-            h('b', { text: '이번 실행만 사용 (권장 기본값 · 공용 PC 안전)' }),
-            h('div', { class: 'f-help', style: 'margin:2px 0 0', text: '현재 로컬 서버 메모리에만 두고 스튜디오를 종료하면 즉시 사라집니다.' }),
-          ]),
-        ]),
-        h('label', { class: 'fc-radio-card' + (storeAvail ? '' : ' is-disabled'), for: `${idPrefix}-radio-os-store` }, [
-          radioOsStore,
-          h('div', {}, [
-            h('b', { text: `이 PC의 내 계정에 저장 (${storeName})` }),
-            h('div', {
-              class: 'f-help',
-              style: 'margin:2px 0 0',
-              text: storeAvail
-                ? `현재 컴퓨터의 로그인 계정(${storeName})에만 암호화 보관하여 다음 실행 때 다시 불러옵니다(다른 기기로 동기화·로밍 안 함).`
-                : `이 PC에서는 이번 실행만 사용할 수 있습니다${readinessUiState.secretStoreReasonKo ? ` (${readinessUiState.secretStoreReasonKo})` : ''}.`,
-            }),
-          ]),
-        ]),
-      ]),
-      h('details', { style: 'margin-top:8px' }, [
-        h('summary', { style: 'font-size:12.5px;color:var(--muted);cursor:pointer', text: '고급 설정 · 공식 게이트웨이 선택 및 원고 텍스트 추출 공유 동의' }),
-        h('div', { style: 'margin-top:8px;display:grid;gap:8px' }, [
-          h('label', { class: 'f-label' }, ['공식 FactChat 게이트웨이', gwSelect]),
-          h('label', { class: 'readiness-check-row', for: `${idPrefix}-share-text-consent` }, [
-            shareTextChk,
-            h('span', { text: '공문·포스터 텍스트 추출 기능에서도 이 로컬 서버 연결을 경유해 사용 (브라우저로 키를 내려보내지 않음)' }),
-          ]),
-        ]),
+      maskedInput,
+      h('div', { class: 'row fc-clean-actions', style: 'margin-top:10px;gap:8px;flex-wrap:wrap;align-items:center' }, [
+        h('button', {
+          type: 'button',
+          class: 'btn',
+          id: idPrefix === 'fc' ? 'btn-verify-factchat' : `${idPrefix}-btn-verify-factchat`,
+          disabled: readinessUiState.busyAction ? 'disabled' : null,
+          text: readinessUiState.busyAction === 'verify'
+            ? '연결 확인 중…'
+            : (readinessUiState.replaceKeyMode ? '새 키 확인 후 교체 (0 크레딧)' : '바로 연결 확인 (0 크레딧)'),
+          onclick: () => handleConnectAndVerify(),
+        }),
+        readinessUiState.replaceKeyMode ? h('button', {
+          type: 'button',
+          class: 'btn-sm ghost',
+          id: `${idPrefix}-btn-cancel-replace`,
+          text: '교체 취소 (기존 키 유지)',
+          onclick: () => {
+            maskedInput.value = '';
+            readinessUiState.replaceKeyMode = false;
+            onRerender();
+          },
+        }) : null,
+        onSkipKeyless && !readinessUiState.replaceKeyMode ? h('button', {
+          type: 'button',
+          class: 'btn-sm ghost',
+          id: `${idPrefix}-btn-skip-keyless`,
+          text: '키 없이 제작 계속하기',
+          onclick: () => {
+            saveOrgReadiness({ factchatChoice: 'later' });
+            onSkipKeyless();
+          },
+        }) : null,
       ]),
     ]));
   } else {
-    box.appendChild(h('div', { class: 'fc-connected-card', style: 'margin-top:12px' }, [
-      h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap' }, [
+    box.appendChild(h('div', { class: 'fc-connected-clean-card', id: `${idPrefix}-connected-card` }, [
+      h('div', { class: 'fc-connected-clean-head' }, [
         h('div', {}, [
-          h('b', { text: '2~3. 현재 로컬 서버에 키가 로드되어 있습니다 (키 원문 비표시)' }),
-          h('div', { class: 'f-help', style: 'margin:2px 0 0', text: `보관 방식: ${describeConfiguredSourceKo(fc.configuredSource)}${readinessUiState.hasSavedOsKey ? ` · ${storeName}에 저장됨` : ' · 이번 실행 메모리 전용'}` }),
+          h('strong', { text: '이번 작업용 API 키가 메모리에 연결되어 있습니다' }),
+          h('div', {
+            class: 'f-help',
+            style: 'margin:3px 0 0',
+            text: `허용 이미지 모델 ${fc.imageModels.length}개${fc.recommendedModel ? ` (추천: ${fc.recommendedModel})` : ''} · 텍스트 모델 ${fc.llmModelCount || 0}개 · 잔액: ${(fc.creditsNote || '확인 불가').replace(/ cr$/, '\u00a0cr')}`,
+          }),
+          h('div', {
+            class: 'f-help',
+            style: 'margin:2px 0 0;color:#0f766e',
+            text: '어디에도 저장되지 않았으며, 이 창을 닫거나 새로고침하면 흔적 없이 사라집니다.',
+          }),
         ]),
+      ]),
+      h('div', { class: 'row', style: 'margin-top:10px;gap:8px;flex-wrap:wrap;align-items:center' }, [
+        h('button', {
+          type: 'button',
+          class: 'btn-sm',
+          id: idPrefix === 'fc' ? 'btn-disconnect-factchat' : `${idPrefix}-btn-disconnect-session`,
+          style: 'background:#fff1f2;color:#be123c;border:1px solid #fecdd3',
+          disabled: readinessUiState.busyAction ? 'disabled' : null,
+          text: '지금 키 지우기 (연결 끊기)',
+          onclick: () => handleDisconnectNow(),
+        }),
         h('button', {
           type: 'button',
           class: 'btn-sm ghost',
@@ -672,174 +719,41 @@ export function renderFactchatConnectionCore(hooks = {}) {
             onRerender();
           },
         }),
+        h('button', {
+          type: 'button',
+          class: 'btn-sm ghost',
+          id: `${idPrefix}-btn-show-image-models`,
+          'aria-expanded': readinessUiState.showImageModelsList ? 'true' : 'false',
+          text: readinessUiState.showImageModelsList ? '이미지 모델 목록 접기' : '사용 가능한 이미지 모델 보기',
+          onclick: () => {
+            readinessUiState.showImageModelsList = !readinessUiState.showImageModelsList;
+            onRerender();
+          },
+        }),
       ]),
     ]));
   }
 
-  // 4) '연결 확인' + 보조 동작 ('이번 연결 끊기', '저장된 키 다시 불러오기', '이 PC에서 저장한 키 삭제', '키 없이 시작')
-  const handleConnectAndVerify = async (verifyImmediately = true) => {
-    const rawVal = showInputArea ? String(maskedInput.value || '').trim() : '';
-    if (showInputArea) {
-      maskedInput.value = ''; // 전송 즉시 비움 (실패 시에도 재출력 0건!)
-    }
-    const persistOs = Boolean(storeAvail && readinessUiState.storageChoice === 'os_store');
-    const isReplacing = Boolean(readinessUiState.replaceKeyMode && fc.configured);
-
-    if (showInputArea && !rawVal && !fc.configured) {
-      toast('발급받은 서울대 FactChat API 키를 입력해 주세요. 키가 없으면 [키 없이 시작]을 누르세요.', 'bad');
-      return;
-    }
-
-    readinessUiState.busyAction = 'verify';
-    onRerender();
-    try {
-      if (rawVal) {
-        await postFactchatAction('/api/factchat/connect', {
-          api_key: rawVal,
-          gateway_base: gwSelect.value,
-          persist_os_store: persistOs,
-          share_text_consent: Boolean(shareTextChk.checked),
-          replace_mode: isReplacing,
-          verify_on_replace: isReplacing && verifyImmediately,
-        });
-      }
-      if (verifyImmediately && !(isReplacing && rawVal)) {
-        const vRes = await postFactchatAction('/api/factchat/verify', {});
-        readinessUiState.actionFeedback = vRes.message_ko || '연결 확인을 마쳤습니다.';
-      } else if (isReplacing && rawVal) {
-        readinessUiState.actionFeedback = '새 키 인증을 확인하고 안전하게 교체했습니다.';
-      } else {
-        readinessUiState.actionFeedback = '로컬 서버에 키를 등록했습니다(미검증). [연결 확인]을 눌러 권한을 확인하세요.';
-      }
-      readinessUiState.replaceKeyMode = false;
-      readinessUiState.actionFeedbackKind = readinessUiState.factchat.state === 'permission_or_quota_issue' ? 'warn' : 'ok';
-      saveOrgReadiness({ factchatChoice: 'ready' });
-      toast(readinessUiState.actionFeedback, readinessUiState.actionFeedbackKind === 'warn' ? 'bad' : 'ok');
-    } catch (err) {
-      readinessUiState.actionFeedback = err.message;
-      readinessUiState.actionFeedbackKind = 'bad';
-      toast(err.message, 'bad');
-    } finally {
-      readinessUiState.busyAction = '';
-      onRerender();
-    }
-  };
-
-  const actionRow = h('div', { class: 'row', style: 'margin-top:12px;gap:8px;flex-wrap:wrap;align-items:center' });
-  actionRow.appendChild(h('button', {
-    type: 'button',
-    class: 'btn',
-    id: idPrefix === 'fc' ? 'btn-verify-factchat' : `${idPrefix}-btn-verify-factchat`,
-    disabled: readinessUiState.busyAction ? 'disabled' : null,
-    text: readinessUiState.busyAction === 'verify'
-      ? '연결 확인 중…'
-      : (readinessUiState.replaceKeyMode ? '새 키 확인 후 교체 (0 크레딧)' : '4. 연결 확인 (0 크레딧)'),
-    onclick: () => handleConnectAndVerify(true),
-  }));
-
-  if (showInputArea && !readinessUiState.replaceKeyMode) {
-    actionRow.appendChild(h('button', {
-      type: 'button',
-      class: 'btn-sm ghost',
-      id: `${idPrefix}-btn-register-only`,
-      disabled: readinessUiState.busyAction ? 'disabled' : null,
-      text: '확인 없이 키만 등록(미검증)',
-      onclick: () => handleConnectAndVerify(false),
-    }));
-  }
-
-  if (readinessUiState.replaceKeyMode) {
-    actionRow.appendChild(h('button', {
-      type: 'button',
-      class: 'btn-sm ghost',
-      id: `${idPrefix}-btn-cancel-replace`,
-      text: '교체 취소 (기존 키 유지)',
-      onclick: () => {
-        maskedInput.value = '';
-        readinessUiState.replaceKeyMode = false;
-        onRerender();
-      },
-    }));
-  }
-
-  // 5) 사용 가능한 이미지 모델 보기 (§2A-3)
-  actionRow.appendChild(h('button', {
-    type: 'button',
-    class: 'btn-sm ghost',
-    id: `${idPrefix}-btn-show-image-models`,
-    disabled: !fc.configured ? 'disabled' : null,
-    'aria-expanded': readinessUiState.showImageModelsList ? 'true' : 'false',
-    text: '5. 사용 가능한 이미지 모델 보기',
-    onclick: async () => {
-      if (fc.configured && fc.state === 'configured_unverified' && !fc.imageModels.length) {
-        await handleConnectAndVerify(true);
-      }
-      readinessUiState.showImageModelsList = !readinessUiState.showImageModelsList;
-      onRerender();
-    },
-  }));
-
-  if (!fc.configured && readinessUiState.hasSavedOsKey) {
-    actionRow.appendChild(h('button', {
-      type: 'button',
-      class: 'btn-sm ghost',
-      id: `${idPrefix}-btn-reload-saved-key`,
-      disabled: readinessUiState.busyAction ? 'disabled' : null,
-      text: `저장된 키 불러오기 (${storeName})`,
-      onclick: async () => {
-        readinessUiState.busyAction = 'reload';
-        onRerender();
-        try {
-          const res = await postFactchatAction('/api/factchat/reload-saved-key', {});
-          readinessUiState.actionFeedback = res.message_ko || '저장된 키를 불러왔습니다.';
-          toast(readinessUiState.actionFeedback);
-        } catch (err) {
-          toast(err.message, 'bad');
-        } finally {
-          readinessUiState.busyAction = '';
-          onRerender();
-        }
-      },
-    }));
-  }
-
-  if (onSkipKeyless) {
-    actionRow.appendChild(h('button', {
-      type: 'button',
-      class: 'btn-sm ghost',
-      id: `${idPrefix}-btn-skip-keyless`,
-      text: '키 없이 시작',
-      onclick: () => {
-        saveOrgReadiness({ factchatChoice: 'later' });
-        onSkipKeyless();
-      },
-    }));
-  }
-  box.appendChild(actionRow);
-
-  // 사용 가능한 이미지 모델 목록 패널 (실제 생성은 제작 3 대표 이미지에서 명시적으로 수행)
-  if (readinessUiState.showImageModelsList) {
+  // 사용 가능한 이미지 모델 목록 패널
+  if (readinessUiState.showImageModelsList && fc.configured) {
     const models = fc.imageModels || [];
     box.appendChild(h('div', { class: 'box fc-models-box', id: `${idPrefix}-image-models-panel`, style: 'margin-top:10px' }, [
-      h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;flex-wrap:wrap' }, [
-        h('b', { text: `허용된 이미지 생성 모델 (${models.length}개) · 크레딧 잔액: ${fc.creditsNote || '확인 불가'}` }),
+      h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;flex-wrap:wrap;margin:0' }, [
+        h('b', { text: `허용된 이미지 생성 모델 (${models.length}개) · 잔액: ${fc.creditsNote || '확인 불가'}` }),
         fc.recommendedModel ? h('span', { class: 'badge ok', text: `추천: ${fc.recommendedModel}` }) : null,
       ]),
       models.length > 0
         ? h('ul', { style: 'margin:8px 0 6px;padding-left:18px;font-size:12.5px' },
           models.map((m) => h('li', { text: `${m.id}${m.id === fc.recommendedModel ? ' (스튜디오 기본 추천)' : ''}` })))
-        : h('p', { class: 'f-help', style: 'margin:6px 0', text: fc.state === 'configured_unverified' ? '[4. 연결 확인]을 먼저 누르면 허용된 이미지 모델 목록을 조회합니다.' : '현재 키에 허용된 이미지 생성 모델이 조회되지 않았습니다. 스누챗 API Gateway 권한을 확인하거나 사진·활자로 제작을 진행하세요.' }),
-      h('p', { class: 'f-help', style: 'margin:4px 0 0', text: '이 화면에서는 모델을 조회만 하며 이미지를 자동 생성하지 않습니다. 실제 AI 그림 생성은 [홈페이지 제작 → 3. 대표 이미지와 디자인]에서 예상 사용량을 확인한 뒤 명시적으로 실행합니다.' }),
+        : h('p', { class: 'f-help', style: 'margin:6px 0', text: '현재 키에 허용된 이미지 생성 모델이 조회되지 않았습니다. 텍스트 문서 정리나 기본 사진·활자 표지는 그대로 사용할 수 있습니다.' }),
+      h('p', { class: 'f-help', style: 'margin:4px 0 0', text: '실제 AI 그림 생성은 [홈페이지 제작 → 3. 대표 이미지와 디자인]에서 예상 사용량을 확인한 뒤 직접 버튼을 눌렀을 때만 실행됩니다.' }),
     ]));
   }
 
-  // 피드백 / 저장 경고 / 오류 표시 (키 원문은 서버·클라이언트 모두 마스킹 보장)
-  if (fc.saveWarningKo) {
-    box.appendChild(h('div', { class: 'msg warn', style: 'margin-top:10px;margin-bottom:0', text: fc.saveWarningKo }));
-  }
+  // 상태 메시지 / 오류 안내
   if (fc.lastErrorKo) {
     box.appendChild(h('div', { class: 'msg warn', id: `${idPrefix}-error-msg`, style: 'margin-top:10px;margin-bottom:0', text: fc.lastErrorKo }));
-  } else if (readinessUiState.actionFeedback) {
+  } else if (readinessUiState.actionFeedback && !(fc.configured && !readinessUiState.replaceKeyMode && readinessUiState.actionFeedbackKind === 'ok')) {
     box.appendChild(h('div', {
       class: 'msg ' + (readinessUiState.actionFeedbackKind === 'bad' ? 'bad' : (readinessUiState.actionFeedbackKind === 'warn' ? 'warn' : 'ok-box')),
       id: `${idPrefix}-feedback-msg`,
@@ -848,103 +762,36 @@ export function renderFactchatConnectionCore(hooks = {}) {
     }));
   }
 
-  // 분리된 해제·삭제·서버 종료 제어 막대 (§2A-3: '이번 연결 끊기' vs '이 PC에서 저장한 키 삭제' vs 발급처 폐기 안내)
-  const manageRow = h('div', { class: 'fc-manage-strip', style: 'margin-top:12px;padding-top:10px;border-top:1px solid var(--line)' }, [
-    h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, [
-      fc.configured ? h('button', {
-        type: 'button',
-        class: 'btn-sm ghost',
-        id: idPrefix === 'fc' ? 'btn-disconnect-factchat' : `${idPrefix}-btn-disconnect-session`,
-        disabled: readinessUiState.busyAction ? 'disabled' : null,
-        text: '이번 연결 끊기 (저장한 키는 유지)',
-        onclick: async () => {
-          readinessUiState.busyAction = 'disconnect';
-          onRerender();
-          try {
-            await postFactchatAction('/api/factchat/disconnect', { clear_os_store: false });
-            readinessUiState.replaceKeyMode = false;
-            readinessUiState.showImageModelsList = false;
-            readinessUiState.actionFeedback = readinessUiState.hasSavedOsKey
-              ? `이번 실행의 서버 메모리·모델·진행 요청 연결만 끊었습니다(${storeName}에 저장한 키는 삭제하지 않고 그대로 유지됩니다).`
-              : '이번 실행의 서버 메모리 연결을 끊었습니다.';
-            readinessUiState.actionFeedbackKind = 'info';
-            toast(readinessUiState.actionFeedback);
-          } catch (err) {
-            toast(err.message, 'bad');
-          } finally {
-            readinessUiState.busyAction = '';
-            onRerender();
-          }
-        },
-      }) : null,
-      readinessUiState.hasSavedOsKey ? h('button', {
-        type: 'button',
-        class: 'btn-sm ghost',
-        id: `${idPrefix}-btn-delete-saved-os-key`,
-        style: 'color:#b91c1c;border-color:#fca5a5',
-        disabled: readinessUiState.busyAction ? 'disabled' : null,
-        text: '이 PC에서 저장한 키 삭제',
-        onclick: async () => {
-          readinessUiState.busyAction = 'delete_os_key';
-          onRerender();
-          try {
-            const res = await postFactchatAction('/api/factchat/delete-saved-key', { also_disconnect_memory: true });
-            readinessUiState.replaceKeyMode = false;
-            readinessUiState.showImageModelsList = false;
-            readinessUiState.actionFeedback = res.message_ko || '이 PC에 저장된 키를 삭제했습니다.';
-            readinessUiState.actionFeedbackKind = 'info';
-            toast(readinessUiState.actionFeedback);
-          } catch (err) {
-            toast(err.message, 'bad');
-          } finally {
-            readinessUiState.busyAction = '';
-            onRerender();
-          }
-        },
-      }) : null,
-      h('button', {
-        type: 'button',
-        class: 'mini ghost',
-        id: `${idPrefix}-btn-toggle-issue-steps`,
-        text: readinessUiState.showKeySteps ? '발급·폐기 안내 접기' : '스누챗 키 발급·폐기 방법',
-        onclick: () => {
-          readinessUiState.showKeySteps = !readinessUiState.showKeySteps;
-          onRerender();
-        },
-      }),
-      h('a', {
-        class: 'mini ghost',
-        href: `${HTTPS}my.snu.ac.kr/`,
-        target: '_blank',
-        rel: 'noopener noreferrer',
-        text: '서울대 포털(스누챗) 열기 ↗',
-      }),
-    ]),
-    h('p', {
-      class: 'f-help',
-      style: 'margin:6px 0 0',
-      text: '공용 PC 안내: 브라우저 탭만 닫아도 로컬 서버 프로세스가 살아 있으면 세션 메모리가 유지됩니다. 공용 PC에서는 반드시 [이번 연결 끊기]와 상단 [스튜디오 종료]를 함께 누르세요. 키 유출이 의심될 때는 스누챗 API Gateway 화면에서 키 자체를 폐기(해지)해야 합니다.',
-    }),
-  ]);
-  box.appendChild(manageRow);
-
-  if (readinessUiState.showKeySteps) {
-    box.appendChild(h('div', { class: 'readiness-steps-box', style: 'margin-top:8px' }, [
+  // 3) 접혀 있는 보조 도움말 (스누챗 키 발급 방법 및 게이트웨이 선택)
+  box.appendChild(h('details', { class: 'fc-clean-help-drawer', style: 'margin-top:12px' }, [
+    h('summary', { text: '스누챗 API 키 발급 방법 · 게이트웨이 주소 설정 (필요할 때만 펼치기)' }),
+    h('div', { class: 'fc-clean-help-body' }, [
+      h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 8px' }, [
+        h('span', { class: 'f-help', style: 'margin:0', text: '서울대 포털 로그인 → 스누챗 → 왼쪽 아래 [API Gateway]에서 전용 키를 발급받아 복사합니다.' }),
+        h('a', {
+          class: 'mini ghost',
+          href: `${HTTPS}my.snu.ac.kr/`,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          text: '서울대 포털(스누챗) 열기 ↗',
+        }),
+      ]),
+      h('label', { class: 'f-label', style: 'margin-bottom:8px' }, ['공식 FactChat 게이트웨이 주소', gwSelect]),
       h('table', { class: 'readiness-steps-table' }, [
-        h('thead', {}, [h('tr', {}, [h('th', { text: '순서' }), h('th', { text: '발급 및 안전 연결' }), h('th', { text: '확인 · 폐기 안내' })])]),
+        h('thead', {}, [h('tr', {}, [h('th', { text: '순서' }), h('th', { text: '발급 및 일회성 연결' }), h('th', { text: '보안 안내' })])]),
         h('tbody', {}, SNU_KEY_GUIDE_6_STEPS.map((row) => h('tr', {}, [
           h('td', { class: 'step-num-cell', text: String(row.step) }),
           h('td', { text: row.desc }),
           h('td', { text: row.verify }),
         ]))),
       ]),
-    ]));
-  }
+    ]),
+  ]));
 
   return box;
 }
 
-// 상단 [서울대 FactChat API 키 연결] 원클릭 모달 (§3: 어디서든 한 번에 열기)
+// 상단 [서울대 FactChat API 키 연결] 원클릭 모달 (웹·로컬 구분 없이 동일한 깔끔한 일회성 입력창)
 export function renderFactchatKeyModal(hooks = {}) {
   if (!readinessUiState.modalOpen) return null;
   const { onRerender = () => {}, toast = () => {}, onShutdownStudio = null } = hooks;
@@ -962,18 +809,18 @@ export function renderFactchatKeyModal(hooks = {}) {
     'aria-labelledby': 'factchat-modal-title',
     onclick: (ev) => { if (ev.target === ev.currentTarget) close(); },
   }, [
-    h('div', { class: 'studio-modal-card', id: 'factchat-key-modal' }, [
+    h('div', { class: 'studio-modal-card fc-clean-modal-card', id: 'factchat-key-modal' }, [
       h('div', { class: 'studio-modal-head' }, [
         h('div', {}, [
-          h('span', { class: 'starter-eyebrow', text: '직원별 PC 독립 실행 · 개인 비밀키 보호' }),
+          h('span', { class: 'starter-eyebrow', text: '웹 · 내 PC 공통 · 저장하지 않는 일회성 연결' }),
           h('h2', { id: 'factchat-modal-title', style: 'margin:2px 0 0;font-size:19px', text: '서울대 FactChat API 키 연결' }),
         ]),
-        h('div', { class: 'row', style: 'gap:6px' }, [
+        h('div', { class: 'row', style: 'gap:6px;margin:0' }, [
           readinessUiState.serverConnected && onShutdownStudio ? h('button', {
             type: 'button',
             class: 'btn-sm ghost',
             id: 'btn-modal-shutdown-studio',
-            text: '스튜디오 종료 (공용 PC)',
+            text: '로컬 서버 종료',
             onclick: () => onShutdownStudio(),
           }) : null,
           h('button', {
@@ -991,14 +838,14 @@ export function renderFactchatKeyModal(hooks = {}) {
         toast,
         onSkipKeyless: () => {
           close();
-          toast('API 키 없이 제작을 계속합니다. 샘플 사진·내 사진 업로드·활자 표지와 ZIP 저장은 모두 가능합니다.');
+          toast('API 키 없이 제작을 계속합니다. 기본 샘플 사진·내 사진 업로드·활자 표지와 ZIP 저장은 모두 무료로 가능합니다.');
         },
       }),
     ]),
   ]);
 }
 
-// 제작 1 — 업무용 계정 준비 ('먼저 홈페이지를 누가 관리할지 정해 주세요' — §4 제작 1)
+// 제작 1 — 업무용 계정 준비 ('먼저 홈페이지를 누가 관리할지 정해 주세요')
 export function renderCreationStep1AccountPrep(hooks = {}) {
   const { onRerender = () => {}, onOrgChanged = () => {}, onProceedNext = null, toast = () => {} } = hooks;
   const org = loadOrgReadiness();
@@ -1007,7 +854,6 @@ export function renderCreationStep1AccountPrep(hooks = {}) {
 
   const wrap = h('section', { class: 'create-step1-prep', id: 'create-step1-account-prep', 'aria-label': '제작 1. 업무용 계정 준비' });
 
-  // 이미 준비를 마친 복귀 사용자에게는 매번 다시 묻지 않고 짧은 요약과 바로 진행 제공 (§4 제작 1)
   const alreadyAck = isAccountPrepAcknowledged();
   if (alreadyAck && !readinessUiState.prepStepExpandedOnce) {
     wrap.appendChild(h('div', { class: 'box prep-returning-banner', id: 'prep-returning-summary' }, [
@@ -1020,7 +866,7 @@ export function renderCreationStep1AccountPrep(hooks = {}) {
             text: [
               `GitHub 기관: ${org.githubChoice === 'ready' ? (org.orgName ? `준비됨 (${org.orgName})` : '사용자 확인됨') : '나중에'}`,
               `Google 업무 계정: ${org.googleChoice === 'ready' ? '사용자 확인됨' : '나중에'}`,
-              `FactChat(선택): ${fc.configured ? `시스템 상태 — ${fcMeta.label}` : '미연결(사진·활자 가능)'}`,
+              `FactChat(일회성·선택): ${fc.configured ? `이번 작업 연결됨 (${fcMeta.label})` : '미연결(필요할 때만 입력)'}`,
             ].join(' · '),
           }),
         ]),
@@ -1060,9 +906,10 @@ export function renderCreationStep1AccountPrep(hooks = {}) {
         type: 'button',
         class: 'btn-sm' + (currentChoice === 'ready' ? '' : ' ghost'),
         id: `btn-prep-${cardKey}-ready`,
+        'data-prep-choice': 'ready',
         'aria-pressed': currentChoice === 'ready' ? 'true' : 'false',
         text: '준비했어요',
-        onclick: () => onPickChoice('ready'),
+        onclick: () => { readinessUiState.prepStepExpandedOnce = true; onPickChoice('ready'); },
       }),
       h('button', {
         type: 'button',
@@ -1079,9 +926,10 @@ export function renderCreationStep1AccountPrep(hooks = {}) {
         type: 'button',
         class: 'btn-sm' + (currentChoice === 'later' ? '' : ' ghost'),
         id: `btn-prep-${cardKey}-later`,
+        'data-prep-choice': 'later',
         'aria-pressed': currentChoice === 'later' ? 'true' : 'false',
         text: '나중에',
-        onclick: () => onPickChoice('later'),
+        onclick: () => { readinessUiState.prepStepExpandedOnce = true; onPickChoice('later'); },
       }),
     ]);
   };
@@ -1116,7 +964,7 @@ export function renderCreationStep1AccountPrep(hooks = {}) {
               : (org.githubChoice === 'later' ? '나중에 설정' : '미선택 · 시스템 직접 권한 미검증'),
           }),
         ]),
-        h('p', { class: 'f-help', style: 'margin:4px 0 8px', text: '용도: 완성한 정적 홈페이지를 무료로 인터넷에 공개하는 기관 저장소입니다. 비밀번호를 공유하지 않고 담당자별 본인 계정으로 조직(Organization)에 참여해 관리합니다(이 단계에서 행사 저장소를 미리 만들 필요는 없습니다).' }),
+        h('p', { class: 'f-help', style: 'margin:4px 0 8px', text: '용도: 완성한 정적 홈페이지를 무료로 인터넷에 공개하는 기관 저장소입니다. 비밀번호를 공유하지 않고 담당자별 본인 계정으로 조직(Organization)에 참여해 관리합니다.' }),
       ]),
       makeChoiceTriplet('github', org.githubChoice, (c) => {
         saveOrgReadiness({ githubChoice: c });
@@ -1136,8 +984,8 @@ export function renderCreationStep1AccountPrep(hooks = {}) {
     readinessUiState.prepHowtoOpen.github ? h('div', { class: 'prep-howto-drawer', style: 'margin-top:10px' }, [
       h('ul', { class: 'readiness-notes-list' }, [
         h('li', { text: '1) 담당자 본인의 업무 이메일로 GitHub에 로그인합니다(공용 아이디·비밀번호 공유 금지).' }),
-        h('li', { text: '2) [내 조직 확인]에서 소속 학회·학과 Organization이 보이는지, 새 저장소 생성(Repository creation) 권한이 있는지 확인합니다.' }),
-        h('li', { text: '3) 조직이 없다면 부서 관리자에게 생성 또는 초대를 요청하세요. 실제 행사 저장소 생성은 제작 완료 후 [홈페이지 운영]에서 안내합니다.' }),
+        h('li', { text: '2) [내 조직 확인]에서 소속 학회·학과 Organization이 보이는지, 새 저장소 생성 권한이 있는지 확인합니다.' }),
+        h('li', { text: '3) 실제 행사 저장소 생성은 제작 완료 후 [홈페이지 운영]에서 안내합니다.' }),
       ]),
     ]) : null,
   ]);
@@ -1185,24 +1033,24 @@ export function renderCreationStep1AccountPrep(hooks = {}) {
   ]);
   wrap.appendChild(ggCard);
 
-  // 카드 3: 선택 사항인 FactChat
+  // 카드 3: 선택 사항인 FactChat (일회성 입력)
   const sysVerifiedFc = ['auth_verified', 'image_supported', 'generation_succeeded'].includes(fc.state);
   const fcCard = h('article', { class: 'box prep-account-card', id: 'prep-card-factchat' }, [
     h('div', { class: 'row', style: 'justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap' }, [
       h('div', { style: 'flex:1;min-width:210px' }, [
         h('div', { class: 'row', style: 'gap:6px;align-items:center;flex-wrap:wrap' }, [
-          h('b', { style: 'font-size:15px', text: '3. 서울대 FactChat API 키 (선택 사항 · AI 그림 생성용)' }),
+          h('b', { style: 'font-size:15px', text: '3. 서울대 FactChat API 키 (선택 사항 · 이번 작업만 연결)' }),
           h('span', {
             class: 'badge ' + (sysVerifiedFc ? 'ok' : 'warn'),
             id: 'prep-badge-factchat-system',
-            text: `시스템 확인: ${readinessUiState.serverConnected ? fcMeta.label : '정적 웹(미연결)'}`,
+            text: `현재 상태: ${fcMeta.label}`,
           }),
           org.factchatChoice ? h('span', {
             class: 'badge',
             text: org.factchatChoice === 'later' ? '사진·활자로 먼저 진행' : '사용자 체크됨',
           }) : null,
         ]),
-        h('p', { class: 'f-help', style: 'margin:4px 0 8px', text: '용도: 행사 주제에 맞는 AI 표지 그림을 만들 때 본인 크레딧으로 호출합니다. 샘플 사진 8장·내 사진·활자 중심 디자인으로 만들 분은 키 없이 바로 다음 단계로 가셔도 됩니다.' }),
+        h('p', { class: 'f-help', style: 'margin:4px 0 8px', text: '용도: AI 표지 그림 생성이나 문서 정리가 필요할 때만 이번 작업용으로 붙여넣어 쓰고, 창을 닫으면 흔적 없이 사라집니다. 샘플 사진 8장·내 사진·활자 디자인은 키 없이 바로 진행됩니다.' }),
       ]),
       makeChoiceTriplet('factchat', org.factchatChoice || (sysVerifiedFc ? 'ready' : ''), (c) => {
         saveOrgReadiness({ factchatChoice: c });
@@ -1217,7 +1065,7 @@ export function renderCreationStep1AccountPrep(hooks = {}) {
         type: 'button',
         class: 'btn-sm',
         id: 'btn-prep-open-factchat-connect',
-        text: fc.configured ? 'FactChat 연결 상태 · 모델 확인' : '서울대 FactChat API 키 연결 열기',
+        text: fc.configured ? '이번 작업 연결 상태 · 키 지우기' : '이번 작업용 API 키 입력칸 열기',
         onclick: () => {
           readinessUiState.prepHowtoOpen.factchat = !readinessUiState.prepHowtoOpen.factchat;
           onRerender();
@@ -1239,12 +1087,11 @@ export function renderCreationStep1AccountPrep(hooks = {}) {
   ]);
   wrap.appendChild(fcCard);
 
-  // 단계별 도움말 ('무엇을 하나요 / 성공하면 어떻게 보이나요 / 안 될 때' — §3)
   wrap.appendChild(h('details', { class: 'step-structured-help', style: 'margin-top:10px' }, [
     h('summary', { text: '도움말 · 무엇을 하나요 / 성공하면 어떻게 보이나요 / 안 될 때' }),
     h('div', { class: 'step-structured-help-body' }, [
       h('p', {}, [h('b', { text: '무엇을 하나요: ' }), '행사 홈페이지를 개인 계정이 아닌 학회·부서 공간으로 관리할 담당 계정 준비 여부를 정합니다.']),
-      h('p', {}, [h('b', { text: '성공하면 어떻게 보이나요: ' }), '각 항목이 ‘사용자 준비 체크됨’ 또는 ‘나중에 설정’으로 기록되며, FactChat을 연결한 경우 ‘인증 확인 / 이미지 권한 확인’ 배지가 구분되어 나타납니다.']),
+      h('p', {}, [h('b', { text: '성공하면 어떻게 보이나요: ' }), '각 항목이 ‘사용자 준비 체크됨’ 또는 ‘나중에 설정’으로 기록되며, FactChat을 연결한 경우 이번 작업 동안만 연결 배지가 켜집니다.']),
       h('p', {}, [h('b', { text: '안 될 때: ' }), '지금 당장 계정이 없어도 모두 [나중에]를 누르고 다음 단계로 이동해 홈페이지 시안과 게시용 ZIP까지 완성할 수 있습니다.']),
     ]),
   ]));
@@ -1257,7 +1104,6 @@ export function renderReadinessPanel(hooks = {}) {
   const { onRerender = () => {}, toast = () => {} } = hooks;
   const fc = readinessUiState.factchat;
   const meta = FACTCHAT_STATUS_META[fc.state] || FACTCHAT_STATUS_META.disconnected;
-  const isLocal = Boolean(readinessUiState.serverConnected);
 
   const outer = h('section', {
     class: 'compact-factchat-first-bar',
@@ -1272,17 +1118,17 @@ export function renderReadinessPanel(hooks = {}) {
         h('span', {
           class: 'badge ' + meta.badgeClass,
           id: 'factchat-compact-badge',
-          text: isLocal ? `${meta.label}${readinessUiState.hasSavedOsKey ? ` · ${readinessUiState.secretStoreLabelKo} 저장됨` : ''}` : '정적 웹 · 로컬 실행 필요',
+          text: `${meta.label} · 저장 안 함`,
         }),
       ]),
-      h('div', { class: 'fc-compact-sub', text: 'AI 그림을 만들 때 본인 키로 연결합니다. 사진이나 활자로 시작하면 키가 없어도 됩니다.' }),
+      h('div', { class: 'fc-compact-sub', text: '웹·로컬 구분 없이 이번 작업 동안만 메모리에 연결하고 창을 닫으면 사라집니다.' }),
     ]),
     h('div', { class: 'fc-compact-ctrl-col' }, [
       h('button', {
         type: 'button',
         class: 'btn-sm',
         id: 'btn-open-factchat-modal-inline',
-        text: fc.configured ? '연결 상태 · 키 관리' : 'API 키 연결 열기',
+        text: fc.configured ? '연결 상태 · 키 지우기' : '이번 작업용 API 키 입력',
         onclick: () => {
           readinessUiState.modalOpen = true;
           onRerender();

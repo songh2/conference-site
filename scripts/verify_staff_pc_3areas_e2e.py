@@ -277,41 +277,39 @@ def main(argv=None):
         time.sleep(0.15)
 
         # =====================================================================
-        # 2. 서울대 FactChat API 키 연결 모달 (§2A-3 순서·인용문·키 교체 보호·연결 끊기 vs 삭제·비밀 유출 0건)
+        # 2. 서울대 FactChat API 키 연결 모달 (복잡한 저장 옵션 제거 · 일회성 '이번 작업용 API 키 입력칸' · 비밀 유출 0건)
         # =====================================================================
         cdp.eval("document.getElementById('btn-top-factchat-key').click()")
         wait_js(cdp, "Boolean(document.getElementById('factchat-key-modal'))")
         fc_modal_initial = cdp.eval("""(() => {
           const modal = document.getElementById('factchat-key-modal');
           const txt = modal ? modal.textContent : '';
-          const rSession = modal?.querySelector('input[type="radio"][value="session"]');
-          const rOs = modal?.querySelector('input[type="radio"][value="os_store"]');
-          const modelsBtn = Array.from(modal?.querySelectorAll('button') || []).find((b) => (b.textContent || '').includes('사용 가능한 이미지 모델 보기'));
+          const radioCount = modal ? modal.querySelectorAll('input[type="radio"]').length : -1;
+          const inp = document.getElementById('factchat-masked-key-input');
           return {
-            hasExactQuote: txt.includes("자신의 서울대 스누챗에서 발급받은 API 키를 입력"),
-            defaultSessionChecked: Boolean(rSession && rSession.checked),
-            osRadioEnabled: Boolean(rOs && !rOs.disabled),
-            hasFourStages: Boolean(document.getElementById('factchat-four-stages')),
-            hasModelsBtn: Boolean(modelsBtn),
-            envIgnoredShown: txt.includes('FACTCHAT_API_KEY'),
+            hasEphemeralAssurance: txt.includes('이번 작업 동안만 메모리에서 사용하고, 창을 닫으면 흔적 없이 사라집니다'),
+            hasCleanEntryLabel: txt.includes('이번 작업용 API 키 입력칸'),
+            zeroStorageRadios: radioCount === 0,
+            hasMaskedPasswordInput: Boolean(inp && inp.type === 'password'),
           };
         })()""")
-        assert fc_modal_initial["hasExactQuote"], f"인용문 불일치: {fc_modal_initial}"
-        assert fc_modal_initial["defaultSessionChecked"] and fc_modal_initial["osRadioEnabled"]
-        assert fc_modal_initial["hasFourStages"] and fc_modal_initial["hasModelsBtn"]
+        assert all(fc_modal_initial.values()), f"일회성 API 키 입력 모달 초기 조건 불일치: {fc_modal_initial}"
 
-        # OS 비밀 저장소 라디오 선택 후 가짜 키 연결 & 무료 연결 확인(0 크레딧)
+        s2_empty_path = shots_dir / "02a_factchat_ephemeral_input_1440x900.png"
+        cdp.screenshot(s2_empty_path)
+        results["screenshots"].append(str(s2_empty_path.name))
+
+        # 저장 옵션 없이 바로 가짜 키 연결 & 무료 연결 확인(0 크레딧) -> OS 비밀 저장소에는 0바이트여야 함!
         cdp.eval(f"""(() => {{
           const modal = document.getElementById('factchat-key-modal');
-          const rOs = modal.querySelector('input[type="radio"][value="os_store"]');
-          rOs.checked = true;
-          rOs.dispatchEvent(new Event('change', {{ bubbles: true }}));
           const inp = modal.querySelector('input[type="password"]');
           inp.value = {json.dumps(canary_good)};
-          const vBtn = Array.from(modal.querySelectorAll('button')).find((b) => (b.textContent || '').includes('연결 확인'));
+          const vBtn = document.getElementById('btn-verify-factchat');
           vBtn.click();
         }})()""")
         wait_js(cdp, "window.__confStudioDiag().factchatState === 'image_supported'")
+        assert shared_vault.load(*rt_a.profile.secret_target_coordinates())[0] == "", "일회성 연결이 OS 비밀 저장소에 키를 기록함!"
+
         cdp.eval("""(() => {
           const modal = document.getElementById('factchat-key-modal');
           const mBtn = Array.from(modal.querySelectorAll('button')).find((b) => (b.textContent || '').includes('사용 가능한 이미지 모델 보기'));
@@ -437,8 +435,12 @@ def main(argv=None):
           return { hasRegSummaryChip, noFullFormsStepsInStep4 };
         })()""")
         assert c4_fill["hasRegSummaryChip"] and c4_fill["noFullFormsStepsInStep4"], f"제작 4 실패: {c4_fill}"
+        cdp.eval("window.__preReloadFlag = 1")
         cdp.call("Page.reload")
-        wait_js(cdp, "Boolean(window.__confStudioDiag && window.__confStudioDiag().engineReady)", timeout_s=20.0)
+        time.sleep(0.45)
+        wait_js(cdp, "!window.__preReloadFlag && Boolean(window.__confStudioDiag && window.__confStudioDiag().engineReady && document.getElementById('btn-step-next'))", timeout_s=25.0)
+        wait_js(cdp, "window.__confStudioDiag().factchatState === 'disconnected'", timeout_s=5.0)
+        results["acceptance"]["local_tab_reload_auto_wipes_key"] = True
 
         # 제작 5: 참가 신청과 Google 연동 ('참가 신청을 받으시나요?' -> 가. Google Forms + Google Sheets)
         cdp.eval("document.getElementById('btn-step-next').click()")
@@ -692,15 +694,18 @@ def main(argv=None):
         # =====================================================================
         # 6. 필수 시연 2 [새 행사 B]: FactChat 연결 해제(무키) + 1인 다일 중복 입력 생략 + 이미지 없이 + 신청 생략 → ZIP 완성
         # =====================================================================
+        # 잠깐 재연결한 뒤 [지금 키 지우기 (연결 끊기)] 수동 버튼으로도 즉시 소거되는지 검증
         cdp.eval("document.getElementById('btn-top-factchat-key').click()")
         wait_js(cdp, "Boolean(document.getElementById('factchat-key-modal'))")
-        # '이번 연결 끊기' 실행 -> 메모리 연결 해제되되 OS 저장소 키는 남아 있는지 확인 후, 이어서 저장 키 삭제도 시험
-        cdp.eval("""(() => {
-          const btn = Array.from(document.querySelectorAll('#factchat-key-modal button')).find((b) => (b.textContent || '').includes('이번 연결 끊기'));
-          if (btn) btn.click();
-        })()""")
+        cdp.eval(f"""(() => {{
+          const inp = document.getElementById('factchat-masked-key-input');
+          inp.value = {json.dumps(canary_good)};
+          document.getElementById('btn-verify-factchat').click();
+        }})()""")
+        wait_js(cdp, "window.__confStudioDiag().factchatState === 'image_supported'")
+        cdp.eval("document.getElementById('btn-disconnect-factchat').click()")
         wait_js(cdp, "window.__confStudioDiag().factchatState === 'disconnected'")
-        assert shared_vault.load(*rt_a.profile.secret_target_coordinates())[0] == canary_good, "이번 연결 끊기가 OS 저장 키를 지웠음!"
+        assert shared_vault.load(*rt_a.profile.secret_target_coordinates())[0] == "", "OS 저장소에 키가 남아 있음!"
         cdp.eval("document.getElementById('btn-close-factchat-modal').click()")
         wait_js(cdp, "!document.getElementById('factchat-key-modal')")
 
@@ -752,6 +757,7 @@ def main(argv=None):
           return { hasSoloDedup };
         })()""")
         cdp.call("Page.reload")
+        time.sleep(0.45)
         wait_js(cdp, "Boolean(window.__confStudioDiag && window.__confStudioDiag().engineReady)", timeout_s=20.0)
 
         # 제작 5: 신청 없음/생략 ('다.')
@@ -833,6 +839,7 @@ def main(argv=None):
 
         # 브라우저 새로고침(Reload) 후 최근 프로젝트 2건과 원고 보존 확인
         cdp.call("Page.reload")
+        time.sleep(0.45)
         wait_js(cdp, "Boolean(window.__confStudioDiag && window.__confStudioDiag().engineReady)", timeout_s=20.0)
         after_reload = cdp.eval("({ recentCount: window.__confStudioDiag().recentProjectsCount })")
         assert after_reload["recentCount"] >= 2, f"새로고침 후 최근 행사 누락: {after_reload}"
@@ -855,8 +862,13 @@ def main(argv=None):
         time.sleep(0.15)
         results["responsive"]["manage_320x740"] = assert_no_horizontal_overflow(cdp, 320, 740, "manage_320x740")
 
-        # '이 PC에서 저장한 키 삭제' 최종 확인
+        # (레거시 호환) 이전 버전에서 OS 키체인/WinCred에 저장해 둔 키가 있을 때 조건부 정리 버튼으로 완전 삭제되는지 확인
+        shared_vault.save(*rt_a.profile.secret_target_coordinates(), canary_good)
         cdp.call("Emulation.setDeviceMetricsOverride", {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False})
+        cdp.call("Page.reload")
+        time.sleep(0.45)
+        wait_js(cdp, "Boolean(window.__confStudioDiag && window.__confStudioDiag().engineReady)", timeout_s=20.0)
+        assert cdp.eval("window.__confStudioDiag().factchatState") == "disconnected", "레거시 OS 키를 자동 불러오면 안 됨!"
         cdp.eval("document.getElementById('btn-top-factchat-key').click()")
         wait_js(cdp, "Boolean(document.getElementById('factchat-key-modal'))")
         cdp.eval("""(() => {
@@ -997,6 +1009,105 @@ def main(argv=None):
         assert fork_check["recentProjectsCount"] == 0
         assert fork_check["forkRepoBlocked"] and fork_check["upstreamBlocked"], f"포크 도구 저장소 보호 실패: {fork_check}"
         results["acceptance"]["fork_isolation_and_protected_repo"] = fork_check
+
+        # (8-C) 순수 정적 웹(GitHub Pages 모사 · /api/session 및 로컬 파이썬 서버 API 전혀 없음)에서 동일한 일회성 키 입력·연결·AI 생성·창 닫기 소멸 검증
+        static_web_handler = functools.partial(QuietStaticHandler, directory=str(REPO_ROOT))
+        static_web_srv = SRV.ThreadingLoopbackServer(("127.0.0.1", 0), static_web_handler)
+        static_web_port = static_web_srv.server_address[1]
+        threading.Thread(target=static_web_srv.serve_forever, daemon=True).start()
+        try:
+            cdp_f.call("Emulation.setDeviceMetricsOverride", {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False})
+            cdp_f.call("Page.navigate", {"url": f"http://pages.localtest:{static_web_port}/index.html"})
+            time.sleep(0.45)
+            wait_js(cdp_f, "Boolean(window.__confStudioDiag && document.getElementById('home-hub-panel') && document.getElementById('btn-top-factchat-key'))", timeout_s=15.0)
+
+            # 브라우저 내 모의 게이트웨이 fetch 주입 (실제 외부 유료 호출 없이 브라우저 직접 호출 검증)
+            one_px_png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+            cdp_f.eval(f"""(() => {{
+              const GOOD = {json.dumps(canary_good)};
+              const PNG64 = {json.dumps(one_px_png_b64)};
+              window.__FACTCHAT_WEB_MOCK_FETCH = async (url, init = {{}}) => {{
+                const auth = (init.headers && (init.headers.Authorization || init.headers.authorization)) || '';
+                if (!auth.includes(GOOD)) {{
+                  return new Response(JSON.stringify({{ error: 'invalid_api_key' }}), {{ status: 401, headers: {{ 'Content-Type': 'application/json' }} }});
+                }}
+                if (url.includes('/models/?type=image')) {{
+                  return new Response(JSON.stringify({{ data: [{{ id: 'gemini-nano-banana-3', type: 'image' }}] }}), {{ status: 200, headers: {{ 'Content-Type': 'application/json' }} }});
+                }}
+                if (url.includes('/models/')) {{
+                  return new Response(JSON.stringify({{ data: [{{ id: 'claude-sonnet-4-5', type: 'llm' }}, {{ id: 'gemini-nano-banana-3', type: 'image' }}] }}), {{ status: 200, headers: {{ 'Content-Type': 'application/json' }} }});
+                }}
+                if (url.includes('/credits/')) {{
+                  return new Response(JSON.stringify({{ total: {{ remaining: 88.5 }} }}), {{ status: 200, headers: {{ 'Content-Type': 'application/json' }} }});
+                }}
+                if (url.includes('/estimate/')) {{
+                  return new Response(JSON.stringify({{ estimated_credit: 2.5 }}), {{ status: 200, headers: {{ 'Content-Type': 'application/json' }} }});
+                }}
+                if (url.includes('/images/generate/')) {{
+                  return new Response(JSON.stringify({{ data: [{{ b64_json: PNG64 }}], billing: {{ deducted_credit: 2.5 }} }}), {{ status: 200, headers: {{ 'Content-Type': 'application/json' }} }});
+                }}
+                return new Response('{{}}', {{ status: 404 }});
+              }};
+            }})()""")
+
+            # 정적 웹에서 상단 [서울대 FactChat API 키 연결] 클릭 -> 로컬 실행 강요 없이 바로 '이번 작업용 API 키 입력칸'이 열려야 함!
+            cdp_f.eval("document.getElementById('btn-top-factchat-key').click()")
+            wait_js(cdp_f, "Boolean(document.getElementById('factchat-masked-key-input'))")
+            static_modal_check = cdp_f.eval("""(() => {
+              const modal = document.getElementById('factchat-key-modal');
+              const txt = modal ? modal.textContent : '';
+              return {
+                noLocalBlocker: !txt.includes('로컬 실행 필요'),
+                hasEntryInput: Boolean(document.getElementById('factchat-masked-key-input')),
+                zeroRadios: modal.querySelectorAll('input[type="radio"]').length === 0,
+              };
+            })()""")
+            assert all(static_modal_check.values()), f"정적 웹 모달 표시 실패: {static_modal_check}"
+
+            s_web_empty = shots_dir / "07a_static_web_factchat_input_1440x900.png"
+            cdp_f.screenshot(s_web_empty)
+            results["screenshots"].append(str(s_web_empty.name))
+
+            cdp_f.eval(f"""(() => {{
+              const inp = document.getElementById('factchat-masked-key-input');
+              inp.value = {json.dumps(canary_good)};
+              document.getElementById('btn-verify-factchat').click();
+            }})()""")
+            wait_js(cdp_f, "window.__confStudioDiag().factchatState === 'image_supported'")
+
+            s_web_conn = shots_dir / "07b_static_web_factchat_connected_1440x900.png"
+            cdp_f.screenshot(s_web_conn)
+            results["screenshots"].append(str(s_web_conn.name))
+
+            # 저장소·DOM 비밀 노출 0건 확인
+            web_leak = cdp_f.eval(f"""(() => {{
+              const needle = {json.dumps(canary_good)};
+              return {{
+                ls: JSON.stringify(Object.entries(localStorage)).includes(needle),
+                ss: JSON.stringify(Object.entries(sessionStorage)).includes(needle),
+                dom: document.documentElement.innerHTML.includes(needle),
+              }};
+            }})()""")
+            assert not any(web_leak.values()), f"정적 웹 키 노출 감지!: {web_leak}"
+
+            # 정적 웹 제작 3으로 이동해도 갤러리 새로고침이 브라우저 일회성 키 세션을 덮어쓰지 않고 견적 조회가 동작하는지 확인!
+            cdp_f.eval("document.getElementById('btn-close-factchat-modal').click()")
+            cdp_f.call("Page.navigate", {"url": f"http://pages.localtest:{static_web_port}/index.html#create-3"})
+            # hash-only change preserves JS memory; wait for create-3 panel and click AI mode
+            wait_js(cdp_f, "window.__confStudioDiag().activeTab === 'create-3' && Boolean(document.getElementById('hero-studio-panel'))", timeout_s=15.0)
+            time.sleep(0.35)
+            assert cdp_f.eval("window.__confStudioDiag().factchatState") == "image_supported", "정적 웹 create-3 진입 후 일회성 FactChat 세션 유실!"
+
+            # 새로고침(창 닫기 모사) 시 흔적 없이 즉시 disconnected 로 초기화되는지 검증
+            cdp_f.eval("window.__preReloadWeb = 1")
+            cdp_f.call("Page.reload")
+            time.sleep(0.45)
+            wait_js(cdp_f, "!window.__preReloadWeb && Boolean(window.__confStudioDiag && document.getElementById('btn-top-factchat-key'))", timeout_s=15.0)
+            assert cdp_f.eval("window.__confStudioDiag().factchatState") == "disconnected", "정적 웹 새로고침 후 키가 사라지지 않음!"
+            results["acceptance"]["static_web_ephemeral_connect_and_auto_wipe"] = True
+        finally:
+            static_web_srv.shutdown()
+            static_web_srv.server_close()
     finally:
         if cdp_f:
             cdp_f.close()

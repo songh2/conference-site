@@ -6,6 +6,13 @@
 // 주의: 텍스트 요청에는 /v1/gateway/estimate/ 를 절대 호출하지 않는다(팩트챗 공식 문서상 이미지 생성 전용).
 import { writeTemp, call } from './engine.js';
 import { scopedLsKey } from './storage_ns.js';
+import {
+  getEphemeralFactchatGatewayBase,
+  getEphemeralFactchatKeyForRequest,
+  getEphemeralRecommendedTextModel,
+  hasEphemeralFactchatKey,
+  registerEphemeralWipeListener,
+} from './factchat_ephemeral.js';
 
 const HTTPS = 'https' + '://';
 
@@ -16,7 +23,7 @@ export const PROVIDERS = {
     base: `${HTTPS}api.baze.co/v1/gateway`,
     model: '',
     slash: true,
-    keyHelp: '서울대 팩트챗 API Gateway 에서 만든 전용 키입니다. 브라우저에 저장되지 않으며, 이미지 생성과 안전한 연결은 상단 [준비 사항 → 안전하게 연결]에서 로컬 서버로 연결하세요.',
+    keyHelp: '상단 [서울대 FactChat API 키 연결]에서 입력한 이번 작업용 키가 있으면 별도 재입력 없이 바로 연동됩니다(어디에도 저장되지 않으며 창을 닫으면 사라짐).',
     modelHelp: '"모델 목록 불러오기"를 눌러 현재 계정에 허용된 텍스트 모델을 고르거나 모델 ID를 직접 입력하세요(claude-… 계열은 포스터 이미지도 읽음).',
     revokeText: '로컬 연결을 해제하거나 브라우저 메모리를 비워도 발급된 키 자체는 살아 있습니다. 키 유출이 의심되거나 작업이 끝났다면 서울대 스누챗·팩트챗 웹 화면 → 왼쪽 아래 [API Gateway] → 해당 키 옆 메뉴에서 영구 폐기(해지)하세요.',
   },
@@ -47,6 +54,20 @@ const KKEY = 'conf-builder:aikey';
 const KKEY_OWNER = 'conf-builder:aikey-provider';
 export const LEDGER_KEY = 'conf-builder:ai-ledger';
 const memoryKeysByProvider = { factchat: '', openai: '', custom: '' };
+registerEphemeralWipeListener(() => { memoryKeysByProvider.factchat = ''; });
+
+function resolveEffectiveAiSettings(s) {
+  if (!s || s.provider !== 'factchat') return s;
+  const ephKey = getEphemeralFactchatKeyForRequest();
+  const effKey = s.key || ephKey || '';
+  const effBase = (!s.key && ephKey) ? (getEphemeralFactchatGatewayBase() || s.base) : s.base;
+  const effModel = (s.model && s.model.trim()) ? s.model : (getEphemeralRecommendedTextModel() || '');
+  return { ...s, key: effKey, base: effBase, model: effModel };
+}
+
+export function hasConnectedEphemeralFactchat() {
+  return Boolean(memoryKeysByProvider.factchat || hasEphemeralFactchatKey());
+}
 export const OFFICIAL_HOSTS = ['api.baze.co', 'factchat-cloud.mindlogic.ai', 'api.openai.com'];
 const OLD_FACTCHAT_BASE = `${HTTPS}factchat-cloud.mindlogic.ai/v1/gateway`;
 
@@ -435,8 +456,9 @@ async function fetchJson(url, opts, timeoutMs) {
   return body;
 }
 
-export async function listModels(s) {
-  if (!s.key) throw new Error('API 키를 먼저 넣어 주세요.');
+export async function listModels(rawS) {
+  const s = resolveEffectiveAiSettings(rawS);
+  if (!s.key) throw new Error('상단 [서울대 FactChat API 키 연결] 또는 아래 API 키 입력칸에 이번 작업용 키를 먼저 넣어 주세요.');
   const st = baseStatus(s.base); if (!st.ok) throw new Error(st.reason);
   const body = await fetchJson(endpoint(s, '/models'), { headers: { Authorization: 'Bearer ' + s.key } }, 30000);
   const arr = Array.isArray(body) ? body : (body.data || body.models || []);
@@ -518,8 +540,9 @@ function userText(parts, extra) {
   return lines.join('\n');
 }
 
-export async function extract(s, system, rawParts, extra) {
-  if (!s.key) throw new Error('API 키를 넣어 주세요.');
+export async function extract(rawS, system, rawParts, extra) {
+  const s = resolveEffectiveAiSettings(rawS);
+  if (!s.key) throw new Error('상단 [서울대 FactChat API 키 연결] 또는 API 키 칸에 이번 작업용 키를 넣어 주세요.');
   if (!s.model || !s.model.trim()) throw new Error('먼저 "모델 목록 불러오기"를 눌러 모델을 고르거나 허용된 모델 ID를 입력해 주세요.');
   const st = baseStatus(s.base); if (!st.ok) throw new Error(st.reason);
 
@@ -569,9 +592,10 @@ export async function extract(s, system, rawParts, extra) {
   return { text: out, usage: res.usage || null, billing: res.billing || null, redaction, dropped, format: fmt };
 }
 
-export async function chat(s, system, messages, opts) {
+export async function chat(rawS, system, messages, opts) {
+  const s = resolveEffectiveAiSettings(rawS);
   const o = opts || {};
-  if (!s.key) throw new Error('API 키를 넣어 주세요 ("시작하기" 탭의 AI 칸 또는 상단 준비 사항).');
+  if (!s.key) throw new Error('상단 [서울대 FactChat API 키 연결]에서 이번 작업용 API 키를 먼저 연결해 주세요.');
   if (!s.model || !s.model.trim()) throw new Error('모델 이름을 먼저 선택하거나 입력해 주세요 ("시작하기" 탭의 AI 칸).');
   const st = baseStatus(s.base); if (!st.ok) throw new Error(st.reason);
 

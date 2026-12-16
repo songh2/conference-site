@@ -659,7 +659,7 @@ def selftest_work_order_v2():
             esm_dir = tmp / "web_esm"
             esm_dir.mkdir(exist_ok=True)
             (esm_dir / "package.json").write_text('{"type":"module"}', encoding="utf-8")
-            for _jf in ("ai.js", "engine.js", "storage_ns.js"):
+            for _jf in ("ai.js", "engine.js", "storage_ns.js", "factchat_ephemeral.js"):
                 (esm_dir / _jf).write_text((ROOT / "web" / _jf).read_text(encoding="utf-8"), encoding="utf-8")
             js_test = esm_dir / "test_ai_p06.mjs"
             ai_url = (esm_dir / "ai.js").resolve().as_uri()
@@ -2925,7 +2925,7 @@ def selftest_factchat_github_integration():
             esm_dir.mkdir(parents=True, exist_ok=True)
             (esm_dir / "package.json").write_text('{"type": "module"}\n', encoding="utf-8")
             shutil.copytree(ROOT / "web", esm_dir / "web")
-            for js_rel in ("web/readiness_panel.js", "web/github_ops.js", "web/hero_studio.js", "web/ai.js", "web/main.js", "web/guide.js", "web/fields.js", "web/field_guides.js"):
+            for js_rel in ("web/factchat_ephemeral.js", "web/readiness_panel.js", "web/github_ops.js", "web/hero_studio.js", "web/ai.js", "web/main.js", "web/guide.js", "web/fields.js", "web/field_guides.js"):
                 rc = subprocess.run([node_bin, "--check", str(esm_dir / js_rel)], capture_output=True, text=True)
                 if rc.returncode != 0:
                     node_gh_ok = False

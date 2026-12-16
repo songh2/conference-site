@@ -241,6 +241,7 @@ class StudioRuntimeState:
             mock_png_builder=_make_editorial_mock_png,
             secret_store=self.secret_store,
             allow_env_api_key=allow_env_api_key,
+            auto_load_saved_key=False,
         )
 
         # 비공개 프로필 폴더(0600)에 현재 실행 인스턴스 정보 기록 (동일 작업본 재사용 및 수동 복구용 · API 키 미포함)

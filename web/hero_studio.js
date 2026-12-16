@@ -4,7 +4,15 @@
 import { h } from './form.js';
 import * as E from './engine.js';
 import * as GS from './gallery_store.js';
-import { applyServerFactchatSnapshot, FACTCHAT_STATUS_META, readinessUiState } from './readiness_panel.js';
+import { applyServerFactchatSnapshot, FACTCHAT_STATUS_META, readinessUiState, syncEphemeralToReadinessState } from './readiness_panel.js';
+import {
+  cancelEphemeralFactchatRequest,
+  estimateEphemeralFactchatImage,
+  generateEphemeralFactchatImage,
+  getEphemeralFactchatSnapshot,
+  hasEphemeralFactchatKey,
+  unlockEphemeralFactchatSettlement,
+} from './factchat_ephemeral.js';
 
 const PHOTO_COMPOSITIONS = [
   ['band-architecture', '사진 중심 (수평 사진 띠)', '넓은 가로 사진과 분리된 제목, 바로 아래 일시·장소'],
@@ -139,6 +147,8 @@ export async function refreshGalleryRuntimeState() {
     if (recM && !heroUiState.factchatModel) heroUiState.factchatModel = recM;
   } else if (!srv || !srv.connected) {
     applyServerFactchatSnapshot(null);
+    const recM = readinessUiState.factchat.recommendedModel;
+    if (recM && !heroUiState.factchatModel) heroUiState.factchatModel = recM;
   }
   heroUiState.galleryLoadedOnce = true;
 }
@@ -1260,10 +1270,12 @@ export function renderHeroMediaSelectorPanel(hooks) {
       if (activeFcModel && heroUiState.factchatModel !== activeFcModel && fc.imageModels.some((m) => m.id === activeFcModel)) {
         heroUiState.factchatModel = activeFcModel;
       }
-      const perCap = (srv.factchat && srv.factchat.per_call_credit_limit) || 25;
-      const sesCap = (srv.factchat && srv.factchat.session_credit_limit) || 120;
-      const spentCr = (srv.factchat && srv.factchat.spent_credits) || 0;
-      const pendingLock = srv.factchat && srv.factchat.pending_settlement;
+      const ephSnap = !srv.connected ? getEphemeralFactchatSnapshot() : null;
+      const hasAnyFcConn = Boolean(srv.connected ? fc.configured : hasEphemeralFactchatKey());
+      const perCap = (srv.factchat && srv.factchat.per_call_credit_limit) || (ephSnap && ephSnap.perCallCreditLimit) || 25;
+      const sesCap = (srv.factchat && srv.factchat.session_credit_limit) || (ephSnap && ephSnap.sessionCreditLimit) || 120;
+      const spentCr = (srv.factchat && srv.factchat.spent_credits) || (ephSnap && ephSnap.spentCredits) || 0;
+      const pendingLock = (srv.factchat && srv.factchat.pending_settlement) || (ephSnap && ephSnap.pendingSettlement);
 
       root.appendChild(h('div', { class: 'hero-ai-Connection', id: 'factchat-hero-connection-box' }, [
         h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px' }, [
@@ -1271,25 +1283,22 @@ export function renderHeroMediaSelectorPanel(hooks) {
             text: `서울대 FactChat · 이미지 1장 기본 · 비용 단위: 크레딧(cr) · 잔액: ${fc.creditsNote || '확인 불가'} · 안전 상한: 1회 ${perCap} cr / 세션 ${spentCr}/${sesCap} cr`,
           }),
           h('span', {
-            class: 'badge ' + (srv.connected ? fcMeta.badgeClass : 'warn'),
+            class: 'badge ' + fcMeta.badgeClass,
             id: 'hero-factchat-state-badge',
-            text: srv.connected ? `FactChat: ${fcMeta.label}` : '정적 페이지 (직접 생성 미연결)',
+            text: `FactChat: ${fcMeta.label}`,
           }),
         ]),
-        !srv.connected ? h('div', { class: 'msg warn', id: 'factchat-static-fallback-box', style: 'margin:8px 0 4px' }, [
-          h('b', { text: '이미지 직접 생성은 로컬 스튜디오 또는 기관에서 승인한 연결 서버가 필요합니다' }),
-          h('p', { style: 'margin:4px 0 8px;font-size:12px', text: 'GitHub Pages 등 정적 페이지에서는 보안을 위해 API 키를 입력받거나 사용자 컴퓨터에 임의 연결하지 않습니다. 아래 세 가지 방법 중 하나를 선택하세요.' }),
+        !hasAnyFcConn ? h('div', { class: 'msg warn', id: 'factchat-static-fallback-box', style: 'margin:8px 0 4px' }, [
+          h('b', { text: '이번 작업용 서울대 FactChat API 키를 연결하면 바로 AI 이미지를 생성할 수 있습니다' }),
+          h('p', { style: 'margin:4px 0 8px;font-size:12px', text: '입력한 키는 어디에도 저장되지 않으며 창을 닫으면 즉시 사라집니다. 키 없이 스누챗 웹에서 직접 만든 이미지를 가져올 수도 있습니다.' }),
           h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, [
-            h('button', {
+            typeof onOpenFactchatReadiness === 'function' ? h('button', {
               type: 'button',
-              class: 'btn-sm ghost',
-              id: 'btn-static-copy-local-how',
-              text: '로컬 실행 방법',
-              onclick: async () => {
-                await navigator.clipboard.writeText('python3 scripts/studio_server.py --port 8765');
-                toast('Mac 터미널 실행 명령(python3 scripts/studio_server.py --port 8765)을 복사했습니다. 실행 후 http://127.0.0.1:8765/ 를 여세요.');
-              },
-            }),
+              class: 'btn-sm',
+              id: 'btn-static-open-ephemeral-key',
+              text: '이번 작업용 API 키 입력칸 열기 →',
+              onclick: () => onOpenFactchatReadiness(),
+            }) : null,
             h('button', {
               type: 'button',
               class: 'btn-sm ghost',
@@ -1303,7 +1312,7 @@ export function renderHeroMediaSelectorPanel(hooks) {
             }),
             h('button', {
               type: 'button',
-              class: 'btn-sm',
+              class: 'btn-sm ghost',
               id: 'btn-static-import-snuchat-img',
               text: '스누챗에서 직접 만든 이미지 가져오기',
               onclick: () => extImportIn.click(),
@@ -1320,12 +1329,17 @@ export function renderHeroMediaSelectorPanel(hooks) {
               id: 'btn-factchat-unlock-settled',
               text: '스누챗 내역 확인 완료 · 잠금 해제',
               onclick: async () => {
-                await fetch('/api/factchat/unlock-settlement', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json', 'X-Studio-Session': srv.sessionToken },
-                  body: JSON.stringify({ revert_reserved: false }),
-                });
-                await refreshGalleryRuntimeState();
+                if (srv.connected && srv.sessionToken) {
+                  await fetch('/api/factchat/unlock-settlement', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Studio-Session': srv.sessionToken },
+                    body: JSON.stringify({ revert_reserved: false }),
+                  });
+                  await refreshGalleryRuntimeState();
+                } else {
+                  unlockEphemeralFactchatSettlement(false);
+                  syncEphemeralToReadinessState();
+                }
                 renderTab();
                 toast('정산 미확인 잠금을 해제했습니다.');
               },
@@ -1372,7 +1386,7 @@ export function renderHeroMediaSelectorPanel(hooks) {
           m.id,
           m.id + (m.id === fc.recommendedModel ? (/nano-banana-3/i.test(m.id) ? ' (Nano Banana 3 확인 · 우선 추천)' : ' (계정 허용 추천)') : ''),
         ])
-      : [['', srv.connected ? '연결 확인 후 허용 이미지 모델 표시' : '로컬 연결 후 조회 가능']];
+      : [['', '상단 [서울대 FactChat API 키 연결] 확인 후 허용 이미지 모델 표시']];
 
     root.appendChild(h('div', { class: 'hero-ai-controls' }, [
       h('label', { class: 'f-label' }, ['1. 공개 가능한 행사 주제 키워드 (연사명·연락처·비공개 메모 입력 금지)', topicInput]),
@@ -1639,10 +1653,19 @@ export function renderHeroMediaSelectorPanel(hooks) {
             if (!r.ok || !respData.ok) {
               throw new Error(respData.error || `FactChat 생성 실패 (${r.status})`);
             }
+          } else if (execMode === 'live') {
+            respData = await generateEphemeralFactchatImage({
+              requestId: reqId,
+              eventSlug: slugAtLaunch,
+              model: selectedFcModel,
+              prompt,
+              directionId: heroUiState.selectedDirectionId,
+              aspectRatio: heroUiState.aiAspectRatio,
+              userConfirmedCost: Boolean(heroUiState.aiUserConfirmedPaid),
+              forbiddenNames,
+            });
+            syncEphemeralToReadinessState();
           } else {
-            if (execMode === 'live') {
-              throw new Error('이미지 직접 생성은 로컬 스튜디오 또는 기관에서 승인한 연결 서버가 필요합니다.');
-            }
             if (execMode === 'mock_delay' || execMode === 'mock_async_poll') await new Promise((r) => setTimeout(r, 1100));
             if (heroUiState.aiInFlightReqId !== reqId) return;
             if (execMode === 'mock_error' || execMode.startsWith('mock_auth') || execMode.startsWith('mock_no_') || execMode.startsWith('mock_quota') || execMode.startsWith('mock_ambiguous')) {
@@ -1788,11 +1811,14 @@ export function renderHeroMediaSelectorPanel(hooks) {
       const selectedFcModel = heroUiState.factchatModel || fc.recommendedModel || (fc.imageModels[0] && fc.imageModels[0].id) || '';
       const estInfo = heroUiState.factchatEstimate;
       const quoteUnknown = estInfo && !estInfo.can_query;
+      const ephExecSnap = !srv.connected ? getEphemeralFactchatSnapshot() : null;
+      const activePendingLock = (srv.factchat && srv.factchat.pending_settlement) || (ephExecSnap && ephExecSnap.pendingSettlement);
+      const fcCallable = Boolean(srv.connected || hasEphemeralFactchatKey());
       const canLiveFactchat = Boolean(
-        srv.connected
+        fcCallable
         && (fc.state === 'image_supported' || fc.state === 'generation_succeeded')
         && selectedFcModel
-        && !(srv.factchat && srv.factchat.pending_settlement)
+        && !activePendingLock
         && heroUiState.aiUserConfirmedPaid
         && (!quoteUnknown || heroUiState.aiConfirmedUnknownQuote)
         && !heroUiState.aiInFlightReqId
@@ -1804,22 +1830,30 @@ export function renderHeroMediaSelectorPanel(hooks) {
             type: 'button',
             class: 'btn-sm ghost',
             id: 'btn-factchat-estimate',
-            disabled: (!srv.connected || !selectedFcModel || Boolean(heroUiState.aiInFlightReqId)) ? true : null,
+            disabled: (!fcCallable || !selectedFcModel || Boolean(heroUiState.aiInFlightReqId)) ? true : null,
             text: '예상 사용량 확인 (0 cr)',
             onclick: async () => {
               try {
-                const r = await fetch('/api/factchat/estimate', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json', 'X-Studio-Session': srv.sessionToken },
-                  body: JSON.stringify({
-                    mode: 'live',
+                if (srv.connected && srv.sessionToken) {
+                  const r = await fetch('/api/factchat/estimate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Studio-Session': srv.sessionToken },
+                    body: JSON.stringify({
+                      mode: 'live',
+                      model: selectedFcModel,
+                      number_of_images: 1,
+                      aspect_ratio: heroUiState.aiAspectRatio,
+                    }),
+                  });
+                  const j = await r.json();
+                  heroUiState.factchatEstimate = j.estimate || { can_query: false, display_ko: '확인 불가' };
+                } else {
+                  heroUiState.factchatEstimate = await estimateEphemeralFactchatImage({
                     model: selectedFcModel,
-                    number_of_images: 1,
-                    aspect_ratio: heroUiState.aiAspectRatio,
-                  }),
-                });
-                const j = await r.json();
-                heroUiState.factchatEstimate = j.estimate || { can_query: false, display_ko: '확인 불가' };
+                    numberOfImages: 1,
+                    aspectRatio: heroUiState.aiAspectRatio,
+                  });
+                }
                 renderTab();
               } catch (err) {
                 heroUiState.factchatEstimate = { can_query: false, display_ko: '확인 불가' };
@@ -1875,7 +1909,8 @@ export function renderHeroMediaSelectorPanel(hooks) {
                 }).then((x) => x.json()).catch(() => ({}));
                 heroUiState.aiStatusMsg = r.cost_warning_ko || '결과 반영을 중지했습니다. 이미 게이트웨이에 접수된 작업은 크레딧이 차감될 수 있습니다.';
               } else {
-                heroUiState.aiStatusMsg = '결과 반영을 중지했습니다. (실제 호출 시 이미 처리된 크레딧이 있을 수 있습니다.)';
+                const cRes = cancelEphemeralFactchatRequest(rid);
+                heroUiState.aiStatusMsg = cRes.cost_warning_ko;
               }
               renderTab();
               toast(heroUiState.aiStatusMsg);

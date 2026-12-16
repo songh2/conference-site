@@ -5552,3 +5552,100 @@ body.preview-fullscreen .preview {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* === 일회성(순수 메모리 전용) 서울대 FactChat API 키 입력 모달 === */
+.fc-clean-modal-card {
+  max-width: 560px;
+}
+.fc-ephemeral-banner {
+  padding: 13px 15px;
+  border-radius: 12px;
+  background: #f4f7fb;
+  border: 1px solid #dbe3ef;
+}
+.fc-ephemeral-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fc-ephemeral-banner-head strong {
+  font-size: 14px;
+  color: #0f172a;
+  word-break: keep-all;
+}
+.fc-ephemeral-banner-sub {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #475569;
+  word-break: keep-all;
+}
+.fc-clean-entry-card {
+  margin-top: 14px;
+  padding: 16px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+.fc-clean-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.fc-clean-label-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #0f172a;
+}
+.fc-clean-label-hint {
+  font-size: 12px;
+  color: #64748b;
+}
+.fc-clean-key-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 13px;
+  font-size: 14px;
+  border-radius: 10px;
+  border: 1.5px solid #94a3b8;
+  background: #f8fafc;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+.fc-clean-key-input:focus {
+  outline: none;
+  border-color: #1e3a8a;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(30, 58, 138, 0.14);
+}
+.fc-connected-clean-card {
+  margin-top: 14px;
+  padding: 15px 16px;
+  border-radius: 12px;
+  background: #f0fdf9;
+  border: 1.5px solid #99f6e4;
+}
+.fc-connected-clean-head strong {
+  font-size: 14.5px;
+  color: #0f5132;
+}
+.fc-clean-help-drawer {
+  padding: 10px 13px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+.fc-clean-help-drawer > summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #475569;
+}
+.fc-clean-help-body {
+  margin-top: 10px;
+}
