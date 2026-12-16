@@ -102,7 +102,7 @@ def validate(data):
     hero = data.get("hero") or {}
     if hero.get("image"):
         check_url("hero.image", hero.get("image"), warnings)
-    elif str(data.get("web_style") or "default").strip() not in ("editorial", "scene", "form-study", "editorial-index", "field-forum"):
+    elif str(data.get("web_style") or "default").strip() not in ("editorial", "scene", "form-study", "editorial-index", "field-forum") and not str(data.get("web_style") or "").strip().startswith("tpl-"):
         warnings.append("hero.image 가 비어 있어 대표 사진 대신 기본 그라데이션 배경이 사용됩니다")
 
     # 좌표 (지도 삽입용)
@@ -237,6 +237,7 @@ def validate(data):
             if sid and sid not in speaker_ids:
                 errors.append(f"{p}.speaker_id {sid!r} 에 해당하는 speakers[].id 가 없습니다")
 
+    from academic_templates import ACADEMIC_TEMPLATE_IDS, LIFECYCLE_PHASES
     from archetypes import POSTER_ARCHETYPE_IDS, WEB_ARCHETYPE_IDS
     from preflight import HTTPS_PREFIX, PAPER_MM, is_admin_edit_url, is_http_url, is_spreadsheet_url
     from editorial_engine import EDITORIAL_STYLE_ID, validate_editorial_design
@@ -244,7 +245,7 @@ def validate(data):
     from scene_engine import SCENE_STYLE_ID, validate_scene_design
     from web_design import NEW_WEB_STYLE_IDS, validate_registration_timezone, validate_web_design
 
-    allowed_web_styles = [EDITORIAL_STYLE_ID, SCENE_STYLE_ID] + list(NEW_WEB_STYLE_IDS) + list(WEB_ARCHETYPE_IDS)
+    allowed_web_styles = [EDITORIAL_STYLE_ID, SCENE_STYLE_ID] + list(NEW_WEB_STYLE_IDS) + list(WEB_ARCHETYPE_IDS) + list(ACADEMIC_TEMPLATE_IDS)
     ws = data.get("web_style")
     if ws not in (None, "", "default") and ws not in allowed_web_styles:
         errors.append(f"web_style 은 default 또는 {', '.join(allowed_web_styles)} 중 하나여야 합니다 → {ws!r}")
@@ -265,8 +266,35 @@ def validate(data):
         errors.append("registration.form_url 에 편집용(/edit) 관리자 주소가 들어 있습니다. 응답자용 공개 링크(viewform)로 바꾸세요")
     if not r.get("form_url") and not r.get("endpoint") and r.get("status") != "not_required":
         warnings.append("registration.form_url 이 비어 있어 '사전등록 폼 준비 중'으로 표시됩니다")
-    if r.get("status") not in (None, "", "auto", "open", "closed", "soon", "not_required"):
-        errors.append("registration.status 는 auto/open/closed/soon/not_required 중 하나여야 합니다")
+    if r.get("status") not in (None, "", "auto", "open", "closed", "soon", "not_required", "extended"):
+        errors.append("registration.status 는 auto/open/closed/soon/not_required/extended 중 하나여야 합니다")
+    for ci, cat in enumerate(r.get("categories") or []):
+        if not isinstance(cat, dict):
+            errors.append(f"registration.categories[{ci}] 는 객체여야 합니다")
+            continue
+        if "label" in cat:
+            check_bilingual(f"registration.categories[{ci}].label", cat.get("label"), errors, warnings)
+        check_iso(f"registration.categories[{ci}].deadline", cat.get("deadline"), errors)
+        check_iso(f"registration.categories[{ci}].extended_deadline", cat.get("extended_deadline"), errors)
+        if cat.get("url"):
+            check_url(f"registration.categories[{ci}].url", cat.get("url"), warnings)
+            if is_spreadsheet_url(cat.get("url")):
+                errors.append(f"registration.categories[{ci}].url 에 담당자용 응답 시트 주소(spreadsheets)가 들어 있습니다")
+            elif is_admin_edit_url(cat.get("url")):
+                errors.append(f"registration.categories[{ci}].url 에 편집용(/edit) 관리자 주소가 들어 있습니다")
+        if cat.get("status") not in (None, "", "auto", "open", "extended", "soon", "closed", "tba"):
+            errors.append(f"registration.categories[{ci}].status 값이 허용 범위를 벗어났습니다")
+    lc = data.get("lifecycle")
+    if lc not in (None, {}):
+        if not isinstance(lc, dict):
+            errors.append("lifecycle 은 객체여야 합니다")
+        else:
+            if lc.get("mode") not in (None, "", "auto", "manual"):
+                errors.append("lifecycle.mode 는 auto 또는 manual 이어야 합니다")
+            if lc.get("stage") not in (None, "") and lc.get("stage") not in LIFECYCLE_PHASES:
+                errors.append(f"lifecycle.stage 는 {', '.join(LIFECYCLE_PHASES)} 중 하나여야 합니다")
+            if lc.get("simulated_today"):
+                check_iso("lifecycle.simulated_today", lc.get("simulated_today"), errors)
 
     # 홈페이지 안 등록 양식 (구글 시트 + Apps Script)
     endpoint = r.get("endpoint") or ""

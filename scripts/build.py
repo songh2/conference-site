@@ -160,6 +160,7 @@ def build(site_dir, deploy_dir=None, quiet=False, allow_pending_preview=False):
     # 이메일 보호: 공개본에는 난독화된 email_enc 만 남긴다
     public, n_protected = protect_emails(data)
 
+    from academic_templates import ACADEMIC_TEMPLATE_IDS, build_academic_template_html
     from archetypes import WEB_ARCHETYPE_IDS, build_web_archetype
     from ics_export import build_ics
     from preflight import SITE_README_TEMPLATE, compute_removed_github_files, inspect_public_asset_policy, stage_public_site, sync_staged_to_deploy
@@ -212,6 +213,8 @@ def build(site_dir, deploy_dir=None, quiet=False, allow_pending_preview=False):
             return build_scene_web_html(pub_obj, embedded_only=False, compare_preview=False, has_static_ics=want_ics)
         if web_style in NEW_WEB_STYLE_IDS:
             return build_web_composition(pub_obj, web_style, embedded_only=False, compare_preview=False, has_static_ics=want_ics)
+        if web_style in ACADEMIC_TEMPLATE_IDS:
+            return build_academic_template_html(pub_obj, web_style, embedded_only=False, has_static_ics=want_ics)
         if web_style in WEB_ARCHETYPE_IDS:
             return build_web_archetype(pub_obj, web_style, embedded_only=False, has_static_ics=want_ics)
         return (template

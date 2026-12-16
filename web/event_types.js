@@ -604,6 +604,7 @@ export function buildEffectivePreviewData(userData, studioState, opts = {}) {
   const mods = (studioState && studioState.modifiers) || (EVENT_TYPE_BY_ID[typeId] && EVENT_TYPE_BY_ID[typeId].modifiers) || {};
   const edResolved = resolveEditorialFromModifiers(typeId, mods);
   const publicOnly = Boolean(opts && opts.publicDeployView);
+  const TEMPLATE_BY_ID = (opts && opts.templateFixtures) || {};
   const tl = (o) => (o && typeof o === 'object' ? ((o.ko || '').trim() || (o.en || '').trim()) : String(o || '').trim());
 
   const applyUserDesignOverrides = (baseSample, u) => {
@@ -624,8 +625,26 @@ export function buildEffectivePreviewData(userData, studioState, opts = {}) {
     }
   };
 
+  const activeTplId = (userData && userData.web_style && TEMPLATE_BY_ID[userData.web_style])
+    ? userData.web_style
+    : ((studioState && studioState.activeTemplateId && TEMPLATE_BY_ID[studioState.activeTemplateId] && (!userData || !userData.web_style)) ? studioState.activeTemplateId : '');
+
   // 1) 완전 예시 모드 (아직 사용자 입력이 없거나 '예시 미리보기' 상태)
   if (!publicOnly && studioState && studioState.previewSampleMode === 'sample') {
+    if (activeTplId && TEMPLATE_BY_ID[activeTplId]) {
+      const tplSpec = TEMPLATE_BY_ID[activeTplId];
+      const baseSample = JSON.parse(JSON.stringify(tplSpec.sample));
+      baseSample.web_style = activeTplId;
+      applyUserDesignOverrides(baseSample, userData);
+      if (userData && userData.editorial_design && userData.editorial_design._explicit_no_photo) {
+        baseSample.hero = { image: '', credit: { ko: '', en: '' } };
+        baseSample.editorial_design = Object.assign({}, baseSample.editorial_design || {}, { _explicit_no_photo: true, visual_mode: 'typographic' });
+      }
+      if (userData && userData.lifecycle) {
+        baseSample.lifecycle = JSON.parse(JSON.stringify(userData.lifecycle));
+      }
+      return baseSample;
+    }
     const baseSample = JSON.parse(JSON.stringify(VIRTUAL_SAMPLE_FIXTURES[typeId] || VIRTUAL_SAMPLE_FIXTURES['multi-multi-day']));
     applyUserDesignOverrides(baseSample, userData);
     baseSample.editorial_design = Object.assign({}, baseSample.editorial_design || {}, edResolved);
@@ -646,7 +665,10 @@ export function buildEffectivePreviewData(userData, studioState, opts = {}) {
   // 첫 화면이나 초기 편집에서 행사명 한 줄만 입력했을 때 나머지 영역(연사·시간표·장소)이 갑자기 비어 보이지 않도록
   // 사용자가 아직 건드리지 않은 빈 구역만 가상 예시로 미리보기에 보완한다 (state.data 및 공개본에는 절대 섞이지 않음!)
   if (!publicOnly && studioState && studioState.previewSampleMode === 'hybrid') {
-    const baseSample = JSON.parse(JSON.stringify(VIRTUAL_SAMPLE_FIXTURES[typeId] || VIRTUAL_SAMPLE_FIXTURES['multi-multi-day']));
+    const baseSample = (activeTplId && TEMPLATE_BY_ID[activeTplId])
+      ? JSON.parse(JSON.stringify(TEMPLATE_BY_ID[activeTplId].sample))
+      : JSON.parse(JSON.stringify(VIRTUAL_SAMPLE_FIXTURES[typeId] || VIRTUAL_SAMPLE_FIXTURES['multi-multi-day']));
+    if (activeTplId) baseSample.web_style = activeTplId;
     const u = userData || {};
     const cleared = new Set((studioState && studioState.clearedSections) || []);
     applyUserDesignOverrides(baseSample, u);
@@ -676,6 +698,11 @@ export function buildEffectivePreviewData(userData, studioState, opts = {}) {
     if (u.registration && (u.registration.form_url || u.registration.endpoint || u.registration.deadline || tl(u.registration.fee))) {
       baseSample.registration = Object.assign({}, baseSample.registration || {}, JSON.parse(JSON.stringify(u.registration)));
     }
+    if (u.co_hosts && Array.isArray(u.co_hosts) && u.co_hosts.length) baseSample.co_hosts = JSON.parse(JSON.stringify(u.co_hosts));
+    if (u.workshop_prep && typeof u.workshop_prep === 'object') baseSample.workshop_prep = Object.assign({}, baseSample.workshop_prep || {}, JSON.parse(JSON.stringify(u.workshop_prep)));
+    if (u.general_assembly && typeof u.general_assembly === 'object') baseSample.general_assembly = Object.assign({}, baseSample.general_assembly || {}, JSON.parse(JSON.stringify(u.general_assembly)));
+    if (u.international_guide && typeof u.international_guide === 'object') baseSample.international_guide = Object.assign({}, baseSample.international_guide || {}, JSON.parse(JSON.stringify(u.international_guide)));
+    if (u.lifecycle && typeof u.lifecycle === 'object') baseSample.lifecycle = JSON.parse(JSON.stringify(u.lifecycle));
     baseSample.editorial_design = Object.assign({}, baseSample.editorial_design || {}, edResolved, (u.editorial_design || {}));
     baseSample._hybrid_sample_overlay = true;
     return baseSample;

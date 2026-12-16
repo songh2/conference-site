@@ -6,6 +6,21 @@
 const KIND = [['talk', '강연'], ['session', '주제 세션 표제 (픽토그램 자동 연결)'], ['part', '부(Part) 표제 (보조 삽화 연결)'], ['registration', '등록'], ['break', '휴식'], ['meal', '식사'], ['social', '만찬·친교'], ['meeting', '회의'], ['other', '기타']];
 const ROUTE_ICONS = [['subway', '지하철'], ['bus', '버스'], ['taxi', '택시'], ['plane', '공항·비행기'], ['walk', '도보'], ['pin', '기타 (위치 핀)']];
 const ROUTE_ICON_LABEL = Object.fromEntries(ROUTE_ICONS);
+export const ACADEMIC_12_WEB_STYLES = [
+  ['tpl-01-invited-lecture', '학회 템플릿 01 · 초청강연형 (단일 석학 · 비대칭 명조)'],
+  ['tpl-02-intensive-course', '학회 템플릿 02 · 하루 집중 강의형 (강의 개요 · 준비물 · 모듈)'],
+  ['tpl-03-lecture-series', '학회 템플릿 03 · 연속 특강형 (다회차 시리즈 원장)'],
+  ['tpl-04-dept-seminar', '학회 템플릿 04 · 연구실·학과 세미나형 (스위스 브로드시트)'],
+  ['tpl-05-speaker-workshop', '학회 템플릿 05 · 연사 중심 워크숍형 (추천 · 연사·주제 우선)'],
+  ['tpl-06-joint-symposium', '학회 템플릿 06 · 대학 간 공동 심포지엄형 (추천 · 양교 동등 마스트헤드)'],
+  ['tpl-07-timetable-conference', '학회 템플릿 07 · 시간표 중심 학술대회형 (추천 · 시간표 즉시 진입)'],
+  ['tpl-08-registration-workshop', '학회 템플릿 08 · 참가 신청 중심 워크숍형 (신청 조건 · 준비물 우선)'],
+  ['tpl-09-annual-meeting', '학회 템플릿 09 · 정기학술대회 및 정기총회형 (부문 기한 · 총회 분리)'],
+  ['tpl-10-bilateral-conference', '학회 템플릿 10 · 국제 교류 학회형 (한·영 병기 · 기준 시간대)'],
+  ['tpl-11-large-congress', '학회 템플릿 11 · 대규모 국제학술대회형 (다트랙 컨벤션 · 기한 보드)'],
+  ['tpl-12-premium-international', '학회 템플릿 12 · 프리미엄 국제 콘퍼런스형 (플래그십 국제학회)'],
+];
+
 export const NEW_WEB_STYLES = [
   ['editorial', '편집 디자인 3.0 · 실사진/활자 독립 조판 (권장)'],
   ['scene', '행사 맞춤 대표 장면 · 편집 조판 (v2 기본)'],
@@ -20,6 +35,7 @@ export const LEGACY_WEB_SAMPLE_IDS = [
 ];
 
 export const WEB_STYLES = [
+  ...ACADEMIC_12_WEB_STYLES,
   ...NEW_WEB_STYLES,
   ['default', '기본 4탭 표준형 (홈·프로그램·등록·오시는 길)'],
   ['kias-symposia', '기존 샘플 1 · KIAS 심포지엄 다크 배너형'],

@@ -1,11 +1,12 @@
 {
-  "version": "cf0788c92446",
+  "version": "7c06f6572747",
   "files": [
     "scripts/build.py",
     "scripts/validate.py",
     "scripts/themes.py",
     "scripts/emailcodec.py",
     "scripts/archetypes.py",
+    "scripts/academic_templates.py",
     "scripts/web_design.py",
     "scripts/scene_engine.py",
     "scripts/photo_pipeline.py",
