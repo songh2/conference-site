@@ -599,31 +599,41 @@ export const VIRTUAL_SAMPLE_FIXTURES = {
 // 미리보기 렌더링용 데이터 조립:
 // - previewSampleMode === 'sample' 이면 가상 예시 위에 사용자가 선택한 디자인/표지/이미지/색상/수정자만 덮어씌운 복사본을 반환 (state.data 는 절대 건드리지 않음!)
 // - previewSampleMode === 'manuscript' 이면 실제 사용자 원고(state.data) 사본에 최소 빈칸 안내 플레이스홀더(저장 안 됨)만 안전하게 보완해 반환
-export function buildEffectivePreviewData(userData, studioState) {
+export function buildEffectivePreviewData(userData, studioState, opts = {}) {
   const typeId = (studioState && studioState.eventType) || 'multi-multi-day';
   const mods = (studioState && studioState.modifiers) || (EVENT_TYPE_BY_ID[typeId] && EVENT_TYPE_BY_ID[typeId].modifiers) || {};
   const edResolved = resolveEditorialFromModifiers(typeId, mods);
+  const publicOnly = Boolean(opts && opts.publicDeployView);
+  const tl = (o) => (o && typeof o === 'object' ? ((o.ko || '').trim() || (o.en || '').trim()) : String(o || '').trim());
 
-  if (studioState && studioState.previewSampleMode === 'sample') {
-    const baseSample = JSON.parse(JSON.stringify(VIRTUAL_SAMPLE_FIXTURES[typeId] || VIRTUAL_SAMPLE_FIXTURES['multi-multi-day']));
-    // 사용자가 고른 디자인·표지·대표 사진·색상·배색은 가상 예시 위에서도 즉시 비교되게 반영한다
-    if (userData && typeof userData === 'object') {
-      if (userData.web_style) baseSample.web_style = userData.web_style;
-      if (userData.theme) baseSample.theme = JSON.parse(JSON.stringify(userData.theme));
-      if (userData.hero && (userData.hero.image || (userData.hero.credit && (userData.hero.credit.ko || userData.hero.credit.en)))) {
-        baseSample.hero = JSON.parse(JSON.stringify(userData.hero));
-      }
-      if (userData.logo && userData.logo.src) baseSample.logo = JSON.parse(JSON.stringify(userData.logo));
-      if (userData.photo_rights) baseSample.photo_rights = JSON.parse(JSON.stringify(userData.photo_rights));
-      if (userData._asset_rights) baseSample._asset_rights = JSON.parse(JSON.stringify(userData._asset_rights));
-      if (userData.artwork_manifest) baseSample.artwork_manifest = JSON.parse(JSON.stringify(userData.artwork_manifest));
-      if (userData.scene_design) baseSample.scene_design = JSON.parse(JSON.stringify(userData.scene_design));
-      if (userData.motion) baseSample.motion = JSON.parse(JSON.stringify(userData.motion));
-      if (userData.editorial_design && typeof userData.editorial_design === 'object') {
-        baseSample.editorial_design = Object.assign({}, baseSample.editorial_design || {}, JSON.parse(JSON.stringify(userData.editorial_design)));
-      }
+  const applyUserDesignOverrides = (baseSample, u) => {
+    if (!u || typeof u !== 'object') return;
+    if (u.web_style) baseSample.web_style = u.web_style;
+    if (u.theme) baseSample.theme = JSON.parse(JSON.stringify(u.theme));
+    if (u.hero && (u.hero.image || (u.hero.credit && (u.hero.credit.ko || u.hero.credit.en)))) {
+      baseSample.hero = JSON.parse(JSON.stringify(u.hero));
     }
+    if (u.logo && u.logo.src) baseSample.logo = JSON.parse(JSON.stringify(u.logo));
+    if (u.photo_rights) baseSample.photo_rights = JSON.parse(JSON.stringify(u.photo_rights));
+    if (u._asset_rights) baseSample._asset_rights = JSON.parse(JSON.stringify(u._asset_rights));
+    if (u.artwork_manifest) baseSample.artwork_manifest = JSON.parse(JSON.stringify(u.artwork_manifest));
+    if (u.scene_design) baseSample.scene_design = JSON.parse(JSON.stringify(u.scene_design));
+    if (u.motion) baseSample.motion = JSON.parse(JSON.stringify(u.motion));
+    if (u.editorial_design && typeof u.editorial_design === 'object') {
+      baseSample.editorial_design = Object.assign({}, baseSample.editorial_design || {}, JSON.parse(JSON.stringify(u.editorial_design)));
+    }
+  };
+
+  // 1) 완전 예시 모드 (아직 사용자 입력이 없거나 '예시 미리보기' 상태)
+  if (!publicOnly && studioState && studioState.previewSampleMode === 'sample') {
+    const baseSample = JSON.parse(JSON.stringify(VIRTUAL_SAMPLE_FIXTURES[typeId] || VIRTUAL_SAMPLE_FIXTURES['multi-multi-day']));
+    applyUserDesignOverrides(baseSample, userData);
     baseSample.editorial_design = Object.assign({}, baseSample.editorial_design || {}, edResolved);
+    if (userData && userData.editorial_design && userData.editorial_design._explicit_no_photo) {
+      baseSample.hero = { image: '', credit: { ko: '', en: '' } };
+      baseSample.editorial_design._explicit_no_photo = true;
+      baseSample.editorial_design.composition = 'monograph-ledger';
+    }
     if (mods.international && !(userData && userData.lang_default)) {
       baseSample.lang_default = 'en';
     } else if (!mods.international) {
@@ -632,21 +642,60 @@ export function buildEffectivePreviewData(userData, studioState) {
     return baseSample;
   }
 
-  // 실제 내 원고로 보기 (빈 칸이 있어도 깨지지 않고 어디를 채울지 보이도록 사본에서만 안내 표시)
+  // 2) 필드별 점진적 예시 보완 모드 ('hybrid'):
+  // 첫 화면이나 초기 편집에서 행사명 한 줄만 입력했을 때 나머지 영역(연사·시간표·장소)이 갑자기 비어 보이지 않도록
+  // 사용자가 아직 건드리지 않은 빈 구역만 가상 예시로 미리보기에 보완한다 (state.data 및 공개본에는 절대 섞이지 않음!)
+  if (!publicOnly && studioState && studioState.previewSampleMode === 'hybrid') {
+    const baseSample = JSON.parse(JSON.stringify(VIRTUAL_SAMPLE_FIXTURES[typeId] || VIRTUAL_SAMPLE_FIXTURES['multi-multi-day']));
+    const u = userData || {};
+    const cleared = new Set((studioState && studioState.clearedSections) || []);
+    applyUserDesignOverrides(baseSample, u);
+    if (tl(u.title)) baseSample.title = JSON.parse(JSON.stringify(u.title));
+    if (tl(u.short_title)) baseSample.short_title = JSON.parse(JSON.stringify(u.short_title));
+    else if (tl(u.title)) baseSample.short_title = JSON.parse(JSON.stringify(u.title));
+    if (tl(u.subtitle)) baseSample.subtitle = JSON.parse(JSON.stringify(u.subtitle));
+    if (tl(u.kicker)) baseSample.kicker = JSON.parse(JSON.stringify(u.kicker));
+    if (tl(u.host)) baseSample.host = JSON.parse(JSON.stringify(u.host));
+    if (tl(u.about)) baseSample.about = JSON.parse(JSON.stringify(u.about));
+    if (u.dates && (u.dates.start || u.dates.end || tl(u.dates.display))) {
+      baseSample.dates = Object.assign({}, baseSample.dates || {}, JSON.parse(JSON.stringify(u.dates)));
+    }
+    if (u.venue && (tl(u.venue.name) || tl(u.venue.room) || tl(u.venue.address))) {
+      baseSample.venue = Object.assign({}, baseSample.venue || {}, JSON.parse(JSON.stringify(u.venue)));
+    }
+    if (Array.isArray(u.speakers) && u.speakers.some((s) => s && tl(s.name))) {
+      baseSample.speakers = JSON.parse(JSON.stringify(u.speakers));
+    } else if (cleared.has('speakers')) {
+      baseSample.speakers = [];
+    }
+    if (Array.isArray(u.program) && u.program.some((p) => p && (p.date || (Array.isArray(p.items) && p.items.length)))) {
+      baseSample.program = JSON.parse(JSON.stringify(u.program));
+    } else if (cleared.has('program')) {
+      baseSample.program = [];
+    }
+    if (u.registration && (u.registration.form_url || u.registration.endpoint || u.registration.deadline || tl(u.registration.fee))) {
+      baseSample.registration = Object.assign({}, baseSample.registration || {}, JSON.parse(JSON.stringify(u.registration)));
+    }
+    baseSample.editorial_design = Object.assign({}, baseSample.editorial_design || {}, edResolved, (u.editorial_design || {}));
+    baseSample._hybrid_sample_overlay = true;
+    return baseSample;
+  }
+
+  // 3) 순수 사용자 원고 모드 ('manuscript' 또는 공개본 점검 'publicDeployView')
   const copy = JSON.parse(JSON.stringify(userData || {}));
   delete copy._virtual_sample;
-  const tl = (o) => (o && typeof o === 'object' ? ((o.ko || '').trim() || (o.en || '').trim()) : String(o || '').trim());
+  delete copy._hybrid_sample_overlay;
   if (!tl(copy.title)) {
-    copy.title = { ko: '(왼쪽 기본 정보에서 행사명을 입력해 주세요)', en: '(Enter official event title in Basic Info)' };
+    copy.title = { ko: '(행사명을 입력해 주세요)', en: '(Enter official event title)' };
   }
   if (!copy.venue || !tl(copy.venue.name)) {
     copy.venue = Object.assign({}, copy.venue || {}, {
-      name: { ko: '(기관명·장소 미입력 — 기본 정보에서 입력)', en: '(Enter venue in Basic Info)' },
+      name: { ko: '(장소·기관명을 입력해 주세요)', en: '(Enter venue)' },
     });
   }
   if (!copy.web_style) copy.web_style = 'editorial';
   if (copy.web_style === 'editorial') {
-    copy.editorial_design = Object.assign({}, copy.editorial_design || {}, edResolved);
+    copy.editorial_design = Object.assign({}, copy.editorial_design || {}, edResolved, (copy.editorial_design || {}));
   }
   return copy;
 }

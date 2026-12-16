@@ -53,6 +53,12 @@ const state = {
   lastAreaTabs: { create: 'create-1', ops: 'ops-1', manage: 'manage-1' },
   returnContext: null, // { fromArea, fromTab, projectId, label }
   showLegacyFinishChoice: false,
+  homeStartPath: 'design', // 'design' | 'document' | 'load'
+  homeShowAllTypes: false,
+  homeDocPasteText: '',
+  homeDocBusy: false,
+  homeDocStatus: '',
+  homeImportUrl: '',
   data: null, mode: 'wizard', tab: 'create-1', previewHash: '#home',
   openSet: new Set(), themes: [], check: null, savedAt: null, draftRev: 0,
   externalConflict: false, aiResult: null, device: 'pc', split: 'even', navFilter: '',
@@ -69,6 +75,7 @@ const state = {
     showQuickDrawer: false,
     hadExistingDraftOnBoot: false,
     overallDesignPicked: false,
+    userPickedCustomPhoto: false,
   },
   lastZipAudit: null, zipAuditLoading: false, lastPublicBuildVersion: '',
   baselinePublicAssets: [], showImageFinder: false, commonsResults: null, commonsLoading: false,
@@ -389,13 +396,24 @@ function syncCheckpointToolbar() {
 
   const srcBadge = $('#pv-source-badge');
   const srcToggle = $('#btn-toggle-sample-source');
-  const isSample = state.studio.previewSampleMode === 'sample';
+  const sm = state.studio.previewSampleMode || 'sample';
   if (srcBadge) {
-    srcBadge.textContent = isSample ? '미리보기용 예시 (저장·ZIP 제외)' : '내 원고 화면';
-    srcBadge.className = 'pv-source-badge ' + (isSample ? 'is-sample' : 'is-manuscript');
+    if (state.previewBuildMode === 'public') {
+      srcBadge.textContent = '실제 공개본 (예시 제외)';
+      srcBadge.className = 'pv-source-badge is-manuscript';
+    } else if (sm === 'sample') {
+      srcBadge.textContent = '예시 미리보기';
+      srcBadge.className = 'pv-source-badge is-sample';
+    } else if (sm === 'hybrid') {
+      srcBadge.textContent = '내 입력 + 예시 보완';
+      srcBadge.className = 'pv-source-badge is-sample';
+    } else {
+      srcBadge.textContent = '내 원고 화면';
+      srcBadge.className = 'pv-source-badge is-manuscript';
+    }
   }
   if (srcToggle) {
-    srcToggle.textContent = isSample ? '내 원고로 보기' : '유형 예시로 보기';
+    srcToggle.textContent = sm === 'manuscript' ? '유형 예시로 보기' : '내 원고로 보기';
   }
 }
 
@@ -570,10 +588,8 @@ export function navigateToArea(nextArea, nextTab = '', opts = {}) {
   persistNavPosition(pushHistory);
   const p = $('#panel');
   if (p) p.scrollTop = 0;
-  if (state.area !== 'home') {
-    refreshPreview({ immediate: true });
-    updatePcPreviewScale();
-  }
+  refreshPreview({ immediate: true });
+  setTimeout(updatePcPreviewScale, 15);
   return true;
 }
 
@@ -599,7 +615,7 @@ function syncAreaLayoutChrome() {
 
   document.querySelectorAll('#top-area-tabs [data-area-target]').forEach((btn) => {
     const tgt = btn.getAttribute('data-area-target');
-    const on = state.mode === 'wizard' && state.area === tgt;
+    const on = state.mode === 'wizard' && (state.area === tgt || (state.area === 'home' && tgt === 'create'));
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
   });
 
@@ -615,8 +631,8 @@ function syncAreaLayoutChrome() {
     if (mobPrev) mobPrev.hidden = idx <= 0;
     if (mobNext) mobNext.hidden = idx >= TABS.length - 1;
   } else if (state.area === 'home') {
-    if (mobNameEl) mobNameEl.textContent = '학회 디자인 스튜디오';
-    if (mobStepEl) mobStepEl.textContent = '제작 · 운영 · 관리 선택';
+    if (mobNameEl) mobNameEl.textContent = '홈페이지 제작 · 시작 화면';
+    if (mobStepEl) mobStepEl.textContent = '디자인 선택 · 미리보기';
     if (mobPrev) mobPrev.hidden = true;
     if (mobNext) mobNext.hidden = true;
   } else {
@@ -711,10 +727,14 @@ function syncTopHeaderIndicators() {
     const fc = readinessUiState.factchat || {};
     const connected = Boolean(fc.configured && fc.state && fc.state !== 'disconnected');
     const verified = ['auth_verified', 'image_supported', 'generation_succeeded'].includes(fc.state);
-    fcBtn.textContent = connected
+    const lblText = connected
       ? (verified ? 'FactChat 연결 확인됨' : 'FactChat 키 설정됨(미검증)')
       : '서울대 FactChat API 키 연결';
+    const lblSpan = fcBtn.querySelector('.fc-label');
+    if (lblSpan) lblSpan.textContent = lblText;
+    else fcBtn.textContent = lblText;
     fcBtn.classList.toggle('is-connected', connected);
+    fcBtn.classList.toggle('is-verified', verified);
   }
   syncAreaLayoutChrome();
 }
@@ -1586,7 +1606,15 @@ function renderNav() {
     }
 
     // state.area === 'create' (홈페이지 제작 6단계)
-    nav.appendChild(h('div', { class: 'nav-cap', text: '홈페이지 제작 · 6단계' }));
+    nav.appendChild(h('button', {
+      type: 'button',
+      class: 'tab wiz-back-start-btn',
+      id: 'btn-nav-back-home',
+      onclick: () => navigateToArea('home'),
+    }, [
+      h('span', { text: '← 시작 화면 (디자인·안내문)' }),
+    ]));
+    nav.appendChild(h('div', { class: 'nav-cap', text: '홈페이지 제작 · 세부 단계' }));
     for (const s of WIZARD_STEPS) {
       const on = s.id === state.tab;
       const b = h('button', {
@@ -2893,10 +2921,18 @@ function changed(path, opts) {
   state.lastZipAudit = null;
   const joined = Array.isArray(path) && path.length ? path.join('.') : '';
 
-  // 사용자가 실제 원고 칸에 내용을 입력하면 자동으로 '미리보기용 예시'에서 '내 원고로 보기'로 전환한다
-  if (joined && !isDesignOnlyPath(joined) && state.studio.previewSampleMode === 'sample' && !isUserManuscriptBlank(state.data)) {
-    state.studio.previewSampleMode = 'manuscript';
-    saveStudioMeta();
+  // 첫 입력 시 나머지 영역이 갑자기 비어 보이지 않도록 부분 입력 중에는 'hybrid'(내 입력 + 미입력 예시 보완),
+  // 연사나 일정까지 본격 입력되면 'manuscript'로 자연스럽게 전환한다 (공개본에는 언제나 예시 0건!)
+  if (joined && !isDesignOnlyPath(joined) && !isUserManuscriptBlank(state.data)) {
+    const hasSpOrProg = (Array.isArray(state.data.speakers) && state.data.speakers.some((s) => s && tl(s.name)))
+      || (Array.isArray(state.data.program) && state.data.program.some((p) => p && (p.date || (Array.isArray(p.items) && p.items.length))));
+    if (state.studio.previewSampleMode === 'sample') {
+      state.studio.previewSampleMode = (state.area === 'home' && !hasSpOrProg) ? 'hybrid' : 'manuscript';
+      saveStudioMeta();
+    } else if (state.studio.previewSampleMode === 'hybrid' && hasSpOrProg) {
+      state.studio.previewSampleMode = 'manuscript';
+      saveStudioMeta();
+    }
   }
 
   if (state.autoRecommend && projectUiState.entryTrack !== 'edit' && !projectUiState.editHubActive) {
@@ -3009,29 +3045,160 @@ function renderReturnContextBannerIfNeeded() {
   ]);
 }
 
-// 첫 화면 허브: 세 가지 작업 카드 + '최근 작업'만 중심 배치 (§1, §3)
+// 제1차 전면 재설계 첫 화면: 좌측 35% 직관적 시작 스튜디오 + 우측 65% 실시간 완성형 홈페이지 미리보기
+const HOME_FEATURED_3_PRESETS = [
+  {
+    eventType: 'multi-single-day',
+    designId: 'photo-focus',
+    photoIdx: 'p01',
+    badge: '가장 많이 쓰는 학술행사',
+    title: '하루 학술대회 · 심포지엄',
+    rationale: '여러 연사의 발표 순서와 시간표, 참가 신청 버튼을 첫 화면에서 한눈에 보여줍니다.',
+    accentBg: '#132944',
+    accentFg: '#F6F4EE',
+    sampleThumbUrl: 'web/samples/p01.webp',
+  },
+  {
+    eventType: 'solo-single',
+    designId: 'lecture-focus',
+    photoIdx: 'p03',
+    badge: '콜로퀴움 · 특별 초청강연',
+    title: '초청 강연 · 학과 세미나',
+    rationale: '강연 제목과 초청 연사 소개, 일시·호실·초록이 군더더기 없이 한 호흡으로 이어집니다.',
+    accentBg: '#F1E6D6',
+    accentFg: '#3B231E',
+    sampleThumbUrl: 'web/samples/p03.webp',
+  },
+  {
+    eventType: 'intl-conference',
+    designId: 'photo-focus',
+    photoIdx: 'p07',
+    badge: '영문 · 해외 참가자 지원',
+    title: '국제학회 · 다일 콘퍼런스',
+    rationale: '국·영문 전환, 한국 표준시(KST), 날짜별 세션과 공항·숙소 안내를 체계적으로 담습니다.',
+    accentBg: '#122E26',
+    accentFg: '#EBF5EE',
+    sampleThumbUrl: 'web/samples/p07.webp',
+  },
+];
+
+const HOME_QUICK_SAMPLE_PHOTOS = [
+  { id: 'p01', src: 'web/samples/p01.webp', label: '캠퍼스 전경 1' },
+  { id: 'p02', src: 'web/samples/p02.webp', label: '연구 공간 2' },
+  { id: 'p03', src: 'web/samples/p03.webp', label: '자연과 건축 3' },
+  { id: 'p04', src: 'web/samples/p04.webp', label: '학술 강연장 4' },
+  { id: 'p05', src: 'web/samples/p05.webp', label: '야간 캠퍼스 5' },
+  { id: 'p06', src: 'web/samples/p06.webp', label: '도서관·아카이브 6' },
+  { id: 'p07', src: 'web/samples/p07.webp', label: '국제 콘퍼런스 7' },
+  { id: 'p08', src: 'web/samples/p08.webp', label: '현대 조형 공간 8' },
+];
+
+async function applyQuickBundledSamplePhoto(photoItem, markUserPicked = true) {
+  if (markUserPicked) state.studio.userPickedCustomPhoto = true;
+  try {
+    const res = await fetch(photoItem.src);
+    if (!res.ok) throw new Error('샘플 사진을 불러오지 못했습니다.');
+    const buf = new Uint8Array(await res.arrayBuffer());
+    const assetPath = `assets/hero-${photoItem.id}.webp`;
+    pushDesignUndo(`대표 사진 변경 (${photoItem.label})`);
+    await E.putAsset(assetPath, buf, 'image/webp', `${photoItem.id}.webp`);
+    state.data.hero = Object.assign({}, state.data.hero || {}, {
+      image: assetPath,
+      credit: { ko: '내부 시안 검토용 샘플 사진 (공개 전 사용 권한 확인 필수)', en: 'Internal preview sample photo (verify rights before publishing)' },
+    });
+    state.data.photo_rights = 'review_pending';
+    const eo = ensureEditorialDesignObj();
+    delete eo._explicit_no_photo;
+    eo.visual_mode = 'photo';
+    if (!eo.composition || eo.composition === 'monograph-ledger') {
+      eo.composition = 'band-architecture';
+    }
+    ++state.changeSeq;
+    saveNow();
+    saveStudioMeta();
+    syncCheckpointToolbar();
+    renderTab();
+    refreshPreview({ immediate: true });
+  } catch (err) {
+    toast(err.message || '사진 적용 중 오류가 발생했습니다.', 'bad');
+  }
+}
+
+function parseBasicNoticeLocally(rawText) {
+  const txt = String(rawText || '').trim();
+  if (!txt) return null;
+  const lines = txt.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const patch = {};
+  const titleMatch = txt.match(/(?:행사명|학회명|세미나명|워크숍명|강연명|제목)\s*[:：]\s*(.+)/);
+  const firstCleanLine = lines.find((l) => l.length >= 4 && l.length <= 90 && !/^(안녕하세요|수신|발신|참조|일시|장소|주최)/.test(l));
+  const titleKo = (titleMatch ? titleMatch[1] : (firstCleanLine || '')).trim();
+  if (titleKo) {
+    patch.title = { ko: titleKo, en: '' };
+  }
+  const isoDates = [];
+  const dateRe = /(20\d{2})\s*[년.\-/]\s*(\d{1,2})\s*[월.\-/]\s*(\d{1,2})\s*일?/g;
+  let m;
+  while ((m = dateRe.exec(txt)) !== null) {
+    const iso = `${m[1]}-${String(m[2]).padStart(2, '0')}-${String(m[3]).padStart(2, '0')}`;
+    if (!isoDates.includes(iso)) isoDates.push(iso);
+  }
+  const timeDispMatch = txt.match(/(?:일시|기간|날짜)\s*[:：]\s*(.+)/);
+  if (isoDates.length || timeDispMatch) {
+    patch.dates = {
+      start: isoDates[0] || '',
+      end: isoDates[1] || isoDates[0] || '',
+      display: { ko: timeDispMatch ? timeDispMatch[1].trim() : '', en: '' },
+    };
+  }
+  const venueMatch = txt.match(/(?:장소|개최장소|위치)\s*[:：]\s*(.+)/);
+  if (venueMatch) {
+    const vRaw = venueMatch[1].trim();
+    patch.venue = { name: { ko: vRaw, en: '' }, room: { ko: '', en: '' } };
+  }
+  const hostMatch = txt.match(/(?:주최|주관|주최·주관)\s*[:：]\s*(.+)/);
+  if (hostMatch) {
+    patch.host = { ko: hostMatch[1].trim(), en: '' };
+  }
+  const purposeMatch = txt.match(/(?:취지|목적|개요|안내)\s*[:：]\s*(.+)/);
+  if (purposeMatch) {
+    patch.about = { ko: purposeMatch[1].trim(), en: '' };
+  } else if (lines.length > 2) {
+    patch.about = { ko: lines.slice(0, 5).join('\n'), en: '' };
+  }
+  let recType = 'multi-single-day';
+  if (/[A-Za-z]{4,}\s+[A-Za-z]{4,}/.test(titleKo) || /international|symposium|congress|utc|kst/i.test(txt)) {
+    recType = 'intl-conference';
+  } else if (isoDates.length >= 2 && isoDates[0] !== isoDates[1]) {
+    recType = 'multi-multi-day';
+  } else if (/워크숍|실습|노트북|정원/.test(txt)) {
+    recType = 'small-workshop';
+  } else if (/콜로퀴움|특강|초청강연|세미나/.test(txt) && !/세션\s*2|발표\s*2/.test(txt)) {
+    recType = 'solo-single';
+  }
+  return { patch, recType, foundFields: Object.keys(patch) };
+}
+
 function renderHomeHubPanel() {
-  const wrap = h('section', { class: 'home-hub-wrap', id: 'home-hub-panel', 'aria-label': '학회 디자인 스튜디오 시작 화면' });
+  const wrap = h('section', { class: 'home-hub-wrap', id: 'home-hub-panel', 'aria-label': '학회 홈페이지 스튜디오 시작 화면' });
   const saveErrBanner = renderSaveErrorBannerIfNeeded();
   if (saveErrBanner) wrap.appendChild(saveErrBanner);
 
-  // 레거시 비격리 초안 1회 복사 확인 배너 (원본 보존 · 무단 덮어쓰기 금지 — §2A-5 #3)
   const legacyDraft = inspectUnscopedLegacyDraftForCurrentProfile();
   if (legacyDraft.available) {
     wrap.appendChild(h('div', { class: 'msg warn', id: 'legacy-draft-import-banner' }, [
-      h('b', { text: `이 브라우저의 이전 버전 초안("${legacyDraft.titleKo}")이 감지되었습니다` }),
-      h('p', { style: 'margin:4px 0 8px;font-size:12.8px', text: '포크·설치 프로필별 데이터 격리를 위해 자동 덮어쓰지 않고 원본을 보존했습니다. 현재 작업본으로 한 번 복사해 이어갈까요?' }),
+      h('b', { text: `이전 작업 초안("${legacyDraft.titleKo}")이 있습니다` }),
+      h('p', { style: 'margin:4px 0 8px;font-size:13px', text: '기존 원본을 덮어쓰지 않고 안전하게 보관했습니다. 지금 작업으로 복사해 이어서 편집할까요?' }),
       h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, [
         h('button', {
           type: 'button',
           class: 'btn-sm',
           id: 'btn-import-legacy-draft-once',
-          text: '현재 프로필로 복사해 이어하기 (원본 보존)',
+          text: '복사해서 이어하기',
           onclick: () => {
             markLegacyDraftDecision('imported');
             const copy = cloneJson(legacyDraft.data);
             ensureProjectId(copy);
-            setData(copy, `"${legacyDraft.titleKo}" 이전 초안을 현재 프로필로 안전하게 가져왔습니다.`);
+            setData(copy, `"${legacyDraft.titleKo}" 초안을 불러왔습니다.`);
             navigateToArea('create', 'create-4');
           },
         }),
@@ -3039,7 +3206,7 @@ function renderHomeHubPanel() {
           type: 'button',
           class: 'btn-sm ghost',
           id: 'btn-dismiss-legacy-draft-once',
-          text: '새 빈 상태로 유지 (원본 초안 보존)',
+          text: '새 홈페이지로 시작',
           onclick: () => {
             markLegacyDraftDecision('dismissed');
             renderTab();
@@ -3052,26 +3219,501 @@ function renderHomeHubPanel() {
   const curBlank = isUserManuscriptBlank(state.data);
   const curTitle = !curBlank ? ((tl(state.data.title) || state.data.slug || '').split('\n')[0].trim() || '작성 중인 행사') : '';
   const recents = projectUiState.recentProjectsCache || [];
-  const isFirstTimeUser = curBlank && recents.length === 0;
+  const activePath = state.homeStartPath || 'design';
 
-  wrap.appendChild(h('div', { class: 'home-hub-header' }, [
-    h('div', {}, [
-      h('span', { class: 'starter-eyebrow', text: readinessUiState.serverConnected ? `내 PC 로컬 독립 실행 중 (127.0.0.1:${readinessUiState.port || 8765})` : '정적 웹 미리보기 · 내 PC 독립 실행 지원' }),
-      h('h1', { class: 'home-hub-title', text: '무엇을 하시겠어요?' }),
-      h('p', { class: 'home-hub-sub', text: '새 행사는 제작 → 운영, 이미 공개한 행사는 관리 → 운영으로 이어집니다. 게시용 ZIP만 있으면 운영에서 바로 시작하세요.' }),
+  // 1. 첫 화면 핵심 문구 ("어떤 행사를 준비하고 계세요?")
+  wrap.appendChild(h('header', { class: 'home-hero-intro' }, [
+    h('div', { class: 'home-hero-eyebrow-row' }, [
+      h('span', { class: 'home-calm-pill', text: '서울대학교 학술행사 스튜디오' }),
+      h('span', { class: 'home-calm-meta', text: readinessUiState.serverConnected ? '내 PC 독립 실행 중' : '바로 미리보기 가능' }),
     ]),
-    h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, [
-      h('button', {
-        type: 'button',
-        class: 'btn-sm ghost',
-        id: 'btn-home-open-os-guide',
-        text: 'Windows · Mac · 포크 실행 안내',
-        onclick: () => { readinessUiState.helpModalOpen = true; renderStudioModals(); },
-      }),
-    ]),
+    h('h1', { class: 'home-hub-title', id: 'home-main-heading', text: '어떤 행사를 준비하고 계세요?' }),
+    h('p', {
+      class: 'home-hub-sub',
+      id: 'home-main-lead',
+      text: '마음에 드는 디자인을 고르거나 행사 안내문을 올려주세요. 홈페이지를 바로 만들어 드릴게요.',
+    }),
   ]));
 
-  // 단독 ZIP 바로 올리기 숨김 파일 선택기 (운영 카드에서 1클릭 진입용)
+  // 2. 3가지 핵심 시작 경로 선택 탭 (① 디자인을 보고 시작하기 / ② 행사 자료로 자동 만들기 / ③ 기존 홈페이지 불러오기)
+  const pathNav = h('div', { class: 'home-path-switcher', role: 'tablist', 'aria-label': '홈페이지 시작 방법 3가지' }, [
+    [
+      'design',
+      '① 디자인을 보고 시작하기',
+      '추천 시안 즉시 선택',
+    ],
+    [
+      'document',
+      '② 행사 자료로 자동 만들기',
+      '계획서·공문·안내문',
+    ],
+    [
+      'load',
+      '③ 기존 홈페이지 불러오기',
+      recents.length ? `최근 작업 ${recents.length}건` : '최근·백업·복제',
+    ],
+  ].map(([id, title, sub]) => h('button', {
+    type: 'button',
+    role: 'tab',
+    id: `home-path-tab-${id}`,
+    class: 'home-path-tab' + (activePath === id ? ' is-active' : ''),
+    'aria-selected': activePath === id ? 'true' : 'false',
+    onclick: () => {
+      state.homeStartPath = id;
+      renderTab();
+    },
+  }, [
+    h('strong', { class: 'home-path-tab-title', text: title }),
+    h('span', { class: 'home-path-tab-sub', text: sub }),
+  ])));
+  wrap.appendChild(pathNav);
+
+  // 3. 선택된 시작 경로별 본문 패널
+  const pathBody = h('div', { class: 'home-path-panel', id: `home-path-panel-${activePath}`, role: 'tabpanel' });
+
+  if (activePath === 'design') {
+    const curType = state.studio.eventType || 'solo-single';
+    const userTitleVal = (state.data && state.data.title && state.data.title.ko) || '';
+    const userDateDisp = (state.data && state.data.dates && state.data.dates.display && state.data.dates.display.ko) || '';
+    const userVenueVal = (state.data && state.data.venue && state.data.venue.name && state.data.venue.name.ko) || '';
+
+    pathBody.appendChild(h('div', { class: 'home-section-head-row' }, [
+      h('span', { class: 'home-section-caption', text: '추천 디자인 3종 · 카드를 누르면 오른쪽 미리보기가 즉시 바뀝니다' }),
+      h('button', {
+        type: 'button',
+        class: 'mini ghost',
+        id: 'btn-home-toggle-all-designs',
+        text: state.homeShowAllTypes ? '추천 3종만 보기' : '전체 유형 모두 보기',
+        onclick: () => {
+          state.homeShowAllTypes = !state.homeShowAllTypes;
+          renderTab();
+        },
+      }),
+    ]));
+
+    const featuredGrid = h('div', { class: 'home-design-picks', id: 'home-featured-designs' });
+    HOME_FEATURED_3_PRESETS.forEach((item) => {
+      const isSelected = curType === item.eventType;
+      featuredGrid.appendChild(h('button', {
+        type: 'button',
+        class: 'home-design-card' + (isSelected ? ' is-selected' : ''),
+        'data-featured-type': item.eventType,
+        'aria-pressed': isSelected ? 'true' : 'false',
+        onclick: async () => {
+          const eo = ensureEditorialDesignObj();
+          eo.overall_design_choice = item.designId;
+          selectEventType(item.eventType);
+          if (!state.studio.userPickedCustomPhoto && !(eo && eo._explicit_no_photo)) {
+            const ph = HOME_QUICK_SAMPLE_PHOTOS.find((x) => x.id === item.photoIdx);
+            if (ph) await applyQuickBundledSamplePhoto(ph, false);
+          }
+          if (window.innerWidth <= 900) {
+            toast(`"${item.title}" 시안이 적용되었습니다. 하단 [미리보기 보기]로 확인하세요.`);
+          }
+        },
+      }, [
+        h('div', {
+          class: 'home-design-thumb',
+          style: `background:${item.accentBg};color:${item.accentFg}`,
+        }, [
+          h('img', { src: item.sampleThumbUrl, alt: '', loading: 'eager' }),
+          h('span', { class: 'home-design-thumb-scrim' }),
+          h('span', { class: 'home-design-thumb-title', text: userTitleVal.trim() || item.title }),
+        ]),
+        h('div', { class: 'home-design-meta' }, [
+          h('div', { class: 'home-design-badge-row' }, [
+            h('span', { class: 'home-rec-chip', text: item.badge }),
+            isSelected ? h('span', { class: 'home-selected-mark', text: '선택됨' }) : null,
+          ]),
+          h('strong', { class: 'home-design-title', text: item.title }),
+          h('span', { class: 'home-design-desc', text: item.rationale }),
+        ]),
+      ]));
+    });
+    pathBody.appendChild(featuredGrid);
+
+    if (state.homeShowAllTypes) {
+      const allTypesGrid = h('div', { class: 'home-all-types-grid', id: 'home-all-types-grid' });
+      EVENT_TYPES_7.forEach((tp) => {
+        const on = curType === tp.id;
+        allTypesGrid.appendChild(h('button', {
+          type: 'button',
+          class: 'home-compact-type-btn' + (on ? ' is-on' : ''),
+          'data-event-type-id': tp.id,
+          'aria-pressed': on ? 'true' : 'false',
+          onclick: () => selectEventType(tp.id),
+        }, [
+          h('strong', { text: tp.title }),
+          h('span', { text: tp.fit }),
+        ]));
+      });
+      pathBody.appendChild(allTypesGrid);
+    }
+
+    const quickTryBox = h('div', { class: 'home-quick-try-box' }, [
+      h('label', { class: 'home-quick-label', for: 'home-quick-title-input' }, [
+        h('span', { text: '내 행사명으로 바로 미리보기' }),
+        h('small', { text: '입력한 내용은 다른 디자인을 눌러도 그대로 유지됩니다' }),
+      ]),
+      h('input', {
+        id: 'home-quick-title-input',
+        type: 'text',
+        class: 'f-input',
+        placeholder: '예: 2027 서울대학교 수리과학 봄 심포지엄',
+        value: userTitleVal,
+        oninput: (ev) => {
+          if (!state.data.title || typeof state.data.title !== 'object') state.data.title = { ko: '', en: '' };
+          state.data.title.ko = ev.target.value;
+          if (!state.data.slug || state.data.slug === 'site') {
+            state.data.slug = makeAutoSlug(state.data) || 'conference-2027';
+          }
+          changed(['title', 'ko']);
+        },
+      }),
+      h('details', { class: 'home-quick-details' }, [
+        h('summary', { text: '일시·장소 및 대표 사진 8장 바로 바꿔보기' }),
+        h('div', { class: 'home-quick-details-body' }, [
+          h('div', { class: 'home-quick-two-cols' }, [
+            h('label', { class: 'home-quick-sublabel' }, [
+              h('span', { text: '일시 표시 문구' }),
+              h('input', {
+                type: 'text',
+                class: 'f-input',
+                placeholder: '예: 2027년 5월 14일(금) 09:30–17:30',
+                value: userDateDisp,
+                oninput: (ev) => {
+                  if (!state.data.dates) state.data.dates = { start: '', end: '', display: { ko: '', en: '' } };
+                  if (!state.data.dates.display) state.data.dates.display = { ko: '', en: '' };
+                  state.data.dates.display.ko = ev.target.value;
+                  changed(['dates', 'display', 'ko']);
+                },
+              }),
+            ]),
+            h('label', { class: 'home-quick-sublabel' }, [
+              h('span', { text: '개최 장소' }),
+              h('input', {
+                type: 'text',
+                class: 'f-input',
+                placeholder: '예: 서울대학교 상산수리과학관 101호',
+                value: userVenueVal,
+                oninput: (ev) => {
+                  if (!state.data.venue) state.data.venue = { name: { ko: '', en: '' }, room: { ko: '', en: '' } };
+                  if (!state.data.venue.name) state.data.venue.name = { ko: '', en: '' };
+                  state.data.venue.name.ko = ev.target.value;
+                  changed(['venue', 'name', 'ko']);
+                },
+              }),
+            ]),
+          ]),
+          h('div', { class: 'home-quick-photos-wrap' }, [
+            h('div', { class: 'row', style: 'justify-content:space-between;margin:6px 0 6px' }, [
+              h('span', { style: 'font-size:12.5px;font-weight:600', text: '제공 샘플 사진 8장 (클릭 즉시 반영)' }),
+              h('button', {
+                type: 'button',
+                class: 'mini ghost',
+                text: '사진 없이 타이포로 보기',
+                onclick: () => {
+                  pushDesignUndo('사진 없는 타이포 디자인 전환');
+                  state.data.hero = { image: '', credit: { ko: '', en: '' } };
+                  const eo = ensureEditorialDesignObj();
+                  eo._explicit_no_photo = true;
+                  eo.visual_mode = 'typographic';
+                  eo.composition = 'monograph-ledger';
+                  ++state.changeSeq;
+                  saveNow();
+                  saveStudioMeta();
+                  renderTab();
+                  refreshPreview({ immediate: true });
+                },
+              }),
+            ]),
+            h('div', { class: 'home-quick-photo-grid', id: 'home-quick-photo-grid' }, HOME_QUICK_SAMPLE_PHOTOS.map((ph) => {
+              const curHero = (state.data && state.data.hero && state.data.hero.image) || '';
+              const activePhoto = curHero.includes(ph.id);
+              return h('button', {
+                type: 'button',
+                class: 'home-quick-photo-btn' + (activePhoto ? ' is-on' : ''),
+                title: `${ph.label} 적용`,
+                'aria-pressed': activePhoto ? 'true' : 'false',
+                onclick: () => applyQuickBundledSamplePhoto(ph),
+              }, [
+                h('img', { src: ph.src, alt: ph.label, loading: 'lazy' }),
+              ]);
+            })),
+            h('p', { class: 'home-photo-rights-note', text: '안내: 기본 제공 사진 8장은 시안 검토용입니다. 실제 공개 전에는 사용 권한을 확인하거나 내 행사 사진으로 교체해 주세요.' }),
+          ]),
+        ]),
+      ]),
+    ]);
+    pathBody.appendChild(quickTryBox);
+
+    const primaryRow = h('div', { class: 'home-primary-cta-row' });
+    if (!curBlank) {
+      primaryRow.appendChild(h('button', {
+        type: 'button',
+        class: 'btn btn-primary-studio home-main-cta',
+        id: 'btn-home-create-continue',
+        text: `이 디자인으로 내 행사 상세 편집하기 (${curTitle.slice(0, 14)}${curTitle.length > 14 ? '…' : ''}) →`,
+        onclick: () => navigateToArea('create', 'create-4'),
+      }));
+      primaryRow.appendChild(h('button', {
+        type: 'button',
+        class: 'btn-sm ghost',
+        id: 'btn-home-create-fresh',
+        text: '빈 상태로 새로 시작',
+        onclick: async () => {
+          await startNewWithoutConfirmWipe();
+          navigateToArea('create', isAccountPrepAcknowledged() ? 'create-2' : 'create-1');
+        },
+      }));
+    } else {
+      primaryRow.appendChild(h('button', {
+        type: 'button',
+        class: 'btn btn-primary-studio home-main-cta',
+        id: 'btn-home-create-start',
+        text: '이 디자인으로 홈페이지 만들기 →',
+        onclick: () => navigateToArea('create', isAccountPrepAcknowledged() ? 'create-2' : 'create-1'),
+      }));
+    }
+    pathBody.appendChild(primaryRow);
+
+  } else if (activePath === 'document') {
+    const docFileInput = h('input', {
+      type: 'file',
+      id: 'home-doc-file-input',
+      multiple: true,
+      accept: '.hwpx,.docx,.txt,.md,.csv,.json,.png,.jpg,.jpeg,.webp,.pdf,.xlsx',
+      class: 'hidden-file',
+      onchange: async (ev) => {
+        const files = ev.target.files;
+        if (!files || !files.length) return;
+        state.homeDocBusy = true;
+        state.homeDocStatus = '파일에서 행사 정보를 읽는 중입니다…';
+        renderTab();
+        try {
+          const { parts, notes } = await AI.readFiles(files, (msg) => { state.homeDocStatus = msg; });
+          const extractedTexts = parts.filter((p) => p.kind === 'text').map((p) => p.text).join('\n\n');
+          if (extractedTexts) {
+            state.homeDocPasteText = (state.homeDocPasteText ? state.homeDocPasteText + '\n\n' : '') + extractedTexts;
+          }
+          const noteMsg = notes.length ? ` (${notes.join(' / ')})` : '';
+          state.homeDocStatus = parts.length
+            ? `파일 ${parts.length}건에서 내용을 불러왔습니다. 아래 [초안 만들기]를 눌러 반영하세요.${noteMsg}`
+            : `불러올 수 있는 본문을 찾지 못했습니다.${noteMsg}`;
+        } catch (err) {
+          state.homeDocStatus = '파일 읽기 오류: ' + (err.message || err);
+        } finally {
+          state.homeDocBusy = false;
+          ev.target.value = '';
+          renderTab();
+        }
+      },
+    });
+
+    const fc = readinessUiState.factchat || {};
+    const fcReady = Boolean(fc.configured && fc.state && fc.state !== 'disconnected');
+
+    pathBody.appendChild(h('div', { class: 'home-doc-import-card' }, [
+      h('div', { class: 'home-doc-head' }, [
+        h('strong', { text: '행사계획서·공문·안내 메일로 한 번에 초안 만들기' }),
+        h('p', { text: '한글 공문(HWPX), 워드(DOCX), 텍스트/일정표(TXT·CSV), 포스터 이미지를 올리거나 아래 칸에 행사 안내문을 붙여넣으세요. 원문에 없는 내용은 임의로 지어내지 않습니다.' }),
+      ]),
+      h('div', { class: 'home-doc-upload-bar' }, [
+        h('button', {
+          type: 'button',
+          class: 'btn-sm ghost',
+          id: 'btn-home-pick-doc-files',
+          text: '파일 선택 (HWPX · DOCX · CSV · TXT · 이미지)',
+          onclick: () => docFileInput.click(),
+        }),
+        docFileInput,
+        h('button', {
+          type: 'button',
+          class: 'mini ghost',
+          text: fcReady ? 'FactChat AI 연결됨' : 'FactChat API 키 연결 (선택)',
+          onclick: () => focusOrOpenFactchatKeyEntry(),
+        }),
+      ]),
+      state.homeDocStatus ? h('div', { class: 'home-doc-status', role: 'status', text: state.homeDocStatus }) : null,
+      h('label', { class: 'home-quick-label', for: 'home-doc-paste-area' }, [
+        h('span', { text: '행사 안내문 또는 이메일 본문 붙여넣기' }),
+      ]),
+      h('textarea', {
+        id: 'home-doc-paste-area',
+        class: 'f-input home-doc-textarea',
+        rows: 6,
+        placeholder: '예시:\n행사명: 2027 서울대학교 수리과학 공동 심포지엄\n일시: 2027년 5월 14일(금) 09:30–17:30\n장소: 서울대학교 상산수리과학관 101호\n주최: 서울대학교 수리과학부\n취지: 확률론과 기하학 분야의 최신 연구 성과를 공유합니다.',
+        value: state.homeDocPasteText || '',
+        oninput: (ev) => { state.homeDocPasteText = ev.target.value; },
+      }),
+      h('p', { class: 'home-privacy-note', text: '개인정보 보호 안내: 참가자 명단, 주민등록번호, 개인 계좌번호 등 불필요한 개인정보는 붙여넣기 전에 제외해 주세요.' }),
+      h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;margin-top:10px' }, [
+        h('button', {
+          type: 'button',
+          class: 'btn btn-primary-studio',
+          id: 'btn-home-generate-from-doc',
+          text: '안내문으로 홈페이지 초안 만들기 →',
+          onclick: () => {
+            const parsed = parseBasicNoticeLocally(state.homeDocPasteText);
+            if (!parsed || !parsed.foundFields.length) {
+              toast('먼저 행사 안내문을 붙여넣거나 파일을 선택해 주세요.', 'bad');
+              return;
+            }
+            pushDesignUndo('행사 안내문 기반 초안 생성');
+            selectEventType(parsed.recType);
+            Object.assign(state.data, cloneJson(Object.assign({}, state.data, parsed.patch)));
+            if (!state.data.slug || state.data.slug === 'site') {
+              state.data.slug = makeAutoSlug(state.data) || 'conference-2027';
+            }
+            state.studio.previewSampleMode = 'hybrid';
+            saveNow();
+            saveStudioMeta();
+            refreshPreview({ immediate: true });
+            toast(`안내문에서 확인한 항목(${parsed.foundFields.length}개)을 반영하고 어울리는 템플릿을 적용했습니다.`);
+            navigateToArea('create', 'create-4');
+          },
+        }),
+        h('button', {
+          type: 'button',
+          class: 'btn-sm ghost',
+          text: '정밀 AI 문서 추출 열기 →',
+          onclick: () => setMode('full', 'start'),
+        }),
+      ]),
+    ]));
+
+  } else {
+    const loadFileInput = h('input', {
+      type: 'file',
+      id: 'home-load-project-file',
+      accept: '.zip,.json,application/zip,application/json',
+      class: 'hidden-file',
+      onchange: async (ev) => {
+        const f = ev.target.files && ev.target.files[0];
+        ev.target.value = '';
+        if (!f) return;
+        await importProjectFromFileAtomically(f, makeProjectHooks());
+      },
+    });
+
+    const displayRows = [];
+    if (!curBlank) {
+      const curPid = ensureProjectId(state.data);
+      const curDep = summarizeDeployBadgeForProject(state.data, state.lastPublicBuildVersion, projectUiState.editBaselineSavedLocally);
+      displayRows.push({
+        projectId: curPid,
+        isActiveMemory: true,
+        titleKo: curTitle,
+        savedAt: state.savedAt,
+        deployLabel: curDep.label,
+        deployClass: curDep.cls,
+      });
+    }
+    for (const r of recents) {
+      if (!displayRows.some((x) => x.projectId === r.projectId)) displayRows.push(r);
+    }
+
+    const recentSec = h('div', { class: 'home-load-card', id: 'home-recent-projects', 'aria-label': '최근 작업 홈페이지' }, [
+      h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;margin:0 0 8px' }, [
+        h('strong', { text: `최근 작업 홈페이지 (${displayRows.length}건)` }),
+        h('button', {
+          type: 'button',
+          class: 'mini ghost',
+          text: '홈페이지 관리 전체 열기 →',
+          onclick: () => navigateToArea('manage', 'manage-1'),
+        }),
+      ]),
+    ]);
+
+    if (displayRows.length === 0) {
+      recentSec.appendChild(h('p', {
+        class: 'f-help',
+        style: 'margin:4px 0 12px',
+        text: '이 컴퓨터에 저장된 최근 홈페이지가 아직 없습니다. 아래에서 백업 파일이나 공개된 홈페이지 주소를 불러올 수 있습니다.',
+      }));
+    } else {
+      const listBox = h('div', { class: 'home-recent-list' });
+      displayRows.slice(0, 5).forEach((item) => {
+        const timeTxt = formatSavedTimeKo(item.savedAt);
+        const openItem = async () => {
+          if (!item.isActiveMemory) {
+            await executeAtomicProjectSwitch(makeProjectHooks(), async () => {
+              const { proj, assets } = await loadProjectWithAssetsFromVault(item.projectId);
+              return {
+                data: proj.data,
+                assets,
+                isLocalRecent: true,
+                kindKo: '최근 작업',
+                restoredItems: [`행사명(${proj.titleKo})`],
+                recheckItems: [],
+                toastMsg: `"${proj.titleKo}" 홈페이지를 불러왔습니다.`,
+              };
+            });
+          }
+          if (!projectUiState.editBaselineData) projectUiState.editBaselineData = cloneJson(state.data);
+          projectUiState.editHubActive = true;
+          navigateToArea('manage', 'manage-2');
+        };
+        listBox.appendChild(h('div', { class: 'home-recent-row', 'data-recent-project-id': item.projectId }, [
+          h('div', { class: 'home-recent-info' }, [
+            h('div', { class: 'home-recent-title-line' }, [
+              h('b', { text: item.titleKo }),
+              h('span', { class: `badge ${item.deployClass === 'ok' ? 'ok' : (item.deployClass === 'warn' ? 'warn' : '')}`, text: item.deployLabel }),
+            ]),
+            h('span', { class: 'home-recent-meta-line', text: timeTxt ? `${timeTxt} 저장됨` : '현재 편집 중' }),
+          ]),
+          h('button', { type: 'button', class: 'btn-sm', text: '이어서 수정 →', onclick: openItem }),
+        ]));
+      });
+      recentSec.appendChild(listBox);
+    }
+
+    recentSec.appendChild(h('div', { class: 'home-load-actions-box' }, [
+      h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;margin:0 0 10px' }, [
+        h('button', {
+          type: 'button',
+          class: 'btn-sm ghost',
+          id: 'btn-home-load-backup-file',
+          text: '수정용 백업(ZIP) · JSON 파일 불러오기',
+          onclick: () => loadFileInput.click(),
+        }),
+        loadFileInput,
+        h('button', {
+          type: 'button',
+          class: 'btn-sm ghost',
+          text: '작년·이전 행사를 다음 회차로 복제 →',
+          onclick: () => navigateToArea('manage', 'manage-1'),
+        }),
+      ]),
+      h('div', { class: 'home-url-import-row' }, [
+        h('input', {
+          type: 'url',
+          class: 'f-input',
+          id: 'home-load-public-url-input',
+          placeholder: '공개된 홈페이지 주소 입력 (예: https://기관.github.io/행사명/)',
+          value: state.homeImportUrl || '',
+          oninput: (ev) => { state.homeImportUrl = ev.target.value; },
+        }),
+        h('button', {
+          type: 'button',
+          class: 'btn-sm',
+          text: '주소에서 불러오기',
+          onclick: () => {
+            if (!String(state.homeImportUrl || '').trim()) {
+              toast('불러올 홈페이지 주소를 입력해 주세요.', 'bad');
+              return;
+            }
+            importFromUrl(state.homeImportUrl.trim(), {});
+          },
+        }),
+      ]),
+    ]));
+    pathBody.appendChild(recentSec);
+  }
+
+  wrap.appendChild(pathBody);
+
+  // 4. 3대 작업 영역 요약 바로가기 (홈페이지 제작 · 홈페이지 운영 · 홈페이지 관리)
   const homeOpsZipInput = h('input', {
     type: 'file',
     id: 'input-home-ops-zip',
@@ -3087,248 +3729,137 @@ function renderHomeHubPanel() {
       navigateToArea('ops', 'ops-1');
     },
   });
-
-  // 3대 핵심 메뉴 카드 (§1 표의 메뉴·설명·첫 행동·부제 정확히 반영, 클릭만으로 초안 초기화 절대 금지!)
-  const cardsGrid = h('div', { class: 'home-three-cards-grid', id: 'home-three-cards-grid' });
-
-  // 카드 1: 홈페이지 제작
-  cardsGrid.appendChild(h('article', {
-    class: 'home-area-card' + (isFirstTimeUser ? ' is-recommended' : ''),
-    id: 'home-card-create',
-  }, [
-    h('div', {}, [
-      h('div', { class: 'home-card-eyebrow-row' }, [
-        h('span', { class: 'badge ' + (isFirstTimeUser ? 'ok' : ''), text: isFirstTimeUser ? '처음 오셨나요? 추천' : '6단계 안내' }),
-      ]),
-      h('h2', { class: 'home-card-title', text: '홈페이지 제작' }),
-      h('p', { class: 'home-card-desc', text: '새 행사 홈페이지를 만들거나 작성 중인 원고를 이어갑니다.' }),
-    ]),
-    h('div', { class: 'home-card-actions' }, [
-      !curBlank ? h('div', { class: 'row' }, [
-        h('button', {
-          type: 'button',
-          class: 'btn',
-          id: 'btn-home-create-continue',
-          text: `제작 이어하기 (${curTitle.slice(0, 14)}${curTitle.length > 14 ? '…' : ''}) →`,
-          onclick: () => navigateToArea('create', state.lastAreaTabs.create || 'create-4'),
-        }),
-        h('button', {
-          type: 'button',
-          class: 'btn-sm ghost',
-          id: 'btn-home-create-fresh',
-          text: '새로 만들기',
-          onclick: async () => {
-            await startNewWithoutConfirmWipe();
-            navigateToArea('create', isAccountPrepAcknowledged() ? 'create-2' : 'create-1');
-          },
-        }),
-      ]) : h('div', { class: 'row' }, [
-        h('button', {
-          type: 'button',
-          class: 'btn',
-          id: 'btn-home-create-start',
-          text: '새로 만들기 →',
-          onclick: () => navigateToArea('create', isAccountPrepAcknowledged() ? 'create-2' : 'create-1'),
-        }),
-      ]),
-      h('span', { class: 'home-card-foot-note', text: '끝났을 때: 게시용 ZIP 생성 후 ‘GitHub에 공개하기’' }),
-    ]),
-  ]));
-
-  // 카드 2: 홈페이지 운영 (항상 'GitHub에 올리기' 표시 — §1 필수)
   const curDepSummary = summarizeDeployBadgeForProject(state.data, state.lastPublicBuildVersion, projectUiState.editBaselineSavedLocally);
-  cardsGrid.appendChild(h('article', {
-    class: 'home-area-card',
-    id: 'home-card-ops',
-  }, [
-    h('div', {}, [
-      h('span', { class: 'home-card-persistent-sub', text: 'GitHub에 올리기' }),
-      h('h2', { class: 'home-card-title', text: '홈페이지 운영' }),
-      h('p', { class: 'home-card-desc', text: '만든 홈페이지를 GitHub에 올리거나 수정본을 다시 게시합니다.' }),
-    ]),
-    h('div', { class: 'home-card-actions' }, [
-      h('div', { class: 'row' }, [
+
+  const cardsGrid = h('div', { class: 'home-three-cards-grid', id: 'home-three-cards-grid', 'aria-label': '제작 · 운영 · 관리 바로가기' }, [
+    h('article', { class: 'home-area-card is-compact', id: 'home-card-create' }, [
+      h('div', {}, [
+        h('span', { class: 'home-card-persistent-sub', text: '새로 만들기 · 디자인 편집' }),
+        h('h2', { class: 'home-card-title', text: '홈페이지 제작' }),
+      ]),
+      h('div', { class: 'row', style: 'gap:6px;margin:6px 0 0;flex-wrap:wrap' }, [
         h('button', {
           type: 'button',
-          class: 'btn',
-          id: 'btn-home-ops-first',
-          text: '처음 공개 →',
-          onclick: () => {
-            githubOpsUiState.subMode = 'first-publish';
-            navigateToArea('ops', 'ops-1');
-          },
-        }),
-        curDepSummary.hasPublishedOnce ? h('button', {
-          type: 'button',
-          class: 'btn-sm ghost',
-          id: 'btn-home-ops-republish',
-          text: '같은 주소에 다시 게시',
-          onclick: () => {
-            githubOpsUiState.subMode = 'update-site';
-            navigateToArea('ops', 'ops-3');
-          },
-        }) : null,
-        h('button', {
-          type: 'button',
-          class: 'btn-sm ghost',
-          id: 'btn-home-ops-status',
-          text: '게시 상태 확인',
-          onclick: () => {
-            githubOpsUiState.subMode = 'check-status';
-            navigateToArea('ops', 'ops-5');
-          },
+          class: 'mini',
+          text: !curBlank ? '상세 편집 이어하기 →' : '단계별 제작 열기 →',
+          onclick: () => navigateToArea('create', !curBlank ? (state.lastAreaTabs.create || 'create-4') : (isAccountPrepAcknowledged() ? 'create-2' : 'create-1')),
         }),
       ]),
-      h('div', { class: 'row' }, [
+    ]),
+    h('article', { class: 'home-area-card is-compact', id: 'home-card-ops' }, [
+      h('div', {}, [
+        h('span', { class: 'home-card-persistent-sub', text: 'GitHub에 올리기' }),
+        h('h2', { class: 'home-card-title', text: '홈페이지 운영' }),
+      ]),
+      h('div', { class: 'row', style: 'gap:6px;margin:6px 0 0;flex-wrap:wrap' }, [
+        h('button', {
+          type: 'button',
+          class: 'mini',
+          id: 'btn-home-ops-first',
+          text: curDepSummary.hasPublishedOnce ? '다시 게시 · 확인 →' : '처음 공개 →',
+          onclick: () => {
+            githubOpsUiState.subMode = curDepSummary.hasPublishedOnce ? 'update-site' : 'first-publish';
+            navigateToArea('ops', curDepSummary.hasPublishedOnce ? 'ops-3' : 'ops-1');
+          },
+        }),
         h('button', {
           type: 'button',
           class: 'mini ghost',
           id: 'btn-home-ops-zip-only',
-          text: '게시용 ZIP 파일만 바로 올리기',
+          text: '파일만 올리기',
           onclick: () => homeOpsZipInput.click(),
         }),
         homeOpsZipInput,
       ]),
-      h('span', { class: 'home-card-foot-note', text: '끝났을 때: 참가자용 주소와 게시 버전 확인' }),
     ]),
-  ]));
-
-  // 카드 3: 홈페이지 관리 (항상 '기존 내용 고치기' 표시 — §1 필수)
-  cardsGrid.appendChild(h('article', {
-    class: 'home-area-card',
-    id: 'home-card-manage',
-  }, [
-    h('div', {}, [
-      h('span', { class: 'home-card-persistent-sub', text: '기존 내용 고치기' }),
-      h('h2', { class: 'home-card-title', text: '홈페이지 관리' }),
-      h('p', { class: 'home-card-desc', text: '기존 홈페이지의 장소·일정·사진 등을 고치거나 이전 버전으로 복원합니다.' }),
-    ]),
-    h('div', { class: 'home-card-actions' }, [
-      h('div', { class: 'row' }, [
+    h('article', { class: 'home-area-card is-compact', id: 'home-card-manage' }, [
+      h('div', {}, [
+        h('span', { class: 'home-card-persistent-sub', text: '기존 내용 고치기' }),
+        h('h2', { class: 'home-card-title', text: '홈페이지 관리' }),
+      ]),
+      h('div', { class: 'row', style: 'gap:6px;margin:6px 0 0;flex-wrap:wrap' }, [
         h('button', {
           type: 'button',
-          class: 'btn',
+          class: 'mini',
           id: 'btn-home-manage-open',
-          text: '최근 행사 / 파일 / 공개 주소에서 열기 →',
+          text: '불러오기 · 수정 · 복원 →',
           onclick: () => navigateToArea('manage', 'manage-1'),
         }),
-        (!curBlank && projectUiState.editHubActive) ? h('button', {
-          type: 'button',
-          class: 'btn-sm ghost',
-          id: 'btn-home-manage-resume',
-          text: '고치던 화면 이어하기',
-          onclick: () => navigateToArea('manage', 'manage-2'),
-        }) : null,
       ]),
-      h('span', { class: 'home-card-foot-note', text: '끝났을 때: 변경점 확인 후 ‘수정본 저장’ 또는 ‘같은 주소에 다시 게시’' }),
-    ]),
-  ]));
-
-  wrap.appendChild(cardsGrid);
-
-  // 최근 작업 섹션 (§3: 행사명, 마지막 저장 시각, 상태, 다음 행동 예: '봄 학술대회 · 수정본 저장됨 · 같은 주소에 다시 게시')
-  const displayRows = [];
-  if (!curBlank) {
-    const curPid = ensureProjectId(state.data);
-    const curDep = summarizeDeployBadgeForProject(state.data, state.lastPublicBuildVersion, projectUiState.editBaselineSavedLocally);
-    displayRows.push({
-      projectId: curPid,
-      isActiveMemory: true,
-      titleKo: curTitle,
-      savedAt: state.savedAt,
-      deployLabel: curDep.label,
-      deployClass: curDep.cls,
-      nextActionLabel: curDep.nextActionLabel,
-      nextActionArea: curDep.nextActionArea,
-      hasPublishedOnce: curDep.hasPublishedOnce,
-    });
-  }
-  for (const r of recents) {
-    if (!displayRows.some((x) => x.projectId === r.projectId)) {
-      displayRows.push(r);
-    }
-  }
-
-  const recentSec = h('section', { class: 'home-recent-section', id: 'home-recent-projects', 'aria-label': '최근 작업' }, [
-    h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;margin:0' }, [
-      h('b', { style: 'font-size:15.5px', text: `최근 작업 (${displayRows.length}건)` }),
-      displayRows.length > 0 ? h('span', { class: 'f-help', style: 'margin:0', text: '행사명 · 마지막 저장 시각 · 상태 · 다음 행동' }) : null,
     ]),
   ]);
+  wrap.appendChild(cardsGrid);
 
-  if (displayRows.length === 0) {
-    recentSec.appendChild(h('p', {
-      class: 'f-help',
-      style: 'margin:8px 0 0',
-      text: '이 프로필에 저장된 최근 작업이 아직 없습니다. 위 [홈페이지 제작 → 새로 만들기]로 첫 학술행사 홈페이지를 시작해 보세요.',
-    }));
-  } else {
-    const listBox = h('div', { class: 'home-recent-list' });
-    displayRows.slice(0, 6).forEach((item) => {
-      const timeTxt = formatSavedTimeKo(item.savedAt);
-      const openAndRoute = async (routeKind) => {
-        if (!item.isActiveMemory) {
-          await executeAtomicProjectSwitch(makeProjectHooks(), async () => {
-            const { proj, assets } = await loadProjectWithAssetsFromVault(item.projectId);
-            return {
-              data: proj.data,
-              assets,
-              isLocalRecent: true,
-              kindKo: '최근 작업',
-              restoredItems: [`행사명(${proj.titleKo})`],
-              recheckItems: [],
-              toastMsg: `"${proj.titleKo}" 작업을 열었습니다.`,
-            };
-          });
-        }
-        if (routeKind === 'ops-republish') {
-          githubOpsUiState.subMode = 'update-site';
-          navigateToArea('ops', 'ops-3');
-        } else if (routeKind === 'ops-check') {
-          githubOpsUiState.subMode = 'check-status';
-          navigateToArea('ops', 'ops-5');
-        } else if (routeKind === 'ops-first') {
-          githubOpsUiState.subMode = 'first-publish';
-          navigateToArea('ops', 'ops-1');
-        } else if (routeKind === 'manage') {
-          if (!projectUiState.editBaselineData) projectUiState.editBaselineData = cloneJson(state.data);
-          projectUiState.editHubActive = true;
-          navigateToArea('manage', 'manage-2');
-        } else {
-          navigateToArea('create', 'create-4');
-        }
-      };
+  // 5. 비차단 사전 준비 안내 (업무용 Google 계정, GitHub 기관 조직/권한, 서울대 FactChat API 키 연결)
+  const orgReady = loadOrgReadiness();
+  const fc = readinessUiState.factchat || {};
+  const fcConnected = Boolean(fc.configured && fc.state && fc.state !== 'disconnected');
+  const fcVerified = ['auth_verified', 'image_supported', 'generation_succeeded'].includes(fc.state);
 
-      listBox.appendChild(h('div', { class: 'home-recent-row', 'data-recent-project-id': item.projectId }, [
-        h('div', { class: 'home-recent-info' }, [
-          h('div', { class: 'home-recent-title-line' }, [
-            h('b', { style: 'font-size:14.5px', text: item.titleKo }),
-            h('span', { class: `badge ${item.deployClass === 'ok' ? 'ok' : (item.deployClass === 'warn' ? 'warn' : '')}`, text: item.deployLabel }),
-          ]),
-          h('div', {
-            class: 'home-recent-meta-line',
-            text: `${timeTxt ? `${timeTxt} 저장` : '방금 작업 중'} · 추천 다음 행동: ${item.nextActionLabel || '제작 이어하기'}`,
-          }),
+  wrap.appendChild(h('details', { class: 'home-readiness-accordion', id: 'home-readiness-guide' }, [
+    h('summary', { class: 'home-readiness-summary' }, [
+      h('div', { class: 'home-readiness-sum-left' }, [
+        h('strong', { text: '처음 사용 전 준비 안내 · 3가지' }),
+        h('span', { text: '지금 계정이 없어도 디자인 선택과 홈페이지 제작은 바로 시작할 수 있습니다' }),
+      ]),
+      h('span', {
+        class: 'home-fc-pill ' + (fcConnected ? 'is-on' : ''),
+        text: fcConnected ? (fcVerified ? 'FactChat 연결됨' : 'FactChat 설정됨') : 'FactChat 미연결(선택)',
+      }),
+    ]),
+    h('div', { class: 'home-readiness-grid' }, [
+      h('div', { class: 'home-ready-item' }, [
+        h('div', { class: 'home-ready-head' }, [
+          h('strong', { text: '1. 업무용 Google 계정 준비' }),
+          h('span', { class: 'badge ' + (orgReady.googleReady === 'yes' ? 'ok' : ''), text: orgReady.googleReady === 'yes' ? '준비됨' : '신청 접수 시 필요' }),
         ]),
+        h('p', { text: '참가 신청을 Google Forms·Sheets로 받을 때 개인 계정 대신 학과·연구실 업무용 계정을 쓰면 담당자 변경 시에도 안전하게 인수인계됩니다.' }),
+        h('button', {
+          type: 'button',
+          class: 'mini ghost',
+          text: '계정 준비 안내 보기 →',
+          onclick: () => navigateToArea('create', 'create-1'),
+        }),
+      ]),
+      h('div', { class: 'home-ready-item' }, [
+        h('div', { class: 'home-ready-head' }, [
+          h('strong', { text: '2. GitHub 기관 조직과 사용자별 권한 준비' }),
+          h('span', { class: 'badge ' + (orgReady.githubOrgName ? 'ok' : ''), text: orgReady.githubOrgName ? `${orgReady.githubOrgName}` : '공개 시 필요' }),
+        ]),
+        h('p', { text: '무료 홈페이지 공개(GitHub Pages)를 위해 학과·연구소 GitHub 조직(Organization)을 만들고 직원별 계정 권한을 부여합니다.' }),
+        h('button', {
+          type: 'button',
+          class: 'mini ghost',
+          text: '조직·권한 설정 안내 →',
+          onclick: () => navigateToArea('create', 'create-1'),
+        }),
+      ]),
+      h('div', { class: 'home-ready-item' }, [
+        h('div', { class: 'home-ready-head' }, [
+          h('strong', { text: '3. 서울대학교 FactChat API 키 연결' }),
+          h('span', { class: 'badge ' + (fcConnected ? 'ok' : ''), text: fcConnected ? '연결됨' : '선택 사항' }),
+        ]),
+        h('p', { text: '행사계획서 AI 자동 정리나 맞춤 학술 이미지 생성이 필요할 때 이 컴퓨터에만 안전하게 연결합니다. 키가 없어도 모든 템플릿과 편집을 쓸 수 있습니다.' }),
         h('div', { class: 'row', style: 'gap:6px;margin:0;flex-wrap:wrap' }, [
           h('button', {
             type: 'button',
-            class: 'btn-sm',
-            text: `${item.nextActionLabel || '제작 이어하기'} →`,
-            onclick: () => openAndRoute(item.nextActionArea || 'create'),
+            class: 'mini',
+            id: 'btn-home-open-factchat-modal',
+            text: fcConnected ? 'FactChat 연결 상태 · 키 관리' : 'FactChat API 키 연결하기',
+            onclick: () => focusOrOpenFactchatKeyEntry(),
           }),
-          item.nextActionArea !== 'manage' ? h('button', {
+          h('button', {
             type: 'button',
-            class: 'btn-sm ghost',
-            text: '기존 내용 고치기',
-            onclick: () => openAndRoute('manage'),
-          }) : null,
+            class: 'mini ghost',
+            id: 'btn-home-open-os-guide',
+            text: '처음 실행 · 설정 도움말',
+            onclick: () => { readinessUiState.helpModalOpen = true; renderStudioModals(); },
+          }),
         ]),
-      ]));
-    });
-    recentSec.appendChild(listBox);
-  }
-  wrap.appendChild(recentSec);
+      ]),
+    ]),
+  ]));
+
   return wrap;
 }
 
@@ -3799,7 +4330,7 @@ function buildEffectiveSourceForRender() {
       modifiers: state.savedCheckpoint.modifiers || state.studio.modifiers,
     };
   }
-  return buildEffectivePreviewData(baseData, studioForRender);
+  return buildEffectivePreviewData(baseData, studioForRender, { publicDeployView: state.previewBuildMode === 'public' });
 }
 
 function renderPublicClearanceBanner(notes) {
