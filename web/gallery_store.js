@@ -1,3 +1,4 @@
+import { scopedDbName, applyInstanceOrSessionMeta } from './storage_ns.js';
 // 공용 로컬 사진 갤러리 · 사용자 업로드(EXIF 제거) · AI 생성 후보 보관함 (IndexedDB 영구 분리 저장소)
 // 행사별 초안(localStorage / conf-builder)과 완전히 분리되어 '새 행사', '예시 불러오기', '선택 해제', 새로고침 후에도 유지된다.
 
@@ -141,7 +142,7 @@ const fullUrlCache = new Map();
 function openGalleryDb() {
   return new Promise((resolve, reject) => {
     try {
-      const req = indexedDB.open(SHARED_GALLERY_DB, SHARED_GALLERY_VER);
+      const req = indexedDB.open(scopedDbName(SHARED_GALLERY_DB), SHARED_GALLERY_VER);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains('items')) db.createObjectStore('items', { keyPath: 'id' });
@@ -650,6 +651,7 @@ export async function checkLocalServerGallery() {
     clearTimeout(tid);
     if (!res.ok) return { connected: false };
     const info = await res.json();
+    applyInstanceOrSessionMeta(info);
     return {
       connected: true,
       sessionToken: info.session_token || '',
@@ -1144,4 +1146,31 @@ export async function importMyPhotosPrivateBackupZip(zipUint8) {
     if (p && typeof p.id === 'string') await savePhotoPref(p.id, p);
   }
   return { ok: true, restoredCount: restored };
+}
+
+
+export async function connectCustomLocalGalleryZipFile(file, sessionToken = '') {
+  if (!file) throw new Error('연결할 사진 ZIP 파일을 선택해 주세요.');
+  const buf = new Uint8Array(await file.arrayBuffer());
+  if (sessionToken) {
+    try {
+      let bin = '';
+      for (let i = 0; i < buf.length; i += 0x8000) {
+        bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+      }
+      await fetch('/api/local-gallery/connect-zip', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Studio-Session': sessionToken,
+        },
+        body: JSON.stringify({
+          filename: file.name || 'custom-gallery.zip',
+          bytes_b64: btoa(bin),
+        }),
+      });
+    } catch (e) { /* 로컬 서버 미연결 시에도 브라우저 갤러리에 즉시 가져옴 */ }
+  }
+  return await importBrochureGalleryZip(buf);
 }

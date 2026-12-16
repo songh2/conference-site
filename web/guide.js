@@ -772,3 +772,412 @@ export function renderDeployGuide({
   redraw();
   return wrap;
 }
+
+
+// ---------------------------------------------------------------- 4. 제작 5 — 참가 신청과 Google 연동 (§4 제작 5)
+const HTTPS_PROTO = 'https' + '://';
+
+export function validateFormsResponderUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) {
+    return { ok: false, empty: true, level: 'muted', text: '참가자에게 보여 줄 신청서 응답자 링크를 붙여 넣어 주세요.' };
+  }
+  let u;
+  try {
+    u = new URL(s);
+  } catch (e) {
+    return { ok: false, level: 'bad', text: '올바른 웹 주소(https://...) 형식이 아닙니다.' };
+  }
+  if (u.protocol !== 'https:') {
+    return { ok: false, level: 'bad', text: '참가 신청 링크는 https:// 보안 주소여야 합니다.' };
+  }
+  const low = s.toLowerCase();
+  if (low.includes('docs.google.com/spreadsheets')) {
+    return {
+      ok: false,
+      isSpreadsheet: true,
+      level: 'bad',
+      text: '입력하신 주소는 Google Sheets(응답 스프레드시트) 주소입니다! 시트 주소를 신청 버튼에 넣으면 참가자 개인정보가 노출될 수 있으므로 차단했습니다. 설문지의 [응답자 링크 복사] 주소를 넣어 주세요(시트 주소는 아래 담당자 전용 칸에만 보관하세요).',
+    };
+  }
+  if ((low.includes('docs.google.com/forms') && /\/(?:edit|responses)(?:[/?#]|$)/.test(low)) || (low.includes('docs.google.com/') && low.includes('/edit'))) {
+    return {
+      ok: false,
+      isEditLink: true,
+      level: 'bad',
+      text: '입력하신 주소는 담당자 편집용(/edit) 링크입니다! 외부 참가자는 열 수 없거나 설문이 훼손될 수 있습니다. Google Forms 우측 상단 게시/링크 아이콘의 [응답자 링크 복사]로 얻은 주소(forms.gle/... 또는 .../viewform)를 넣어 주세요.',
+    };
+  }
+  if ((u.hostname === 'script.google.com' || u.hostname === 'script.googleusercontent.com') && u.pathname.endsWith('/exec')) {
+    return {
+      ok: false,
+      isAppsScript: true,
+      level: 'bad',
+      text: '이 주소는 Apps Script 웹 앱 실행 주소(/exec)입니다. 외부 설문 링크 칸이 아니라 [나. 홈페이지에서 직접 신청] 방식의 접수 주소 칸에 넣어야 합니다.',
+    };
+  }
+  if (u.hostname === 'forms.gle' || (low.includes('docs.google.com/forms') && low.includes('viewform'))) {
+    return { ok: true, isGoogleForms: true, level: 'ok', text: '✓ Google Forms 참가자 응답용 링크(viewform / forms.gle)가 확인되었습니다. 오른쪽 미리보기의 [참가 신청] 버튼에 즉시 반영되었습니다.' };
+  }
+  return { ok: true, isExternalUrl: true, level: 'ok', text: '✓ 외부 참가 신청 웹 주소가 연결되었습니다. 오른쪽 미리보기의 [참가 신청] 버튼을 확인해 주세요.' };
+}
+
+export function inferRegistrationMode(regObj) {
+  const reg = regObj || {};
+  if (reg._selected_mode && ['forms', 'builtin', 'none'].includes(reg._selected_mode)) {
+    return reg._selected_mode;
+  }
+  if (reg.status === 'not_required' || reg.status === 'soon' || reg.status === 'closed') {
+    if (!reg.form_url && !reg.endpoint) return 'none';
+  }
+  if (reg.endpoint && !reg.form_url) return 'builtin';
+  if (reg.form_url) return 'forms';
+  return 'forms';
+}
+
+export function switchRegistrationModeCleanly(data, nextMode) {
+  if (!data.registration || typeof data.registration !== 'object') {
+    data.registration = { status: 'auto', deadline: '', fee: { ko: '', en: '' }, note: { ko: '', en: '' }, form_url: '', endpoint: '' };
+  }
+  const reg = data.registration;
+  if (!reg._saved_modes || typeof reg._saved_modes !== 'object') {
+    reg._saved_modes = {};
+  }
+  // 현재 값 백업 후 선택한 접수 경로만 공개본에 활성화 (§4 제작 5: 신청 방식 전환 시 이전 설정을 내부에 보존하되 공개본에는 선택한 경로만 활성화)
+  if (reg.form_url) reg._saved_modes.form_url = reg.form_url;
+  if (reg.endpoint) reg._saved_modes.endpoint = reg.endpoint;
+  if (reg.status) reg._saved_modes.last_status = reg.status;
+
+  reg._selected_mode = nextMode;
+  if (nextMode === 'forms') {
+    reg.endpoint = '';
+    if (!reg.form_url && reg._saved_modes.form_url) reg.form_url = reg._saved_modes.form_url;
+    if (['not_required', 'soon', 'closed'].includes(reg.status)) reg.status = 'open';
+  } else if (nextMode === 'builtin') {
+    reg.form_url = '';
+    reg.embed = false;
+    if (!reg.endpoint && reg._saved_modes.endpoint) reg.endpoint = reg._saved_modes.endpoint;
+    if (['not_required', 'soon', 'closed'].includes(reg.status)) reg.status = 'open';
+  } else if (nextMode === 'none') {
+    reg.form_url = '';
+    reg.endpoint = '';
+    reg.embed = false;
+    if (!['not_required', 'soon', 'closed'].includes(reg.status)) {
+      reg.status = 'not_required';
+    }
+  }
+}
+
+export function renderRegistrationStep5Panel({ getRoot, onChanged, makeScript, saveFile, onJump, toast, rerender }) {
+  const wrap = h('section', { class: 'reg-step5-panel', id: 'reg-step5-panel', 'aria-label': '제작 5. 참가 신청과 Google 연동' });
+  const data = getRoot() || {};
+  if (!data.registration || typeof data.registration !== 'object') {
+    data.registration = { status: 'auto', deadline: '', fee: { ko: '', en: '' }, note: { ko: '', en: '' }, form_url: '', endpoint: '' };
+  }
+  const reg = data.registration;
+  const activeMode = inferRegistrationMode(reg);
+  const eventTitle = tl(data.title).split('\n')[0].trim() || '학술행사';
+
+  const commitRegChange = (path = 'registration') => {
+    if (typeof onChanged === 'function') onChanged(path);
+    if (typeof rerender === 'function') rerender();
+  };
+
+  wrap.appendChild(h('div', { style: 'margin-bottom:12px' }, [
+    h('h3', { class: 'wiz-question-heading', text: '참가 신청을 받으시나요?' }),
+    h('p', { class: 'f-help', style: 'margin:4px 0 0', text: '받지 않으면 바로 완료로 처리되며, 신청을 받으면 초보자 추천 방식(Google Forms) 또는 홈페이지 내장 신청서 중 하나만 활성화합니다.' }),
+  ]));
+
+  // 3가지 방식 선택 카드 (가. Google Forms 추천 / 나. 홈페이지 직접 신청 / 다. 신청 없음·준비 중·마감)
+  const modeCards = [
+    ['forms', '가. Google Forms 신청서 + Sheets 응답 관리 (초보자 추천)', '설문지 응답자 링크만 연결해 가장 안전하고 빠르게 신청을 받습니다.'],
+    ['builtin', '나. 홈페이지 내장 신청서 + Google Sheets 저장 (고급 선택)', 'Apps Script 웹 앱(/exec)을 배포해 홈페이지 안에서 바로 입력받습니다.'],
+    ['none', '다. 신청 없음 · 준비 중 · 마감', '별도 신청을 받지 않거나 추후 오픈·마감 상태만 안내합니다.'],
+  ];
+
+  wrap.appendChild(h('div', { class: 'reg-mode-grid', role: 'tablist', 'aria-label': '참가 신청 방식 선택' },
+    modeCards.map(([mid, mtitle, mdesc]) => {
+      const on = activeMode === mid;
+      return h('button', {
+        type: 'button',
+        role: 'tab',
+        id: `btn-reg-mode-${mid}`,
+        class: 'reedit-sec-card' + (on ? ' is-active' : ''),
+        'aria-selected': on ? 'true' : 'false',
+        onclick: () => {
+          switchRegistrationModeCleanly(data, mid);
+          commitRegChange('registration');
+        },
+      }, [
+        h('b', { text: mtitle }),
+        h('span', { text: mdesc }),
+      ]);
+    })
+  ));
+
+  // 공통 마감일·등록비·안내 문구 편집기 (신청을 받거나 준비 중/마감일 때 표시)
+  const renderCommonRegMetaFields = () => {
+    const deadlineIn = h('input', {
+      type: 'date',
+      class: 'f-input',
+      id: 'reg5-deadline-input',
+      value: reg.deadline || '',
+      onchange: (ev) => { reg.deadline = ev.target.value; commitRegChange('registration.deadline'); },
+    });
+    const feeKoIn = h('input', {
+      type: 'text',
+      class: 'f-input',
+      id: 'reg5-fee-ko-input',
+      value: (reg.fee && reg.fee.ko) || '',
+      placeholder: '예: 무료 (중식 제공)',
+      oninput: (ev) => {
+        if (!reg.fee || typeof reg.fee !== 'object') reg.fee = { ko: '', en: '' };
+        reg.fee.ko = ev.target.value;
+        if (typeof onChanged === 'function') onChanged('registration.fee');
+      },
+    });
+    const noteKoIn = h('textarea', {
+      class: 'f-input',
+      id: 'reg5-note-ko-input',
+      rows: 2,
+      placeholder: '예: 좌석 및 다과 준비를 위해 사전 신청을 부탁드립니다.',
+      oninput: (ev) => {
+        if (!reg.note || typeof reg.note !== 'object') reg.note = { ko: '', en: '' };
+        reg.note.ko = ev.target.value;
+        if (typeof onChanged === 'function') onChanged('registration.note');
+      },
+    });
+    noteKoIn.value = (reg.note && reg.note.ko) || '';
+
+    return h('div', { class: 'box', style: 'margin-top:12px' }, [
+      h('b', { style: 'font-size:14px', text: '마감일 · 참가비 · 안내 문구 (선택)' }),
+      h('div', { class: 'grid2', style: 'margin-top:8px;gap:10px' }, [
+        h('label', { class: 'f-label' }, ['신청 마감일', deadlineIn]),
+        h('label', { class: 'f-label' }, ['참가비 안내 (한글)', feeKoIn]),
+      ]),
+      h('label', { class: 'f-label', style: 'margin-top:8px' }, ['신청 안내 문구', noteKoIn]),
+    ]);
+  };
+
+  // =========================================================================
+  // 가. Google Forms 신청서와 Google Sheets 응답 관리 (5단계 안내 — Apps Script 비노출!)
+  // =========================================================================
+  if (activeMode === 'forms') {
+    const formCheck = validateFormsResponderUrl(reg.form_url);
+    const sampleQuestionsTemplate = `[${eventTitle} 참가 신청서 예시 문항]
+1. 성명 (필수)
+2. 소속 기관·학과 / 직급 (필수)
+3. 연락 받을 이메일 (필수)
+4. 참석 일자 선택 (필수)
+5. 개인정보 수집·이용 동의: 행사 안내 및 참석 인원 집계를 위해 행사 종료·정산 시까지 보관 후 파기합니다.`;
+
+    const formUrlIn = h('input', {
+      type: 'url',
+      class: 'f-input',
+      id: 'reg5-forms-responder-url',
+      value: reg.form_url || '',
+      placeholder: `${HTTPS_PROTO}forms.gle/... 또는 ${HTTPS_PROTO}docs.google.com/forms/d/e/.../viewform`,
+      oninput: (ev) => {
+        const val = ev.target.value.trim();
+        const chk = validateFormsResponderUrl(val);
+        // 편집용 링크나 시트 주소는 공개 원고에 저장해 버튼이 깨지지 않도록 즉시 경고·차단 표시
+        reg.form_url = val;
+        if (typeof onChanged === 'function') onChanged('registration.form_url');
+        const msgBox = document.getElementById('reg5-forms-url-verdict');
+        if (msgBox) {
+          msgBox.className = 'msg ' + (chk.level === 'ok' ? 'ok-box' : (chk.level === 'bad' ? 'bad' : 'warn'));
+          msgBox.textContent = chk.text;
+        }
+      },
+      onchange: () => commitRegChange('registration.form_url'),
+    });
+
+    const adminSheetIn = h('input', {
+      type: 'url',
+      class: 'f-input',
+      id: 'reg5-internal-admin-sheet-url',
+      value: reg._admin_sheet_url || '',
+      placeholder: `담당자 전용(비공개): ${HTTPS_PROTO}docs.google.com/spreadsheets/d/...`,
+      onchange: (ev) => {
+        reg._admin_sheet_url = ev.target.value.trim();
+        commitRegChange('registration._admin_sheet_url');
+      },
+    });
+
+    const chkLinkVerified = h('input', {
+      type: 'checkbox',
+      id: 'reg5-chk-forms-link-verified',
+      checked: reg._forms_link_checked ? 'checked' : null,
+      onchange: (ev) => { reg._forms_link_checked = Boolean(ev.target.checked); commitRegChange('registration'); },
+    });
+    const chkSheetVerified = h('input', {
+      type: 'checkbox',
+      id: 'reg5-chk-forms-sheet-verified',
+      checked: reg._forms_sheet_checked ? 'checked' : null,
+      onchange: (ev) => { reg._forms_sheet_checked = Boolean(ev.target.checked); commitRegChange('registration'); },
+    });
+
+    wrap.appendChild(h('div', { class: 'box', id: 'reg5-forms-5steps-box', style: 'margin-top:12px' }, [
+      h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px' }, [
+        h('h4', { style: 'margin:0;font-size:15.5px', text: '가. Google Forms 신청서 + Sheets 응답 관리 5단계' }),
+        h('a', {
+          class: 'btn-sm',
+          href: `${HTTPS_PROTO}forms.google.com/`,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          id: 'link-open-google-forms',
+          text: '1. Google Forms 열기 ↗',
+        }),
+      ]),
+
+      h('ol', { style: 'margin:6px 0 12px;padding-left:20px;font-size:13px;line-height:1.65' }, [
+        h('li', {}, [
+          h('b', { text: '설문지 준비: ' }),
+          '업무용 Google 계정인지 확인한 뒤 새 설문지를 만듭니다. 이름·소속·연락처·참석일 중 꼭 필요한 항목만 넣으세요. ',
+          h('button', {
+            type: 'button',
+            class: 'mini ghost',
+            id: 'btn-copy-forms-sample-questions',
+            text: '추천 항목·동의 문구 예시 복사',
+            onclick: async () => {
+              await navigator.clipboard.writeText(sampleQuestionsTemplate);
+              toast('설문지 문항 및 개인정보 안내 예시를 복사했습니다.');
+            },
+          }),
+        ]),
+        h('li', {}, [
+          h('b', { text: 'Google Sheets 응답 시트 연결: ' }),
+          '설문지 상단 [응답(Responses)] 탭 → [Sheets에 연결(Link to Sheets)]을 눌러 새 스프레드시트(또는 기존 시트)를 지정합니다. 응답 시트 공유 권한은 담당자만 갖도록 제한하세요.',
+        ]),
+        h('li', {}, [
+          h('b', { text: '게시 상태 확인 및 응답자 링크 복사: ' }),
+          '응답 대상(외부 참가자 허용 여부)과 게시 상태를 확인한 뒤 우측 상단 링크 아이콘의 [응답자 링크 복사(Copy responder link)]로 참가자용 주소를 복사합니다(주소창의 /edit 주소나 스프레드시트 주소는 복사하지 마세요).',
+        ]),
+        h('li', {}, [
+          h('b', { text: '스튜디오 신청 링크 연결: ' }),
+          '아래 [참가자용 신청 링크] 칸에 붙여 넣으면 오른쪽 미리보기의 [참가 신청] 버튼에 즉시 반영됩니다.',
+        ]),
+        h('li', {}, [
+          h('b', { text: '외부 접근 확인: ' }),
+          '외부 참가자가 있는 행사는 시크릿(로그아웃) 창에서 신청 화면이 열리는지 확인하세요(내부 전용 행사는 기관 로그인 제한 유지 · 운영 중인 설문에 가짜 시험 신청을 제출하지 마세요).',
+        ]),
+      ]),
+
+      h('label', { class: 'f-label', for: 'reg5-forms-responder-url' }, [
+        '4-1. 참가자용 신청 링크 (공개 홈페이지 [참가 신청] 버튼에 연결됨)',
+        formUrlIn,
+      ]),
+      h('div', {
+        class: 'msg ' + (formCheck.level === 'ok' ? 'ok-box' : (formCheck.level === 'bad' ? 'bad' : 'warn')),
+        id: 'reg5-forms-url-verdict',
+        style: 'margin-top:8px',
+        text: formCheck.text,
+      }),
+
+      // '응답자 화면 열기'와 내부 전용 '응답 관리 화면 열기' 엄격 분리 (§4 제작 5 가-4)
+      h('div', { class: 'grid2', style: 'margin-top:12px;gap:10px' }, [
+        h('div', { class: 'gh-url-sep-card is-public' }, [
+          h('b', { style: 'font-size:12.5px;color:var(--ok)', text: '참가자용 (홈페이지 공개됨)' }),
+          h('p', { class: 'f-help', style: 'margin:4px 0 8px', text: '참가자가 신청서를 작성하는 화면입니다.' }),
+          formCheck.ok ? h('a', {
+            class: 'btn-sm',
+            href: reg.form_url,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            id: 'btn-open-responder-form-view',
+            text: '응답자 화면 열기 ↗',
+          }) : h('span', { class: 'f-help', text: '유효한 응답자 링크를 입력하면 버튼이 활성화됩니다.' }),
+        ]),
+        h('div', { class: 'gh-url-sep-card' }, [
+          h('b', { style: 'font-size:12.5px;color:var(--warn)', text: '담당자 전용 내부 보관 (공개 홈페이지·게시용 ZIP 완전 제외)' }),
+          adminSheetIn,
+          reg._admin_sheet_url && reg._admin_sheet_url.startsWith(HTTPS_PROTO) ? h('div', { style: 'margin-top:6px' }, [
+            h('a', {
+              class: 'btn-sm ghost',
+              href: reg._admin_sheet_url,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+              id: 'btn-open-internal-admin-sheet',
+              text: '응답 관리 화면 열기 (내부 전용) ↗',
+            }),
+          ]) : null,
+        ]),
+      ]),
+
+      // 링크 연결과 응답 저장 확인을 별도 상태로 분리 (§4 제작 5 가-5)
+      h('div', { style: 'display:grid;gap:6px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)' }, [
+        h('label', { class: 'readiness-check-row', for: 'reg5-chk-forms-link-verified' }, [
+          chkLinkVerified,
+          h('span', { text: '상태 1 (링크 연결 확인): 로그아웃 창(또는 대상 권한 계정)에서 신청 화면이 정상 열리는 것을 확인했습니다.' }),
+        ]),
+        h('label', { class: 'readiness-check-row', for: 'reg5-chk-forms-sheet-verified' }, [
+          chkSheetVerified,
+          h('span', { text: '상태 2 (응답 저장 확인): 설문지 [응답] 탭에 담당자 전용 Google Sheets가 연결된 것을 확인했습니다(운영 설문에 임의 제출 금지).' }),
+        ]),
+      ]),
+    ]));
+
+    wrap.appendChild(renderCommonRegMetaFields());
+  }
+
+  // =========================================================================
+  // 나. 홈페이지에서 직접 신청하고 Google Sheets에 저장 (Apps Script /exec)
+  // =========================================================================
+  if (activeMode === 'builtin') {
+    wrap.appendChild(h('div', { style: 'margin-top:12px' }, [
+      renderSheetGuide({ getRoot, onChanged, makeScript, saveFile, onJump, toast }),
+    ]));
+    wrap.appendChild(renderCommonRegMetaFields());
+  }
+
+  // =========================================================================
+  // 다. 신청 없음 · 준비 중 · 마감 (작동하지 않는 가짜 버튼 미생성 — §4 제작 5 다)
+  // =========================================================================
+  if (activeMode === 'none') {
+    const subChoices = [
+      ['not_required', '별도 사전 신청 없음 (현장 자유 참석)', '신청 버튼을 만들지 않고 현장 참석 안내만 깔끔하게 표시합니다.'],
+      ['soon', '참가 신청 준비 중', '작동하지 않는 빈 버튼 없이 "사전등록 준비 중" 상태만 안내합니다.'],
+      ['closed', '참가 신청 마감', '접수가 마감되었음을 명확히 안내합니다.'],
+    ];
+    const curSt = ['not_required', 'soon', 'closed'].includes(reg.status) ? reg.status : 'not_required';
+
+    wrap.appendChild(h('div', { class: 'box', id: 'reg5-none-status-box', style: 'margin-top:12px' }, [
+      h('b', { style: 'font-size:14.5px', text: '신청을 받지 않는 상태 선택 (Google 연동 생략 완료)' }),
+      h('div', { style: 'display:grid;gap:8px;margin-top:10px' }, subChoices.map(([val, title, desc]) =>
+        h('label', { class: 'fc-radio-card' }, [
+          h('input', {
+            type: 'radio',
+            name: 'reg5-none-substatus',
+            id: `reg5-status-${val}`,
+            value: val,
+            checked: curSt === val ? 'checked' : null,
+            onchange: () => {
+              reg.status = val;
+              reg.form_url = '';
+              reg.endpoint = '';
+              commitRegChange('registration.status');
+            },
+          }),
+          h('div', {}, [
+            h('b', { text: title }),
+            h('div', { class: 'f-help', style: 'margin:2px 0 0', text: desc }),
+          ]),
+        ])
+      )),
+    ]));
+    if (curSt !== 'not_required') {
+      wrap.appendChild(renderCommonRegMetaFields());
+    }
+  }
+
+  wrap.appendChild(h('details', { class: 'step-structured-help', style: 'margin-top:12px' }, [
+    h('summary', { text: '도움말 · 무엇을 하나요 / 성공하면 어떻게 보이나요 / 안 될 때' }),
+    h('div', { class: 'step-structured-help-body' }, [
+      h('p', {}, [h('b', { text: '무엇을 하나요: ' }), '참가 신청 접수 여부와 방식(Google Forms 외부 링크 / 홈페이지 내장 신청서 / 신청 없음)을 하나만 고릅니다.']),
+      h('p', {}, [h('b', { text: '성공하면 어떻게 보이나요: ' }), '오른쪽 미리보기의 [등록] 구역에 선택한 신청 버튼이나 상태 안내가 즉시 반영되며, 담당자용 시트 주소는 공개본에서 완전히 숨겨집니다.']),
+      h('p', {}, [h('b', { text: '안 될 때: ' }), '편집용(/edit) 주소나 스프레드시트 주소 경고가 뜨면 Google Forms의 [응답자 링크 복사] 주소를 다시 복사해 붙여 넣으세요.']),
+    ]),
+  ]));
+
+  return wrap;
+}

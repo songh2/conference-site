@@ -659,7 +659,7 @@ def selftest_work_order_v2():
             esm_dir = tmp / "web_esm"
             esm_dir.mkdir(exist_ok=True)
             (esm_dir / "package.json").write_text('{"type":"module"}', encoding="utf-8")
-            for _jf in ("ai.js", "engine.js"):
+            for _jf in ("ai.js", "engine.js", "storage_ns.js"):
                 (esm_dir / _jf).write_text((ROOT / "web" / _jf).read_text(encoding="utf-8"), encoding="utf-8")
             js_test = esm_dir / "test_ai_p06.mjs"
             ai_url = (esm_dir / "ai.js").resolve().as_uri()
@@ -2934,8 +2934,12 @@ globalThis.window = { location: { hostname: '127.0.0.1' } };
 globalThis.document = { createElement: () => ({ style: {}, setAttribute(){}, appendChild(){}, addEventListener(){} }) };
 globalThis.localStorage = { getItem: () => null, setItem(){}, removeItem(){} };
 const { WIZARD_STEPS } = await import('./web/fields.js');
-const { parseGithubRepoUrl, parseParticipantPublicUrl, analyzeZipForGithubUpload, DEPLOY_VERIFY_STATES } = await import('./web/github_ops.js');
-const ok5 = WIZARD_STEPS.length === 5 && WIZARD_STEPS[4].title === '홈페이지 공개·운영';
+const { OPS_5_STEPS, parseGithubRepoUrl, parseParticipantPublicUrl, analyzeZipForGithubUpload, DEPLOY_VERIFY_STATES } = await import('./web/github_ops.js');
+const { MANAGE_4_STEPS } = await import('./web/project_manager.js');
+const { applyInstanceOrSessionMeta } = await import('./web/storage_ns.js');
+applyInstanceOrSessionMeta({ app: 'conference-site-studio', profile_id: 'prf_test', tool_repo: { is_fork_or_renamed: true, primary_tool_repo: 'snu-dept/conf-studio-fork', protected_repos: ['songh2/conference-site', 'snu-dept/conf-studio-fork'] } });
+const rFork = parseGithubRepoUrl('https://github.com/snu-dept/conf-studio-fork');
+const ok5 = WIZARD_STEPS.length === 6 && OPS_5_STEPS.length === 5 && MANAGE_4_STEPS.length === 4 && !rFork.ok && rFork.isToolRepo === true;
 const r1 = parseGithubRepoUrl('https://github.com/example-lab/spring-2027');
 const rRoot = parseGithubRepoUrl('https://github.com/example-lab/example-lab.github.io');
 const rSelf = parseGithubRepoUrl('https://github.com/songh2/conference-site');
@@ -2960,11 +2964,348 @@ if (!(ok5 && r1.ok && r1.expectedPublicUrl === 'https://example-lab.github.io/sp
         ok(
             "scripts/factchat_adapter.py" not in manifest_paths
             and "scripts/studio_server.py" not in manifest_paths
+            and "scripts/secret_store.py" not in manifest_paths
+            and "scripts/start_studio.py" not in manifest_paths
             and rp_audit.returncode == 0
             and "stepChecks.d5 = true" not in guide_src
             and node_gh_ok,
             "정적 매니페스트 서버 모듈 격리·필드 가이드 누락 0건·잘못된 siteInput 완료 판정 제거·5단계 GitHub URL/한도(25MiB/100개)/8상태 검증 통과",
         )
+
+        # 19. 직원별 PC 독립 실행(OS 비밀 저장소·포크/프로필 격리·다중 OS 사용자 차단·실행기) 및 3영역(제작6·운영5·관리4) 검증
+        print("19. 직원별 PC 독립 실행(WinCred/Keychain 격리·다중 사용자 차단·실행기) 및 제작(6)·운영(5)·관리(4) 검증")
+        import secret_store as SS_MOD
+        import factchat_adapter as FCA
+        import start_studio as START_MOD
+        import studio_server as SRV_MOD
+        import http.client
+        import threading
+
+        # (1) Windows WinCred CRED_PERSIST_LOCAL_MACHINE=2 (비로밍 기기 한정) 및 UTF-16LE 왕복·삭제 계약 시험 + Linux 미검증 백엔드 평문 미저장 확인
+        assert SS_MOD.CRED_TYPE_GENERIC == 1 and SS_MOD.CRED_PERSIST_LOCAL_MACHINE == 2
+        import ctypes as _ct
+
+        class _MockAdvapi32:
+            def __init__(self):
+                self.store = {}
+                self.last_error = 0
+                self._allocs = {}
+            def CredWriteW(self, pcred, flags):
+                cred = _ct.cast(pcred, _ct.POINTER(SS_MOD._CREDENTIALW)).contents
+                assert cred.Type == SS_MOD.CRED_TYPE_GENERIC
+                assert cred.Persist == SS_MOD.CRED_PERSIST_LOCAL_MACHINE
+                raw = bytes(_ct.string_at(cred.CredentialBlob, int(cred.CredentialBlobSize)))
+                self.store[(cred.TargetName, int(cred.Type))] = (raw, cred.UserName)
+                return True
+            def CredReadW(self, target, cred_type, flags, ppcred):
+                key = (str(target), int(cred_type))
+                if key not in self.store:
+                    self.last_error = SS_MOD.ERROR_NOT_FOUND
+                    return False
+                raw, uname = self.store[key]
+                buf = (_ct.c_ubyte * len(raw)).from_buffer_copy(raw)
+                cobj = SS_MOD._CREDENTIALW()
+                cobj.Type = cred_type
+                cobj.Persist = SS_MOD.CRED_PERSIST_LOCAL_MACHINE
+                cobj.CredentialBlobSize = len(raw)
+                cobj.CredentialBlob = _ct.cast(buf, _ct.POINTER(_ct.c_ubyte))
+                ptr = _ct.pointer(cobj)
+                addr = _ct.addressof(cobj)
+                self._allocs[addr] = (cobj, buf, ptr)
+                _ct.cast(ppcred, _ct.POINTER(_ct.POINTER(SS_MOD._CREDENTIALW)))[0] = ptr
+                return True
+            def CredFree(self, ptr):
+                pass
+            def CredDeleteW(self, target, cred_type, flags):
+                key = (str(target), int(cred_type))
+                if key not in self.store:
+                    self.last_error = SS_MOD.ERROR_NOT_FOUND
+                    return False
+                del self.store[key]
+                return True
+
+        mock_adv = _MockAdvapi32()
+        win_be = SS_MOD.WindowsCredManagerBackend(advapi_provider=mock_adv)
+        ok_ws, _ = win_be.save("ConferenceSiteStudio:factchat:prof_wintest123456", "김행정 (서울대)", "sk-wincred-utf16-한글안전-7788")
+        loaded_ws, _ = win_be.load("ConferenceSiteStudio:factchat:prof_wintest123456", "김행정 (서울대)")
+        ok_wd, _ = win_be.delete("ConferenceSiteStudio:factchat:prof_wintest123456", "김행정 (서울대)")
+        after_wd, _ = win_be.load("ConferenceSiteStudio:factchat:prof_wintest123456", "김행정 (서울대)")
+
+        old_dbus = os.environ.pop("DBUS_SESSION_BUS_ADDRESS", None)
+        try:
+            lin_headless = SS_MOD.LinuxSecretServiceBackend(secret_tool_bin="")
+            lin_st = lin_headless.status()
+            lin_save_ok, _ = lin_headless.save("svc", "acct", "sk-never-plaintext")
+        finally:
+            if old_dbus is not None:
+                os.environ["DBUS_SESSION_BUS_ADDRESS"] = old_dbus
+
+        ok(
+            win_be.available()
+            and ok_ws
+            and loaded_ws == "sk-wincred-utf16-한글안전-7788"
+            and ok_wd
+            and after_wd == ""
+            and (not lin_st["available"])
+            and lin_st["backend_id"] == "memory_only"
+            and (not lin_save_ok),
+            "Windows WinCred(CRED_PERSIST_LOCAL_MACHINE=2·UTF-16LE·한글 계정명) 왕복/삭제 계약 및 Linux 미검증 환경 메모리 전용 강등(평문 파일 0건) 통과",
+        )
+
+        class _InMemSecretBackend(SS_MOD.BaseSecretBackend):
+            os_family = "mock"
+            backend_id = "mock_os_vault"
+            backend_label_ko = "모의 OS 비밀 저장소"
+            def __init__(self):
+                self._db = {}
+            def status(self):
+                return {
+                    "available": True,
+                    "os_family": self.os_family,
+                    "backend_id": self.backend_id,
+                    "backend_label_ko": self.backend_label_ko,
+                    "reason_ko": "",
+                }
+            def save(self, service, account, secret_text):
+                self._db[(service, account)] = str(secret_text)
+                return True, ""
+            def load(self, service, account):
+                return self._db.get((service, account), ""), ""
+            def delete(self, service, account):
+                self._db.pop((service, account), None)
+                return True, ""
+
+        # (2) 원본 vs 포크 프로필 격리 + FACTCHAT_API_KEY 환경변수 자동 채택 차단 + 이번 연결 끊기 vs 저장 키 삭제 vs 키 교체 실패 시 기존 정상 키 보존
+        repo_orig = tmp / "서울대 학회 스튜디오 (원본)"
+        repo_fork = tmp / "바탕 화면" / "서울대 수리과학부 스튜디오 (포크)"
+        for rp in (repo_orig, repo_fork):
+            (rp / "scripts").mkdir(parents=True, exist_ok=True)
+            (rp / "web").mkdir(parents=True, exist_ok=True)
+        (repo_fork / ".git").mkdir(exist_ok=True)
+        (repo_fork / ".git" / "config").write_text('[remote "origin"]\n\turl = https://github.com/snu-math-admin/conf-studio-renamed.git\n', encoding="utf-8")
+
+        shared_os_vault = _InMemSecretBackend()
+        appdata_sim = tmp / "appdata_sim"
+        prof_orig = SS_MOD.StudioInstallationProfile(repo_orig, appdata_root=appdata_sim)
+        prof_fork = SS_MOD.StudioInstallationProfile(repo_fork, appdata_root=appdata_sim)
+        store_orig = SS_MOD.ProfileScopedSecretStore(prof_orig, backend=shared_os_vault)
+        store_fork = SS_MOD.ProfileScopedSecretStore(prof_fork, backend=shared_os_vault)
+
+        canary_a = "sk-snu-staffA-canary-9911223344"
+        canary_bad = "sk-snu-expired-bad-0000000000"
+        old_env_fc = os.environ.get("FACTCHAT_API_KEY")
+        os.environ["FACTCHAT_API_KEY"] = "sk-accidental-global-env-key-77777777"
+        try:
+            def _mock_fc_transport(method, url, headers=None, json_body=None, timeout_s=30):
+                auth = (headers or {}).get("Authorization", "")
+                if canary_bad in auth:
+                    return 401, {}, b'{"error":"invalid_api_key"}'
+                if "/models" in url:
+                    return 200, {}, json.dumps({"data": [{"id": "gemini-nano-banana-3", "type": "image"}]}).encode("utf-8")
+                return 200, {}, b'{"total": {"remaining": 42.5}}'
+
+            mgr_orig = FCA.FactChatRuntimeManager(secret_store=store_orig, transport_fn=_mock_fc_transport, allow_env_api_key=False)
+            env_ignored_ok = (not mgr_orig.has_key()) and mgr_orig.public_snapshot()["env_key_ignored"] is True
+
+            # 직원 A가 원본 폴더에서 저장 동의 후 연결 확인
+            mgr_orig.connect_key(canary_a, persist_os_store=True)
+            unverified_on_connect = mgr_orig.public_snapshot()["state"] == "configured_unverified"
+            mgr_orig.verify_connection()
+            verified_ok = mgr_orig.public_snapshot()["state"] == "image_supported"
+
+            # 같은 OS 계정에서 포크 폴더를 실행해도 원본의 저장 키로 자동 연결되지 않아야 함!
+            mgr_fork = FCA.FactChatRuntimeManager(secret_store=store_fork, transport_fn=_mock_fc_transport, allow_env_api_key=False)
+            fork_isolated_ok = (not mgr_fork.has_key()) and (prof_orig.profile_id != prof_fork.profile_id) and ("snu-math-admin/conf-studio-renamed" in prof_fork.tool_identity["protected_repos"])
+
+            # '키 교체' 실패 시 기존 정상 키(canary_a) 보존 확인
+            replace_failed = False
+            try:
+                mgr_orig.connect_key(canary_bad, persist_os_store=True, replace_mode=True, verify_on_replace=True)
+            except ValueError:
+                replace_failed = True
+            preserved_after_bad_replace = mgr_orig.has_key() and store_orig.load()[0] == canary_a and mgr_orig.public_snapshot()["state"] == "image_supported"
+
+            # '이번 연결 끊기'는 메모리만 비우고 OS 저장 키는 보존
+            mgr_orig.disconnect(clear_os_store=False)
+            disconnected_mem_kept_os = (not mgr_orig.has_key()) and store_orig.has_saved_key()
+
+            # 재실행 시 저장 키를 불러오되 상태는 'configured_unverified' (저장 사실만으로 인증 완료 표시 안 함)
+            mgr_orig_restart = FCA.FactChatRuntimeManager(secret_store=store_orig, transport_fn=_mock_fc_transport, allow_env_api_key=False)
+            restart_loaded_unverified = mgr_orig_restart.has_key() and mgr_orig_restart.public_snapshot()["state"] == "configured_unverified"
+
+            # '이 PC에서 저장한 키 삭제' 실행 시 완전 삭제
+            ok_del_key, _msg_del, snap_del = mgr_orig_restart.delete_saved_os_key(also_disconnect_memory=True)
+            deleted_cleanly = ok_del_key and (not store_orig.has_saved_key()) and (not snap_del["configured"])
+        finally:
+            if old_env_fc is None:
+                os.environ.pop("FACTCHAT_API_KEY", None)
+            else:
+                os.environ["FACTCHAT_API_KEY"] = old_env_fc
+
+        ok(
+            env_ignored_ok
+            and unverified_on_connect
+            and verified_ok
+            and fork_isolated_ok
+            and replace_failed
+            and preserved_after_bad_replace
+            and disconnected_mem_kept_os
+            and restart_loaded_unverified
+            and deleted_cleanly,
+            "프로필·포크별 키 격리, 환경변수 자동 채택 차단, 키 교체 실패 시 정상 키 보존, 이번 연결 끊기 vs 저장 키 삭제 검증 통과",
+        )
+
+        # (3) 동일 PC의 다른 OS 로그인 사용자 루프백 접근 차단(403) + 실행기 티켓 HttpOnly 쿠키 교환(302 URL 정제)
+        rt_multi = SRV_MOD.StudioRuntimeState(
+            profile_dir=tmp / "multi_user_profile",
+            secret_backend=shared_os_vault,
+            require_launch_ticket=True,
+            peer_uid_resolver=lambda _port, hdrs: 9999 if hdrs.get("X-Sim-Peer-Uid") == "other" else os.getuid(),
+            port_number=8765,
+        )
+        handler_cls = SRV_MOD.make_handler(rt_multi)
+        try:
+            httpd = SRV_MOD.ThreadingLoopbackServer(("127.0.0.1", 0), handler_cls)
+        except PermissionError:
+            httpd = None
+
+        if httpd is not None:
+            srv_port = httpd.server_address[1]
+            rt_multi.port_number = srv_port
+            t_srv = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t_srv.start()
+            try:
+                # 다른 OS 계정(UID 9999)이 /api/session 접근 시 403 차단
+                c1 = http.client.HTTPConnection("127.0.0.1", srv_port, timeout=3)
+                c1.request("GET", "/api/session", headers={"Host": f"127.0.0.1:{srv_port}", "X-Sim-Peer-Uid": "other"})
+                r_other = c1.getresponse()
+                st_other = r_other.status
+                body_other = json.loads(r_other.read().decode("utf-8"))
+                c1.close()
+
+                # 티켓 없이 require_launch_ticket 서버 접근 시 403 차단
+                c2 = http.client.HTTPConnection("127.0.0.1", srv_port, timeout=3)
+                c2.request("GET", "/api/session", headers={"Host": f"127.0.0.1:{srv_port}"})
+                r_noticket = c2.getresponse()
+                st_noticket = r_noticket.status
+                r_noticket.read()
+                c2.close()
+
+                # 실행기 티켓 접속 시 302 리다이렉트로 주소창 쿼리 제거 + HttpOnly 쿠키 발급 -> 본인 세션 정상 조회
+                c3 = http.client.HTTPConnection("127.0.0.1", srv_port, timeout=3)
+                c3.request("GET", f"/?studio_ticket={rt_multi.launch_ticket}", headers={"Host": f"127.0.0.1:{srv_port}"})
+                r_tk = c3.getresponse()
+                st_tk = r_tk.status
+                loc_hdr = r_tk.getheader("Location") or ""
+                set_ck = r_tk.getheader("Set-Cookie") or ""
+                r_tk.read()
+                cookie_kv = set_ck.split(";", 1)[0]
+                c3.request("GET", "/api/session", headers={"Host": f"127.0.0.1:{srv_port}", "Cookie": cookie_kv})
+                r_owner = c3.getresponse()
+                st_owner = r_owner.status
+                body_owner = json.loads(r_owner.read().decode("utf-8"))
+                c3.close()
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+                rt_multi.cleanup()
+        else:
+            # Seatbelt 등 로컬 소켓 bind 가 제한된 샌드박스에서는 인메모리 소켓으로 동일 HTTP 핸들러를 직접 구동해 검증
+            class _MemSock:
+                def __init__(self, raw_req: bytes):
+                    self._r = io.BytesIO(raw_req)
+                    self._w = io.BytesIO()
+                def makefile(self, mode, *a, **kw):
+                    return self._r if "r" in mode else self._w
+                def sendall(self, data):
+                    self._w.write(data)
+                def close(self):
+                    pass
+
+            class _DummySrv:
+                server_name = "127.0.0.1"
+                server_port = 8765
+                server_address = ("127.0.0.1", 8765)
+
+            def _dispatch_mem_http(path, extra_headers=""):
+                raw = f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:8765\r\nConnection: close\r\n{extra_headers}\r\n".encode("utf-8")
+                ms = _MemSock(raw)
+                handler_cls(ms, ("127.0.0.1", 54321), _DummySrv())
+                resp_bytes = ms._w.getvalue()
+                head_b, _, body_b = resp_bytes.partition(b"\r\n\r\n")
+                head_lines = head_b.decode("iso-8859-1", errors="replace").split("\r\n")
+                status_code = int(head_lines[0].split(" ")[1])
+                hdrs = {}
+                for hl in head_lines[1:]:
+                    if ":" in hl:
+                        hk, hv = hl.split(":", 1)
+                        hdrs[hk.strip().lower()] = hv.strip()
+                return status_code, hdrs, body_b
+
+            try:
+                st_other, _, b_oth = _dispatch_mem_http("/api/session", "X-Sim-Peer-Uid: other\r\n")
+                body_other = json.loads(b_oth.decode("utf-8"))
+                st_noticket, _, _ = _dispatch_mem_http("/api/session")
+                st_tk, h_tk, _ = _dispatch_mem_http(f"/?studio_ticket={rt_multi.launch_ticket}")
+                loc_hdr = h_tk.get("location", "")
+                set_ck = h_tk.get("set-cookie", "")
+                cookie_kv = set_ck.split(";", 1)[0]
+                st_owner, _, b_own = _dispatch_mem_http("/api/session", f"Cookie: {cookie_kv}\r\n")
+                body_owner = json.loads(b_own.decode("utf-8"))
+            finally:
+                rt_multi.cleanup()
+
+        ok(
+            st_other == 403 and body_other.get("code") == "DIFFERENT_OS_USER"
+            and st_noticket == 403
+            and st_tk == 302 and "studio_ticket" not in loc_hdr and "HttpOnly" in set_ck
+            and st_owner == 200 and body_owner.get("ok") is True,
+            "동일 PC 다중 OS 사용자 루프백 접근 차단(403) 및 시작 실행기 HttpOnly 티켓 교환(URL 비밀 미노출) 통과",
+        )
+
+        # (4) Google Sheets 관리 주소 공개 유출 차단 + 단독 게시용 ZIP 검사 vs 내부 백업 ZIP 업로드 차단 + OS 실행기 3종 검증
+        d_sheet_test = json.loads((ROOT / "sites" / "example-2027" / "conference.json").read_text(encoding="utf-8"))
+        d_sheet_test["registration"]["form_url"] = "https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMn/edit#gid=0"
+        errs_sheet, _ = validate(d_sheet_test)
+        sheet_blocked_in_form_url = any(("응답 시트" in e or "spreadsheets" in e) for e in errs_sheet)
+
+        d_sheet_test["registration"]["form_url"] = "https://docs.google.com/forms/d/e/1FAIpQLScExample/viewform"
+        from build import protect_emails
+        d_sheet_test["registration"]["_admin_sheet_url"] = "https://docs.google.com/spreadsheets/d/1PrivateAdminOnlySheet999/edit"
+        pub_scrubbed, _ = protect_emails(d_sheet_test)
+        admin_sheet_scrubbed = "1PrivateAdminOnlySheet999" not in json.dumps(pub_scrubbed, ensure_ascii=False)
+
+        import bridge as WB_MOD
+        ho_tmp = tmp / "test_handover_block.zip"
+        ho_tmp.write_bytes(ho_zip_bytes)
+        pub_tmp = tmp / "test_public_pass.zip"
+        pub_tmp.write_bytes(pub_zip_buf.getvalue())
+        aud_ho_block = json.loads(WB_MOD.audit_uploaded_zip(str(ho_tmp)))
+        aud_pub_pass = json.loads(WB_MOD.audit_uploaded_zip(str(pub_tmp)))
+
+        win_cmd = (ROOT / "Start-Studio-Windows.cmd").read_bytes()
+        mac_cmd = ROOT / "Start-Studio-Mac.command"
+        lin_sh = ROOT / "start-studio-linux.sh"
+        cli_key_rejected = False
+        try:
+            subprocess.run([sys.executable, str(ROOT / "scripts" / "start_studio.py"), "--api-key=sk-should-fail"], check=True, capture_output=True)
+        except subprocess.CalledProcessError as cpe:
+            cli_key_rejected = (cpe.returncode == 2)
+        unextracted_detected = (START_MOD.check_not_inside_unextracted_zip(Path("C:/Users/Kim/AppData/Local/Temp/Temp1_conference-site.zip/conference-site"))[0] is False)
+
+        ok(
+            sheet_blocked_in_form_url
+            and admin_sheet_scrubbed
+            and (not aud_ho_block["ok"]) and aud_ho_block.get("is_internal_backup") is True
+            and aud_pub_pass["ok"] and aud_pub_pass.get("zip_kind") == "public_site"
+            and b"\r\n" in win_cmd and b"pause" in win_cmd.lower()
+            and mac_cmd.is_file() and os.access(mac_cmd, os.X_OK)
+            and lin_sh.is_file() and os.access(lin_sh, os.X_OK)
+            and cli_key_rejected
+            and unextracted_detected,
+            "담당자 시트 URL 비공개 격리, 운영 내 백업 ZIP 업로드 차단, OS별 실행기 3종(CRLF·권한·CLI 키 거부·미압축해제 감지) 통과",
+        )
+
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

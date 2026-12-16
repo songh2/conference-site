@@ -1,6 +1,13 @@
 // 브라우저 안 파이썬(Pyodide) 또는 로컬 루프백 서버(scripts/studio_server.py) 준비와 저장소 스크립트 호출,
 // 현재 행사에 참조된 파일(assets) 보관.
-// 공용 로컬 사진 갤러리(conf-studio-shared-gallery-v2)와는 별도 DB(conf-builder)로 분리되어 있다.
+// 설치 프로필별 격리 네임스페이스(web/storage_ns.js)를 적용해 동일 127.0.0.1:8765의 원본과 포크가 서로 덮어쓰지 않게 한다.
+
+import {
+  ensureStudioProfileInitialized,
+  applyInstanceOrSessionMeta,
+  scopedDbName,
+  studioProfileState,
+} from './storage_ns.js';
 
 export const PYODIDE_VERSION = '0.29.5';
 const PYODIDE_URL = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
@@ -12,14 +19,16 @@ let useNativeServer = false;
 let manifest = null;
 let booting = null;
 
-// ---------- 현재 행사 자산(assets): 메모리 + IndexedDB(conf-builder) ----------
+// ---------- 현재 행사 자산(assets): 메모리 + 프로필 격리 IndexedDB(conf-builder) ----------
 export const assets = new Map(); // 'assets/hero.jpg' -> { bytes: Uint8Array, type, name }
 
-const DB_NAME = 'conf-builder';
-function idb() {
+const BASE_DB_NAME = 'conf-builder';
+async function idb() {
+  await ensureStudioProfileInitialized();
+  const dbName = scopedDbName(BASE_DB_NAME);
   return new Promise((resolve, reject) => {
     try {
-      const req = indexedDB.open(DB_NAME, 1);
+      const req = indexedDB.open(dbName, 1);
       req.onupgradeneeded = () => req.result.createObjectStore('assets');
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -29,17 +38,19 @@ function idb() {
 async function idbDo(mode, fn) {
   try {
     const db = await idb();
-    return await new Promise((resolve, reject) => {
+    const out = await new Promise((resolve, reject) => {
       const tx = db.transaction('assets', mode);
       const store = tx.objectStore('assets');
       const r = fn(store);
       tx.oncomplete = () => resolve(r && r.result);
       tx.onerror = () => reject(tx.error);
     });
+    db.close();
+    return out;
   } catch (e) { return undefined; }
 }
 
-function uint8ToBase64(u8) {
+export function uint8ToBase64(u8) {
   let bin = '';
   const chunk = 0x8000;
   for (let i = 0; i < u8.length; i += chunk) {
@@ -61,6 +72,7 @@ async function syncNativeAsset(action, path, bytes = null) {
   if (action === 'put' && bytes) payload.bytes_b64 = uint8ToBase64(bytes);
   const r = await fetch('/api/bridge/asset', {
     method: 'POST',
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', 'X-Studio-Session': nativeSessionToken },
     body: JSON.stringify(payload),
   });
@@ -71,6 +83,7 @@ async function syncNativeAsset(action, path, bytes = null) {
 }
 
 export async function loadSavedAssets() {
+  await ensureStudioProfileInitialized();
   try {
     const db = await idb();
     await new Promise((resolve) => {
@@ -82,6 +95,7 @@ export async function loadSavedAssets() {
       };
       req.onerror = () => resolve();
     });
+    db.close();
   } catch (e) { /* 저장소를 쓸 수 없으면 비어 있는 채로 시작 */ }
   return assets;
 }
@@ -145,12 +159,14 @@ export function start(onStatus) {
 async function tryBootNativeServer() {
   try {
     const ctl = new AbortController();
-    const tid = setTimeout(() => ctl.abort(), 650);
-    const r = await fetch('/api/session', { cache: 'no-store', signal: ctl.signal });
+    const tid = setTimeout(() => ctl.abort(), 750);
+    const r = await fetch('/api/session', { cache: 'no-store', credentials: 'same-origin', signal: ctl.signal });
     clearTimeout(tid);
     if (!r.ok) return false;
     const info = await r.json();
-    if (!info || !info.native_bridge || !info.session_token) return false;
+    // 정체 불명의 서버에는 세션이나 키를 절대 신뢰·연결하지 않는다 (§2A-2 5번)
+    if (!info || info.app !== 'conference-site-studio' || !info.native_bridge || !info.session_token) return false;
+    applyInstanceOrSessionMeta(info);
     nativeSessionToken = info.session_token;
     useNativeServer = true;
     for (const [p, a] of assets) {
@@ -164,6 +180,7 @@ async function tryBootNativeServer() {
 
 async function boot(onStatus) {
   onStatus('도구 목록 확인 중…');
+  await ensureStudioProfileInitialized();
   manifest = await (await fetch('web/manifest.json?t=' + Date.now(), { cache: 'no-store' })).json();
   if (await tryBootNativeServer()) {
     onStatus('ready');
@@ -209,6 +226,7 @@ export async function call(name, ...args) {
   if (useNativeServer) {
     const r = await fetch('/api/bridge/call', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', 'X-Studio-Session': nativeSessionToken },
       body: JSON.stringify({ name, args }),
     });
@@ -276,4 +294,66 @@ export async function replaceAllAssetsAtomically(entriesList) {
     }[ext] || '';
     await putAsset(item.path, item.bytes, item.type || fallbackType, item.name || item.path.split('/').pop());
   }
+}
+
+// ---------- 로컬 서버 프로필 미러 및 서버 종료 보조 (§2A-2, §2A-5) ----------
+export async function syncProjectsToServerProfileVault(projectsList) {
+  if (!useNativeServer || !nativeSessionToken || !studioProfileState.isLocalServer) return false;
+  try {
+    const r = await fetch('/api/profile-vault/projects', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Studio-Session': nativeSessionToken },
+      body: JSON.stringify({ projects: projectsList }),
+    });
+    return r.ok;
+  } catch (e) {
+    return false;
+  }
+}
+
+export async function loadProjectsFromServerProfileVault() {
+  if (!useNativeServer || !nativeSessionToken || !studioProfileState.isLocalServer) return [];
+  try {
+    const r = await fetch('/api/profile-vault/projects', {
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: { 'X-Studio-Session': nativeSessionToken },
+    });
+    if (!r.ok) return [];
+    const j = await r.json();
+    return (j && j.ok && Array.isArray(j.projects)) ? j.projects : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+export async function connectCustomGalleryZipToServer(file) {
+  if (!useNativeServer || !nativeSessionToken) return null;
+  const u8 = new Uint8Array(await file.arrayBuffer());
+  const r = await fetch('/api/local-gallery/connect-zip', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-Studio-Session': nativeSessionToken },
+    body: JSON.stringify({ filename: file.name || 'custom-gallery.zip', bytes_b64: uint8ToBase64(u8) }),
+  });
+  const j = await r.json().catch(() => ({ ok: false, error: `응답 오류 (${r.status})` }));
+  if (!r.ok || !j.ok) throw new Error(j.error || '사진 ZIP 파일을 연결하지 못했습니다.');
+  return j;
+}
+
+export async function shutdownLocalStudioServer() {
+  if (!useNativeServer || !nativeSessionToken) {
+    throw new Error('현재 로컬 스튜디오 서버에 연결되어 있지 않습니다.');
+  }
+  const r = await fetch('/api/studio/shutdown', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-Studio-Session': nativeSessionToken },
+    body: JSON.stringify({}),
+  });
+  const j = await r.json().catch(() => ({ ok: true }));
+  useNativeServer = false;
+  nativeSessionToken = '';
+  return j;
 }

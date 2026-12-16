@@ -76,3 +76,5 @@ python3 scripts/make_signage.py sites/my-conf-2027 --out dist/my-conf-2027-onsit
   - 시작 안내 2종(Google 업무용 계정·GitHub 조직 / 서울대 FactChat API 키 안전 연결)은 단계 번호를 차지하지 않으며 참가자 공개 산출물에 절대 노출하지 않는다.
   - 사용자 화면 흐름은 **① 기본 정보·행사 유형 → ② 일정·연사 → ③ 디자인·대표 이미지 → ④ 검사·내보내기 → ⑤ 홈페이지 공개·운영** 5단계로 운영하며, 편집기를 종료하고 키를 해제한 뒤에도 공개 행사 사이트는 승인된 정적 파일과 상대경로(`assets/`)만으로 독립 동작해야 한다.
   - FactChat 키는 로컬 루프백 서버(`python3 scripts/studio_server.py --port 8765`) 메모리에만 두고 브라우저 저장소·쿠키·진단·공개 ZIP·인계 ZIP에 절대 남기지 않는다. 이미지 채택(`이 그림 사용`), `공개 승인`, `게시 완료`(`conf-site-version` 일치 확인)를 각각 분리 기록한다.
+
+- 로컬 스튜디오 독립 실행: `Start-Studio-Windows.cmd` (Windows), `Start-Studio-Mac.command` (macOS), `python3 scripts/start_studio.py` (공통 실행기) — 제작(6단계)·운영(`GitHub에 올리기`, 5단계)·관리(`기존 내용 고치기`, 4단계) 3영역 및 프로필별 OS 비밀 저장소(`scripts/secret_store.py`) 격리 지원.

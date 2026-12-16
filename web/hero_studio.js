@@ -464,11 +464,14 @@ export function renderHeroMediaSelectorPanel(hooks) {
     },
   });
 
+  const primaryMode = heroUiState.activeTab === 'ai-gen'
+    ? 'ai'
+    : ((heroUiState.activeTab === 'no-photo' || (!isPhotoActive && (ed.visual_mode === 'typographic' || ed.folio))) ? 'none' : 'photo');
+
   root.appendChild(h('div', { class: 'hero-studio-head' }, [
     h('div', {}, [
-      h('span', { class: 'starter-eyebrow', text: '③ 대표 사진' }),
-      h('h3', { class: 'starter-title', text: '이 사진을 쓸까요?' }),
-      h('p', { class: 'f-help', style: 'margin:4px 0 0', text: '사진을 누르면 오른쪽 표지가 바로 바뀝니다. 보관한 사진은 이 브라우저에서 다른 행사에도 쓸 수 있습니다.' }),
+      h('h3', { class: 'wiz-question-heading', text: '어떤 이미지를 쓰시겠어요?' }),
+      h('p', { class: 'f-help', style: 'margin:4px 0 0', text: '고른 방식에 필요한 기능만 펼쳐지며 이미지 방식에 맞는 디자인이 자동 추천됩니다.' }),
     ]),
     h('div', { class: 'row', style: 'gap:6px;align-items:center;flex-wrap:wrap' }, [
       h('span', { class: 'badge ok', text: statusBadgeText }),
@@ -476,84 +479,131 @@ export function renderHeroMediaSelectorPanel(hooks) {
         type: 'button',
         class: 'mini',
         id: 'btn-clear-hero-photo',
-        text: '이 행사에서 빼기',
+        text: '이미지 빼기',
         onclick: () => {
           pushDesignUndo('대표 사진 선택 해제');
           ++heroUiState.selectToken;
           clearPhotoFromEventAndRestoreTypographic(st.data);
+          heroUiState.activeTab = 'no-photo';
+          if (hooks.onAutoRecommendDesignForImageMode) hooks.onAutoRecommendDesignForImageMode('none');
           commitChange(true);
-          toast('이 행사 표지에서만 사진을 뺐습니다. 보관된 사진은 그대로 남아 있습니다.');
+          toast('이미지를 빼고 활자 중심 표지로 전환했습니다(보관된 사진은 유지됨).');
         },
       }) : null,
     ]),
   ]));
 
-  // 기본 2탭 ('샘플 사진 8장' / '내 사진') + 상시 노출 '내 사진 올리기' + '사진 없이' (§5, §7.1, §7.2)
-  const showAdvancedAiTab = heroUiState.activeTab === 'ai-gen';
-  const tabs = [
-    ['gallery', '샘플 사진 8장'],
-    ['upload', userUploadCount > 0 ? `내 사진 (${userUploadCount})` : '내 사진'],
-    ...(showAdvancedAiTab ? [['ai-gen', 'AI 그림 만들기']] : []),
-  ];
-
-  const topControlsRow = h('div', { class: 'hero-top-controls-row' }, [
-    h('div', { class: 'hero-tab-bar', role: 'tablist', 'aria-label': '대표 사진 보관함 선택' },
-      tabs.map(([tid, tlabel], idx) =>
-        h('button', {
-          type: 'button',
-          role: 'tab',
-          id: `hero-tab-${tid}`,
-          class: 'hero-tab-btn' + (heroUiState.activeTab === tid ? ' is-active' : ''),
-          'aria-selected': heroUiState.activeTab === tid ? 'true' : 'false',
-          onclick: () => {
-            heroUiState.activeTab = tid;
-            renderTab();
-          },
-          onkeydown: (ev) => {
-            if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
-              ev.preventDefault();
-              const nextIdx = (idx + (ev.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
-              heroUiState.activeTab = tabs[nextIdx][0];
-              renderTab();
-              document.getElementById(`hero-tab-${tabs[nextIdx][0]}`)?.focus();
-            }
-          },
-        }, [h('span', { text: tlabel })])
-      )
-    ),
-    h('div', { class: 'hero-quick-actions' }, [
-      h('button', {
-        type: 'button',
-        class: 'btn-sm',
-        id: 'btn-always-upload-my-photo',
-        text: '+ 내 사진 올리기',
-        onclick: () => quickUploadInput.click(),
-      }),
-      h('button', {
-        type: 'button',
-        class: 'btn-sm ' + (!isPhotoActive && heroUiState.activeTab === 'no-photo' ? '' : 'ghost'),
-        id: 'hero-tab-no-photo',
-        'aria-pressed': (!isPhotoActive && ed.visual_mode === 'typographic') ? 'true' : 'false',
-        text: (!isPhotoActive && ed.visual_mode === 'typographic') ? '✓ 사진 없이' : '사진 없이',
-        onclick: () => {
-          pushDesignUndo('사진 없이 전환');
-          ++heroUiState.selectToken;
-          clearPhotoFromEventAndRestoreTypographic(st.data);
-          st.data.web_style = 'editorial';
-          if (!st.data.editorial_design) st.data.editorial_design = {};
-          delete st.data.editorial_design.folio;
-          st.data.editorial_design.visual_mode = 'typographic';
-          st.data.editorial_design.artwork_mode = 'typographic';
-          st.data.editorial_design.composition = 'monograph-ledger';
-          heroUiState.activeTab = 'gallery';
-          commitChange(true);
-          toast('사진 공간을 접고 깔끔한 활자 중심 표지로 전환했습니다.');
-        },
-      }),
-      quickUploadInput,
+  // §4 제작 3 필수: 사진 사용 / AI로 그림 만들기 / 이미지 없이 시작 3가지만 먼저 제시
+  const threeModesGrid = h('div', { class: 'hero-three-modes-grid', role: 'tablist', 'aria-label': '대표 이미지 방식 3가지 선택' }, [
+    h('button', {
+      type: 'button',
+      role: 'tab',
+      id: 'btn-hero-mode-photo',
+      class: 'hero-mode-card' + (primaryMode === 'photo' ? ' is-active' : ''),
+      'aria-selected': primaryMode === 'photo' ? 'true' : 'false',
+      onclick: async () => {
+        heroUiState.activeTab = 'gallery';
+        if (hooks.onAutoRecommendDesignForImageMode) hooks.onAutoRecommendDesignForImageMode('photo');
+        if (!isPhotoActive) {
+          const avail = heroUiState.galleryItems.find((x) => x.source === 'public_sample_p8') || heroUiState.galleryItems[0];
+          if (avail) {
+            await selectGalleryOrUploadPhoto(avail, avail.source || 'public_sample_p8');
+            return;
+          }
+        }
+        commitChange(true);
+      },
+    }, [
+      h('b', { text: '사진 사용' }),
+      h('span', { text: '샘플 8장 · 내 사진 갤러리 · 직접 올리기' }),
+    ]),
+    h('button', {
+      type: 'button',
+      role: 'tab',
+      id: 'btn-hero-mode-ai',
+      class: 'hero-mode-card' + (primaryMode === 'ai' ? ' is-active' : ''),
+      'aria-selected': primaryMode === 'ai' ? 'true' : 'false',
+      onclick: () => {
+        heroUiState.activeTab = 'ai-gen';
+        if (hooks.onAutoRecommendDesignForImageMode) hooks.onAutoRecommendDesignForImageMode('ai');
+        renderTab();
+      },
+    }, [
+      h('b', { text: 'AI로 그림 만들기' }),
+      h('span', { text: '주제 한 줄 · 구도 제안 · FactChat 연결 생성' }),
+    ]),
+    h('button', {
+      type: 'button',
+      role: 'tab',
+      id: 'btn-hero-mode-none',
+      class: 'hero-mode-card' + (primaryMode === 'none' ? ' is-active' : ''),
+      'aria-selected': primaryMode === 'none' ? 'true' : 'false',
+      onclick: () => {
+        pushDesignUndo('이미지 없이 시작 전환');
+        ++heroUiState.selectToken;
+        clearPhotoFromEventAndRestoreTypographic(st.data);
+        st.data.web_style = 'editorial';
+        if (!st.data.editorial_design) st.data.editorial_design = {};
+        delete st.data.editorial_design.folio;
+        st.data.editorial_design.visual_mode = 'typographic';
+        st.data.editorial_design.artwork_mode = 'typographic';
+        st.data.editorial_design.composition = 'monograph-ledger';
+        heroUiState.activeTab = 'no-photo';
+        if (hooks.onAutoRecommendDesignForImageMode) hooks.onAutoRecommendDesignForImageMode('none');
+        commitChange(true);
+        toast('빈 사진 영역 없이 제목·일정·장소가 재배치되는 활자 중심 표지로 전환했습니다.');
+      },
+    }, [
+      h('b', { text: '이미지 없이 시작' }),
+      h('span', { text: '활자 중심 · 선택형 픽토그램 조판' }),
     ]),
   ]);
-  root.appendChild(topControlsRow);
+  root.appendChild(threeModesGrid);
+
+  // '사진 사용'일 때만 사진 하위 탭(샘플 8장 / 내 사진 / 직접 올리기)을 펼친다 (§4 제작 3: 고른 방식에 필요한 기능만 펼침)
+  if (primaryMode === 'photo') {
+    if (!['gallery', 'upload'].includes(heroUiState.activeTab)) heroUiState.activeTab = 'gallery';
+    const tabs = [
+      ['gallery', '샘플 사진 8장'],
+      ['upload', userUploadCount > 0 ? `내 사진 갤러리 (${userUploadCount})` : '내 사진 갤러리'],
+    ];
+    const topControlsRow = h('div', { class: 'hero-top-controls-row', style: 'margin-top:10px' }, [
+      h('div', { class: 'hero-tab-bar', role: 'tablist', 'aria-label': '사진 보관함 선택' },
+        tabs.map(([tid, tlabel], idx) =>
+          h('button', {
+            type: 'button',
+            role: 'tab',
+            id: `hero-tab-${tid}`,
+            class: 'hero-tab-btn' + (heroUiState.activeTab === tid ? ' is-active' : ''),
+            'aria-selected': heroUiState.activeTab === tid ? 'true' : 'false',
+            onclick: () => { heroUiState.activeTab = tid; renderTab(); },
+            onkeydown: (ev) => {
+              if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
+                ev.preventDefault();
+                const nextIdx = (idx + (ev.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+                heroUiState.activeTab = tabs[nextIdx][0];
+                renderTab();
+                document.getElementById(`hero-tab-${tabs[nextIdx][0]}`)?.focus();
+              }
+            },
+          }, [h('span', { text: tlabel })])
+        )
+      ),
+      h('div', { class: 'hero-quick-actions' }, [
+        h('button', {
+          type: 'button',
+          class: 'btn-sm',
+          id: 'btn-always-upload-my-photo',
+          text: '+ 직접 올리기',
+          onclick: () => quickUploadInput.click(),
+        }),
+        quickUploadInput,
+      ]),
+    ]);
+    root.appendChild(topControlsRow);
+  } else {
+    root.appendChild(quickUploadInput);
+  }
 
   // 사진 선택 공통 실행 함수 (역순 지연 응답 레이스 방어 포함)
   const selectGalleryOrUploadPhoto = async (itemMeta, sourceKind = 'brochure_b8') => {
@@ -663,7 +713,7 @@ export function renderHeroMediaSelectorPanel(hooks) {
         if (!f) return;
         try {
           toast('브로슈어 8장 ZIP 무결성(SHA-256) 및 경량 썸네일을 준비하고 있습니다…');
-          const report = await GS.importBrochureGalleryZip(new Uint8Array(await f.arrayBuffer()));
+          const report = await GS.connectCustomLocalGalleryZipFile(f, readinessUiState.sessionToken);
           heroUiState.lastImportReport = report;
           await refreshGalleryRuntimeState();
           renderTab();
@@ -1552,6 +1602,7 @@ export function renderHeroMediaSelectorPanel(hooks) {
 
       const tokenAtLaunch = heroUiState.selectToken;
       const slugAtLaunch = String((st.data && st.data.slug) || '').trim();
+      const projectIdAtLaunch = String((st.data && st.data._project_id) || '').trim();
       heroUiState.aiInFlightReqId = reqId;
       heroUiState.aiStatusMsg = isFactchat
         ? 'FactChat 이미지 생성 요청 처리 중… (중복 클릭 및 자동 재시도 차단 활성)'
@@ -1695,7 +1746,8 @@ export function renderHeroMediaSelectorPanel(hooks) {
         await refreshGalleryRuntimeState();
 
         const curSlugNow = String((st.data && st.data.slug) || '').trim();
-        const switchedEvent = slugAtLaunch !== curSlugNow;
+        const curProjectIdNow = String((st.data && st.data._project_id) || '').trim();
+        const switchedEvent = (slugAtLaunch !== curSlugNow) || (Boolean(projectIdAtLaunch) && projectIdAtLaunch !== curProjectIdNow);
         const switchedPhoto = heroUiState.selectToken !== tokenAtLaunch;
 
         if (respData.deduplicated) {

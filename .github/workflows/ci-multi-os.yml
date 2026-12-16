@@ -1,0 +1,42 @@
+name: Multi-OS Studio Regression (Keyless)
+
+on:
+  push:
+    branches: [ main, "feat/**" ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, macos-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Check Web Manifest & Schema Validation
+        run: |
+          python scripts/make_web_manifest.py --check
+          python scripts/validate.py sites/example-2027
+      - name: Check Frontend ESM Syntax
+        run: |
+          node --check web/main.js
+          node --check web/fields.js
+          node --check web/project_manager.js
+          node --check web/github_ops.js
+          node --check web/guide.js
+          node --check web/readiness_panel.js
+          node --check web/storage_ns.js
+      - name: Launcher Preflight Check (No Paid Keys / Non-Interactive CI)
+        run: |
+          python scripts/start_studio.py --check-only
+      - name: Full Regression & Isolation Selftest
+        run: |
+          python scripts/selftest.py

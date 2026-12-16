@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>학회 홈페이지 만들기 · conference-site 실시간 디자인 스튜디오</title>
-<meta name="description" content="학회·워크숍·세미나 홈페이지(한/영)와 사전등록·포스터를 브라우저에서 실시간 비교하며 만들고 GitHub Pages 에 배포하는 무료 스튜디오">
+<title>학회 디자인 스튜디오 · 홈페이지 제작 · 운영 · 관리</title>
+<meta name="description" content="서울대학교 학술행사·세미나·워크숍 홈페이지를 각자의 PC에서 독립적으로 제작·운영(GitHub에 올리기)·관리(기존 내용 고치기)하는 스튜디오">
 <link rel="stylesheet" href="web/builder.css">
 </head>
 <body>
-<header class="top">
-  <a class="brand" href="#top" onclick="event.preventDefault();document.getElementById('panel').scrollTo({top:0,behavior:'smooth'});">
+<header class="top" id="studio-top-bar">
+  <a class="brand" id="btn-brand-home" href="#home" title="처음 화면(제작·운영·관리 선택)으로 이동합니다 (작성 중인 원고는 그대로 보존됨)">
     <span class="brand-mark" aria-hidden="true">
       <svg viewBox="0 0 32 32" fill="none">
         <rect x="2" y="2" width="28" height="28" rx="9" fill="#FF385C"/>
@@ -18,36 +18,52 @@
       </svg>
     </span>
     <span class="brand-copy">
-      <b>학회 홈페이지 만들기</b>
+      <b>학회 디자인 스튜디오</b>
       <span class="sub"><span id="top-current-event-title">새 행사 준비 중</span> · <span id="studio-env-build-badge" class="env-build-badge">확인 중</span></span>
     </span>
   </a>
 
-  <div class="seg mode-seg" role="group" aria-label="편집 화면 방식">
-    <button type="button" id="mode-wizard" aria-pressed="true" title="기술 용어를 숨기고 꼭 필요한 5단계만 차례대로 안내합니다">
-      <svg class="nav-tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-      <span>단계별 안내</span>
+  <nav class="area-top-nav" id="top-area-tabs" aria-label="주요 작업 영역 전환">
+    <button type="button" class="area-nav-btn is-home" id="area-tab-home" data-area-target="home" aria-pressed="true">
+      <span class="area-nav-main">처음 화면</span>
+      <span class="area-nav-sub">최근 작업 · 시작</span>
     </button>
-    <button type="button" id="mode-full" aria-pressed="false" title="세부 설정 12개 탭 전체를 자유롭게 편집합니다">
-      <svg class="nav-tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
-      <span>전체 편집 (12탭)</span>
+    <button type="button" class="area-nav-btn" id="area-tab-create" data-area-target="create" aria-pressed="false">
+      <span class="area-nav-main">홈페이지 제작</span>
+      <span class="area-nav-sub">새로 만들기 · 6단계</span>
     </button>
-    <button type="button" id="btn-quick-starter" aria-pressed="false" title="어느 단계에서든 7가지 행사 유형과 대표 이미지를 바로 열어 비교합니다">
-      <span>행사 유형·표지 비교</span>
+    <button type="button" class="area-nav-btn" id="area-tab-ops" data-area-target="ops" aria-pressed="false">
+      <span class="area-nav-main">홈페이지 운영</span>
+      <span class="area-nav-sub">GitHub에 올리기</span>
     </button>
-  </div>
+    <button type="button" class="area-nav-btn" id="area-tab-manage" data-area-target="manage" aria-pressed="false">
+      <span class="area-nav-main">홈페이지 관리</span>
+      <span class="area-nav-sub">기존 내용 고치기</span>
+    </button>
+  </nav>
 
   <div class="top-right">
     <span id="saved" class="saved" aria-live="polite"></span>
-    <button type="button" class="btn-sm ghost top-factchat-btn" id="btn-top-factchat-key" title="서울대 FactChat API 키 연결 상태를 확인하거나 관리합니다">서울대 FactChat API 키 연결</button>
+    <button type="button" class="btn-sm ghost top-factchat-btn" id="btn-top-factchat-key" title="내 PC에서 서울대 FactChat API 키를 안전하게 연결하거나 관리합니다">서울대 FactChat API 키 연결</button>
+    <button type="button" class="btn-sm ghost" id="btn-top-help" title="Windows·Mac 내 PC 실행법, 포크 사용법, 현재 단계 도움말을 엽니다">도움말</button>
+    <div class="seg mode-seg-compact" role="group" aria-label="편집 보기 전환">
+      <button type="button" id="mode-wizard" aria-pressed="true" title="단계별 안내 화면으로 봅니다">단계 안내</button>
+      <button type="button" id="mode-full" aria-pressed="false" title="고급 전체 편집 12개 탭으로 봅니다">전체 편집</button>
+      <button type="button" id="btn-quick-starter" aria-pressed="false" hidden>유형 비교</button>
+    </div>
     <span id="engine" class="engine busy" aria-live="polite">준비 중</span>
-    <button type="button" class="btn ghost" id="btn-save" title="사진·이메일·메모까지 모두 담아 다음에 바로 이어 고칠 수 있는 수정용 백업 ZIP입니다(공개 저장소 업로드 금지)">수정용 백업 받기</button>
-    <button type="button" class="btn btn-rausch" id="btn-zip">배포용 ZIP 받기</button>
+    <button type="button" class="btn-sm ghost" id="btn-save" title="비공개 수정용 백업 ZIP을 내려받습니다">수정용 백업</button>
+    <button type="button" class="btn-sm btn-rausch" id="btn-zip" title="GitHub 업로드용 게시 ZIP을 내려받습니다">게시용 ZIP</button>
   </div>
 </header>
 
-<div class="layout" id="workspace-layout" data-split="even">
-  <nav class="tabs" id="tabs" aria-label="단계"></nav>
+<div class="mobile-area-progress-bar" id="mobile-area-progress-bar" aria-live="polite">
+  <span class="mob-area-name" id="mob-area-name">처음 화면</span>
+  <span class="mob-step-counter" id="mob-step-counter">작업 선택</span>
+</div>
+
+<div class="layout" id="workspace-layout" data-split="even" data-area="home">
+  <nav class="tabs" id="tabs" aria-label="현재 영역 세부 단계"></nav>
 
   <main class="panel" id="panel" tabindex="-1">
     <noscript><p>이 도구는 자바스크립트가 켜져 있어야 동작합니다.</p></noscript>
@@ -57,7 +73,7 @@
     <div class="preview-bar">
       <div class="preview-bar-left">
         <div class="seg" role="group" aria-label="화면 크기 전환">
-          <button type="button" id="dev-pc" aria-pressed="true" title="실제 데스크톱 폭(1280px) 기준으로 축소 표시해 모바일 화면으로 오인되지 않게 합니다">PC <span id="pc-scale-badge" class="pv-scale-tag">1280px</span></button>
+          <button type="button" id="dev-pc" aria-pressed="true" title="실제 데스크톱 폭(1280px) 기준으로 축소 표시합니다">PC <span id="pc-scale-badge" class="pv-scale-tag">1280px</span></button>
           <button type="button" id="dev-tablet" aria-pressed="false" title="태블릿 폭(768px) 화면을 확인합니다">태블릿</button>
           <button type="button" id="dev-mobile" aria-pressed="false" title="휴대폰 폭(390px) 화면과 사진 크롭을 확인합니다">휴대폰</button>
           <button type="button" id="dev-fullscreen" aria-pressed="false" title="미리보기를 화면 전체로 넓혀 봅니다 (Esc로 복귀)">전체 화면</button>
@@ -79,7 +95,7 @@
       <div class="preview-bar-right">
         <div class="seg" id="pv-build-seg" role="group" aria-label="편집 시안과 실제 공개본 비교">
           <button type="button" id="pv-view-draft" aria-pressed="true" title="권리 검토 중인 사진과 후보를 포함한 편집 시안을 봅니다">편집 시안</button>
-          <button type="button" id="pv-view-public" aria-pressed="false" title="미승인 사진이 제외된 실제 공개 배포본(활자 대체 포함)을 미리 검증합니다">공개본</button>
+          <button type="button" id="pv-view-public" aria-pressed="false" title="미승인 사진이 제외된 실제 공개 배포본을 미리 확인합니다">공개본</button>
         </div>
 
         <div class="seg split-seg" role="group" aria-label="화면 분할 비율">
@@ -102,8 +118,8 @@
       <div class="pv-sub-right">
         <span id="pv-checkpoint-diff" class="pv-diff-tag">기준 시안과 일치</span>
         <button type="button" class="mini" id="btn-use-checkpoint" title="현재 디자인을 비교·복구 기준점으로 지정합니다">이 시안 사용</button>
-        <button type="button" class="mini" id="btn-compare-before" aria-pressed="false" disabled title="기준점으로 저장한 이전 시안과 현재 화면을 같은 자리에서 비교합니다">변경 전 보기</button>
-        <button type="button" class="mini" id="btn-revert-checkpoint" disabled title="기준 시안으로 되돌립니다 (작성한 원고와 보관 사진은 유지)">취소</button>
+        <button type="button" class="mini" id="btn-compare-before" aria-pressed="false" disabled title="기준점으로 저장한 이전 시안과 현재 화면을 비교합니다">변경 전 보기</button>
+        <button type="button" class="mini" id="btn-revert-checkpoint" disabled title="기준 시안으로 되돌립니다">취소</button>
         <button type="button" class="mini" id="btn-undo" disabled title="방금 바꾼 디자인·선택 되돌리기">되돌리기</button>
         <button type="button" class="mini" id="btn-redo" disabled title="되돌린 선택 다시 실행">다시 실행</button>
       </div>
@@ -121,19 +137,20 @@
 </div>
 
 <div class="mobile-preview-dock" id="mobile-preview-dock">
-  <button type="button" class="toggle-preview-pin" id="toggle-preview-pin" aria-pressed="false">위쪽 고정 미리보기</button>
-  <button type="button" class="toggle-preview" id="toggle-preview">전체 미리보기 열기</button>
+  <button type="button" class="mob-dock-nav-btn" id="mob-btn-prev" hidden>← 이전</button>
+  <button type="button" class="toggle-preview-pin" id="toggle-preview-pin" aria-pressed="false">상단 시안</button>
+  <button type="button" class="toggle-preview" id="toggle-preview">미리보기 전환</button>
+  <button type="button" class="mob-dock-nav-btn is-primary" id="mob-btn-next" hidden>다음 →</button>
 </div>
+<div id="studio-modals-root"></div>
 <div id="toasts" class="toasts"></div>
 
 <footer class="foot">
   <span><a href="https://github.com/songh2/conference-site" target="_blank" rel="noopener">conference-site</a> (MIT)</span>
   <span class="foot-dot" aria-hidden="true">·</span>
-  <span>서울대학교 공식 서비스가 아닌 개인 오픈소스 도구</span>
+  <span>직원별 PC 독립 실행 지원 오픈소스 도구</span>
   <span class="foot-dot" aria-hidden="true">·</span>
-  <span>입력 원고와 사진 갤러리는 이 브라우저에만 안전하게 보관됨</span>
-  <span class="foot-dot" aria-hidden="true">·</span>
-  <a href="DESIGN.md" target="_blank" rel="noopener">편집기 디자인 시스템 (DESIGN.md)</a>
+  <span>원고·사진은 현재 프로필에 격리 보관되며 API 키는 공개물에 절대 포함되지 않음</span>
   <span class="foot-dot" aria-hidden="true">·</span>
   <a href="docs/manual-github-pages.html" target="_blank" rel="noopener">GitHub Pages 운영 매뉴얼</a>
   <span class="foot-dot" aria-hidden="true">·</span>

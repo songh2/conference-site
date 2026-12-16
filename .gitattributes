@@ -1,0 +1,4 @@
+# OS별 실행기 줄바꿈 보존 (Windows cmd는 CRLF, macOS/Linux 셸 실행기는 LF 고정)
+*.cmd text eol=crlf
+*.command text eol=lf
+*.sh text eol=lf

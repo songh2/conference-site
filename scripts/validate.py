@@ -238,7 +238,7 @@ def validate(data):
                 errors.append(f"{p}.speaker_id {sid!r} 에 해당하는 speakers[].id 가 없습니다")
 
     from archetypes import POSTER_ARCHETYPE_IDS, WEB_ARCHETYPE_IDS
-    from preflight import HTTPS_PREFIX, PAPER_MM, is_admin_edit_url, is_http_url
+    from preflight import HTTPS_PREFIX, PAPER_MM, is_admin_edit_url, is_http_url, is_spreadsheet_url
     from editorial_engine import EDITORIAL_STYLE_ID, validate_editorial_design
     from photo_pipeline import inspect_photo_governance
     from scene_engine import SCENE_STYLE_ID, validate_scene_design
@@ -259,7 +259,9 @@ def validate(data):
     validate_registration_timezone(r, errors)
     check_iso("registration.deadline", r.get("deadline"), errors)
     check_url("registration.form_url", r.get("form_url"), warnings)
-    if r.get("form_url") and is_admin_edit_url(r.get("form_url")):
+    if r.get("form_url") and is_spreadsheet_url(r.get("form_url")):
+        errors.append("registration.form_url 에 담당자용 응답 시트 주소(spreadsheets)가 들어 있습니다. 참가자용 설문 응답자 링크(viewform 또는 forms.gle)를 넣어 주세요")
+    elif r.get("form_url") and is_admin_edit_url(r.get("form_url")):
         errors.append("registration.form_url 에 편집용(/edit) 관리자 주소가 들어 있습니다. 응답자용 공개 링크(viewform)로 바꾸세요")
     if not r.get("form_url") and not r.get("endpoint") and r.get("status") != "not_required":
         warnings.append("registration.form_url 이 비어 있어 '사전등록 폼 준비 중'으로 표시됩니다")

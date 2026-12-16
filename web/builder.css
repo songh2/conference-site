@@ -3277,3 +3277,484 @@ body.preview-fullscreen .preview {
 .fc-onboarding-1line > summary { cursor: pointer; color: #4b5563; font-weight: 600; }
 .fc-onboarding-body { margin-top: 8px; }
 .my-photos-mode-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; padding: 8px 10px; background: #f8f8f8; border-radius: 10px; }
+
+
+/* === 3영역(제작·운영·관리) 허브 & 직원별 PC 독립 실행 UI === */
+
+/* 왼쪽 패널 폭(40%)에서 3열 행사 형태 그룹이 글자를 자르던 문제 해결 (§8 시각 검수 반영) */
+#panel .starter-3groups-wrap {
+  grid-template-columns: minmax(0, 1fr);
+}
+#panel .overall-design-3-grid {
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+}
+
+/* 상단 3영역 내비게이션: 운영 밑에 'GitHub에 올리기', 관리 밑에 '기존 내용 고치기' 항상 노출 (§1 필수) */
+.area-top-nav {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 5px;
+  padding: 3px;
+  background: #f3f4f6;
+  border: 1px solid #dfe2e7;
+  border-radius: 12px;
+  flex-wrap: wrap;
+}
+.area-nav-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 12px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  line-height: 1.2;
+  min-height: 40px;
+  transition: background 0.14s, border-color 0.14s, box-shadow 0.14s;
+}
+.area-nav-btn:hover {
+  background: rgba(255, 255, 255, 0.72);
+}
+.area-nav-btn[aria-pressed="true"] {
+  background: #ffffff;
+  border-color: #222222;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+.area-nav-main {
+  font-size: 13px;
+  font-weight: 700;
+  color: #222222;
+  white-space: nowrap;
+}
+.area-nav-sub {
+  font-size: 10.8px;
+  font-weight: 600;
+  color: #5b616e;
+  white-space: nowrap;
+  margin-top: 2px;
+}
+.area-nav-btn[aria-pressed="true"] .area-nav-sub {
+  color: #c81e45;
+}
+.mode-seg-compact button {
+  font-size: 12px;
+  padding: 5px 9px;
+}
+
+/* 처음 화면(홈 허브)일 때는 좌측 탭·우측 미리보기 대신 중앙 집중 허브 레이아웃으로 표시 (§3) */
+#workspace-layout[data-area="home"] {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+#workspace-layout[data-area="home"] > #tabs,
+#workspace-layout[data-area="home"] > #preview-pane {
+  display: none !important;
+}
+#workspace-layout[data-area="home"] > #panel {
+  max-width: 1120px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 28px 24px 64px;
+  border-right: none;
+}
+
+.home-hub-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.home-hub-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e6e8ec;
+}
+.home-hub-title {
+  margin: 2px 0 4px;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  color: #16181d;
+}
+.home-hub-sub {
+  margin: 0;
+  font-size: 14px;
+  color: #555b66;
+  line-height: 1.5;
+}
+.home-three-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+@media (max-width: 920px) {
+  .home-three-cards-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.home-area-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 20px;
+  border-radius: 16px;
+  border: 1.5px solid #dfe2e8;
+  background: #ffffff;
+  box-shadow: 0 2px 10px rgba(17, 24, 39, 0.04);
+  gap: 14px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.home-area-card:hover {
+  border-color: #222222;
+  box-shadow: 0 8px 24px rgba(17, 24, 39, 0.07);
+}
+.home-area-card.is-recommended {
+  border-color: #16181d;
+  border-width: 2px;
+}
+.home-card-eyebrow-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.home-card-title {
+  margin: 4px 0 2px;
+  font-size: 20px;
+  font-weight: 800;
+  color: #16181d;
+  letter-spacing: -0.02em;
+}
+.home-card-persistent-sub {
+  display: inline-block;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #c81e45;
+  background: #fff1f4;
+  border: 1px solid #ffd1dc;
+  padding: 2px 8px;
+  border-radius: 999px;
+  margin-bottom: 6px;
+}
+.home-card-desc {
+  margin: 6px 0 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: #4b5563;
+  word-break: keep-all;
+}
+.home-card-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid #f0f2f5;
+}
+.home-card-actions .row {
+  margin: 0;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.home-card-foot-note {
+  font-size: 11.8px;
+  color: #6b7280;
+}
+
+/* 최근 작업 섹션 (§3: 행사명, 마지막 저장 시각, 상태, 다음 행동) */
+.home-recent-section {
+  padding: 18px 20px;
+  border-radius: 16px;
+  border: 1px solid #e2e5ec;
+  background: #f9fafb;
+}
+.home-recent-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 10px;
+}
+.home-recent-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid #dfe3ea;
+  background: #ffffff;
+}
+.home-recent-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+.home-recent-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.home-recent-meta-line {
+  font-size: 12.5px;
+  color: #6b7280;
+}
+
+/* 질문 중심 단계 헤더 (§3: 각 화면에 질문 한 개, 짧은 설명, 가장 중요한 버튼 우선) */
+.wiz-question-heading {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  color: #16181d;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+}
+
+/* 제작 3 대표 이미지 3대 방식 카드 */
+.hero-three-modes-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+@media (max-width: 720px) {
+  .hero-three-modes-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.hero-mode-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 4px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1.5px solid #d9dde5;
+  background: #ffffff;
+  cursor: pointer;
+}
+.hero-mode-card b {
+  font-size: 14px;
+  color: #16181d;
+}
+.hero-mode-card span {
+  font-size: 11.8px;
+  color: #5f6672;
+  line-height: 1.35;
+  word-break: keep-all;
+}
+.hero-mode-card.is-active {
+  border: 2px solid #16181d;
+  background: #f8f9fb;
+}
+
+/* 제작 5 등록 방식 그리드 */
+.reg-mode-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+/* FactChat 안전 연결 모달 & 도움말 모달 */
+.studio-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(15, 23, 42, 0.56);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow-y: auto;
+}
+.studio-modal-card {
+  width: min(680px, 100%);
+  max-height: 90vh;
+  overflow-y: auto;
+  background: #ffffff;
+  border-radius: 16px;
+  border: 1px solid #d8dde6;
+  padding: 20px 22px;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.26);
+}
+.studio-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e6e9ef;
+  margin-bottom: 12px;
+}
+.fc-verbatim-quote {
+  margin: 0 0 12px;
+  padding: 11px 14px;
+  border-left: 3.5px solid #16181d;
+  background: #f6f7f9;
+  border-radius: 0 10px 10px 0;
+  font-size: 13px;
+  line-height: 1.58;
+  color: #272b33;
+}
+.fc-four-stages-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 8px;
+}
+@media (max-width: 640px) {
+  .fc-four-stages-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.fc-stage-chip {
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid #dfe3ea;
+  background: #fafbfc;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+.fc-stage-chip.is-on {
+  border-color: #0f766e;
+  background: #f0fdf9;
+}
+.fc-stage-dot {
+  font-size: 11px;
+  color: #9ca3af;
+}
+.fc-stage-chip.is-on .fc-stage-dot {
+  color: #0f766e;
+}
+.fc-stage-sub {
+  font-size: 11px;
+  color: #6b7280;
+}
+.fc-radio-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #dfe3ea;
+  background: #ffffff;
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+.fc-radio-card.is-disabled {
+  opacity: 0.68;
+  background: #f6f7f9;
+  cursor: not-allowed;
+}
+.prep-triplet-btns {
+  display: inline-flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.step-structured-help {
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid #e4e7ee;
+  background: #f9fafb;
+  font-size: 12.5px;
+}
+.step-structured-help > summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: #374151;
+}
+.step-structured-help-body p {
+  margin: 6px 0 0;
+  line-height: 1.5;
+  color: #4b5563;
+}
+
+/* 오류 수정 왕복 복귀 고정 배너 (§4 제작 6, §7) */
+.return-context-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: #ecfdf5;
+  border: 1.5px solid #10b981;
+  color: #065f46;
+  font-size: 13px;
+}
+
+/* 모바일 상단 영역/단계 표시바 & 하단 고정 도크 키보드 가림 방지 (§3, §8 390×844 / 320px / 200% 확대) */
+.mobile-area-progress-bar {
+  display: none;
+}
+.mob-dock-nav-btn {
+  padding: 7px 11px;
+  border-radius: 8px;
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #16181d;
+  cursor: pointer;
+}
+.mob-dock-nav-btn.is-primary {
+  background: #16181d;
+  color: #ffffff;
+  border-color: #16181d;
+}
+@media (max-width: 900px) {
+  .mobile-area-progress-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 14px;
+    background: #16181d;
+    color: #ffffff;
+    font-size: 12.5px;
+    font-weight: 700;
+  }
+  #workspace-layout[data-area="home"] ~ .mobile-preview-dock {
+    display: none !important;
+  }
+  #panel {
+    padding-bottom: 92px !important;
+  }
+  body.is-keyboard-open .mobile-preview-dock {
+    position: static !important;
+    box-shadow: none !important;
+  }
+  .area-top-nav {
+    width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+  }
+  .area-nav-btn {
+    flex: 1 0 auto;
+    padding: 5px 9px;
+  }
+}
+@media (max-width: 380px) {
+  .top {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  .area-nav-main { font-size: 12px; }
+  .area-nav-sub { font-size: 10px; }
+  .home-area-card { padding: 14px; }
+}
+
+/* 운영 패널 내 세그먼트 탭 줄바꿈 보호 */
+#github-ops-studio .seg { flex-wrap: wrap; max-width: 100%; }

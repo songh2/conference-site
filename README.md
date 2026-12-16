@@ -1,5 +1,17 @@
 # conference-site — 학회·워크샵·세미나 홈페이지 제작 스킬
 
+
+## 직원별 PC 독립 실행 및 3대 작업 영역 안내 (Windows · macOS · 포크 지원)
+
+원 개발자의 컴퓨터(Mac mini 등)가 꺼져 있어도 각 직원이 **본인 업무용 PC(Windows 11/10, macOS)**에서 ZIP 다운로드 또는 Fork만으로 독립 실행할 수 있습니다.
+
+- **바로 실행**: Windows는 `Start-Studio-Windows.cmd`, macOS는 `Start-Studio-Mac.command`, Linux/터미널은 `python3 scripts/start_studio.py` (또는 `python3 scripts/studio_server.py --port 8765` 실행 후 로컬 브라우저 접속)
+- **3대 작업 영역**:
+  1. **`홈페이지 제작` (6단계)** — `새로 만들기 →`: 업무용 계정 준비 → 행사 형태 → 대표 이미지와 디자인 → 행사 기본 정보와 프로그램 → 참가 신청과 Google 연동 → 최종 확인과 ZIP 저장 (`이어서 GitHub에 공개하기`)
+  2. **`홈페이지 운영` (`GitHub에 올리기`, 5단계)** — `처음 공개 →` / `게시용 ZIP만 올리기`: 게시 대상 선택 → 저장소 준비 → 파일 올리기 → Pages 켜기 → 실제 공개 확인 (`conf-site-version` 일치 검증)
+  3. **`홈페이지 관리` (`기존 내용 고치기`, 4단계)** — `기존 홈페이지 열기 →`: 홈페이지 열기 → 수정할 곳 선택 → 변경점 확인 → 저장 또는 `같은 주소에 다시 게시`
+- **직원별 안내서**: [Windows 첫 실행 안내서](docs/quick-start-windows.md) · [macOS 첫 실행 안내서](docs/quick-start-macos.md) · [포크 독립 실행 안내서](docs/guide-fork-independent.md)
+
 학과·연구소에서 반복되는 **행사 홈페이지 만들기**를 자동화하기 위한 템플릿 + 스크립트 + AI 스킬입니다.
 행사 정보 몇 가지만 주면 **한국어/영어 전환 홈페이지 한 장**이 나오고, GitHub Pages 같은 무료 호스팅에 올려 **몇 년이고 유지**할 수 있습니다.
 

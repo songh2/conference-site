@@ -1,35 +1,38 @@
 #!/usr/bin/env python3
 """서울대 스누챗(SNUChat·FactChat / Mindlogic BAZE API Gateway) 서버 전용 이미지 생성 어댑터.
 
-보안 및 설계 원칙:
+보안 및 설계 원칙 (§2A):
 1. 이 모듈은 오직 로컬 루프백 서버(scripts/studio_server.py)에서만 import 하며,
-   Pyodide 정적 웹 매니페스트(web/manifest.json)나 공개 배포 ZIP 에 절대 포함하지 않는다.
-2. API 키는 브라우저 저장소에 두지 않고 서버 세션 메모리, 서버 환경변수(FACTCHAT_API_KEY),
-   또는 사용자가 명시적으로 동의한 macOS 키체인(security -i 표준입력 방식, 명령행 인자 비노출)에만 보관한다.
-3. 허용된 공식 게이트웨이 호스트(factchat-cloud.mindlogic.ai, api.baze.co)의 HTTPS 경로로만 인증 헤더를 보내며,
-   생성 이미지 URL을 내려받을 때는 허용된 미디어 저장소 호스트·파일 형식·크기(<=20MiB)를 검증하고
-   외부 저장소로 Authorization / x-api-key 인증 헤더를 절대 전달하지 않는다.
-4. 연결 확인(GET /models/, GET /credits/)과 사전 견적(POST /estimate/)은 크레딧을 차감하지 않으며,
-   타임아웃·5xx 등 과금 여부가 불분명한 오류 시 자동 재시도를 금지하고 정산 미확인 잠금을 건다.
+   Pyodide 정적 웹 매니페스트(web/manifest.json)나 공개/인계 배포 ZIP 에 절대 포함하지 않는다.
+2. API 키는 브라우저 저장소에 두지 않고 현재 로컬 서버 세션 메모리, 또는 사용자가 명시적으로 동의한
+   현재 OS 로그인 계정의 비밀 저장소(scripts/secret_store.py: macOS 키체인, Windows 자격 증명 관리자,
+   검증된 Linux Secret Service — 설치 프로필별 격리)에만 보관한다.
+3. 일반 실행기는 시스템 환경변수(FACTCHAT_API_KEY)를 자동 채택하지 않으며, 개발자용 명시적 옵션
+   (allow_env_api_key=True)일 때만 허용하고 출처를 구분 표시한다.
+4. '이번 연결 끊기'는 서버 메모리·모델·한도·진행 요청만 정리하고 저장된 키를 무단 삭제하지 않으며,
+   '이 PC에서 저장한 키 삭제'는 현재 설치 프로필의 저장 항목만 명시적으로 삭제한다.
+   '키 교체'는 새 키 확인이 실패하면 기존 정상 키를 그대로 보존한다.
+5. 허용된 공식 게이트웨이 호스트(factchat-cloud.mindlogic.ai, api.baze.co)의 HTTPS 경로로만 인증 헤더를 보내며,
+   생성 이미지 URL 다운로드 시에는 외부 저장소로 인증 헤더를 절대 전달하지 않고 PNG/JPEG 메타데이터를 정제한다.
 """
 import base64
-import hashlib
 import ipaddress
 import json
 import os
 import re
-import shutil
 import socket
-import subprocess
-import sys
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+from pathlib import Path
 
 import preflight as PF
+import secret_store as SS_STORE
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 OFFICIAL_GATEWAY_BASES = (
     "https://factchat-cloud.mindlogic.ai/v1/gateway",
@@ -49,9 +52,6 @@ ALLOWED_MEDIA_HOST_SUFFIXES = (
     ".googleapis.com",
     ".blob.core.windows.net",
 )
-
-KEYCHAIN_SERVICE = "conference-site-studio-factchat"
-KEYCHAIN_ACCOUNT = "factchat-gateway-api-key"
 
 MAX_MEDIA_DOWNLOAD_BYTES = 20 * 1024 * 1024
 DEFAULT_PER_CALL_CREDIT_LIMIT = 25.0
@@ -102,53 +102,15 @@ def validate_gateway_base(base_url):
     return f"https://{host}/v1/gateway"
 
 
-def is_macos_keychain_available():
-    return sys.platform == "darwin" and bool(shutil.which("security"))
-
-
-def _keychain_save(secret_key):
-    """명령행 인자(ps 노출)를 피하기 위해 `security -i` 표준입력으로 키체인에 저장한다."""
-    if not is_macos_keychain_available():
-        return False
-    escaped = str(secret_key).replace("\\", "\\\\").replace('"', '\\"')
-    cmd_line = (
-        f'add-generic-password -U -s "{KEYCHAIN_SERVICE}" '
-        f'-a "{KEYCHAIN_ACCOUNT}" -w "{escaped}"\n'
-    )
-    proc = subprocess.run(
-        ["/usr/bin/security", "-i"],
-        input=cmd_line,
-        capture_output=True,
-        text=True,
-        timeout=8,
-    )
-    return proc.returncode == 0
-
-
-def _keychain_load():
-    if not is_macos_keychain_available():
-        return ""
-    proc = subprocess.run(
-        ["/usr/bin/security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w"],
-        capture_output=True,
-        text=True,
-        timeout=6,
-    )
-    if proc.returncode == 0:
-        return (proc.stdout or "").strip()
-    return ""
-
-
-def _keychain_delete():
-    if not is_macos_keychain_available():
-        return False
-    proc = subprocess.run(
-        ["/usr/bin/security", "delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT],
-        capture_output=True,
-        text=True,
-        timeout=6,
-    )
-    return proc.returncode == 0
+def validate_api_key_shape(api_key):
+    clean_key = str(api_key or "").strip()
+    if not clean_key:
+        raise ValueError("API 키가 비어 있습니다.")
+    if re.search(r"\s", clean_key) or re.search(r"[^\x21-\x7e]", clean_key):
+        raise ValueError("API 키에 공백·줄바꿈·한글이 포함되어 있습니다.")
+    if len(clean_key) < 8:
+        raise ValueError("API 키 길이가 너무 짧습니다. 전체 키를 복사했는지 확인해 주세요.")
+    return clean_key
 
 
 def inspect_prompt_safety(prompt_text, forbidden_names=None):
@@ -246,7 +208,7 @@ def validate_safe_media_download_url(url_str, allow_custom_resolver=False):
 def _default_http_transport(method, url, headers=None, json_body=None, timeout_s=45):
     req_headers = {
         "Accept": "application/json",
-        "User-Agent": "conference-site-local-studio/1.0",
+        "User-Agent": "conference-site-local-studio/2.0",
     }
     if headers:
         req_headers.update(headers)
@@ -282,10 +244,9 @@ class _NoAuthRedirectHandler(urllib.request.HTTPRedirectHandler):
 def _default_media_downloader(url, timeout_s=30):
     safe_url = validate_safe_media_download_url(url)
     opener = urllib.request.build_opener(_NoAuthRedirectHandler())
-    # 외부 스토리지로 인증 헤더(Authorization / x-api-key)를 절대 전달하지 않는다!
     req = urllib.request.Request(
         safe_url,
-        headers={"Accept": "image/png,image/webp,image/jpeg,image/*;q=0.8", "User-Agent": "conference-site-local-studio/1.0"},
+        headers={"Accept": "image/png,image/webp,image/jpeg,image/*;q=0.8", "User-Agent": "conference-site-local-studio/2.0"},
         method="GET",
     )
     with opener.open(req, timeout=timeout_s) as resp:
@@ -324,19 +285,42 @@ class FactChatRuntimeManager:
         transport_fn=None,
         media_download_fn=None,
         mock_png_builder=None,
+        secret_store: SS_STORE.ProfileScopedSecretStore = None,
+        allow_env_api_key: bool = False,
+        auto_load_saved_key: bool = True,
     ):
         self._lock = threading.Lock()
         self._transport = transport_fn or _default_http_transport
         self._media_download = media_download_fn or _default_media_downloader
         self._mock_png_builder = mock_png_builder
+        self.allow_env_api_key = bool(allow_env_api_key)
+
+        if secret_store is None:
+            profile = SS_STORE.StudioInstallationProfile(REPO_ROOT)
+            secret_store = SS_STORE.ProfileScopedSecretStore(profile)
+        self.secret_store = secret_store
 
         self.gateway_base = validate_gateway_base(os.environ.get("FACTCHAT_GATEWAY_BASE") or OFFICIAL_GATEWAY_BASES[0])
-        env_key = str(os.environ.get("FACTCHAT_API_KEY") or "").strip()
-        kc_key = "" if env_key else _keychain_load()
+        raw_env_key = str(os.environ.get("FACTCHAT_API_KEY") or "").strip()
+        self.env_key_ignored = bool(raw_env_key and not self.allow_env_api_key)
 
-        self._api_key = env_key or kc_key
-        self.configured_source = "env" if env_key else ("macos_keychain" if kc_key else "")
-        # 키가 환경변수나 키체인에 있더라도 새 세션에서는 검증 전이므로 'configured_unverified'로 시작!
+        loaded_key = ""
+        loaded_source = ""
+        load_err = ""
+        if self.allow_env_api_key and raw_env_key:
+            loaded_key = raw_env_key
+            loaded_source = "developer_env"
+        elif auto_load_saved_key and self.secret_store.available():
+            val, err = self.secret_store.load()
+            if val:
+                loaded_key = val
+                loaded_source = self.secret_store.backend.backend_id
+            elif err:
+                load_err = err
+
+        self._api_key = loaded_key
+        self.configured_source = loaded_source
+        # 저장소나 개발자 환경변수에서 불러왔더라도 새 실행에서는 인증 성공을 자동 표시하지 않고 '설정됨·미검증'으로 시작! (§2A-3)
         self.state = "configured_unverified" if self._api_key else "disconnected"
 
         self.image_models = []
@@ -344,16 +328,17 @@ class FactChatRuntimeManager:
         self.recommended_model = ""
         self.credits_remaining = None
         self.credits_note = "확인 불가"
-        self.last_error_ko = ""
+        self.last_error_ko = load_err
+        self.save_warning_ko = ""
         self.last_checked_at = ""
         self.share_text_consent = False
 
         self.per_call_credit_limit = float(per_call_credit_limit)
         self.session_credit_limit = float(session_credit_limit)
         self.spent_credits = 0.0
-        self.pending_settlement = None  # {"request_id": ..., "model": ..., "reason": ..., "at": ...}
+        self.pending_settlement = None
 
-        self.requests_by_id = {}  # req_id -> {"status": "in_flight"|"done"|"stopped"|"error", "event_slug": str, "response": dict}
+        self.requests_by_id = {}
         self.stopped_ids = set()
         self.active_live_count = 0
 
@@ -361,15 +346,41 @@ class FactChatRuntimeManager:
         with self._lock:
             return bool(self._api_key)
 
+    def _reset_account_session_caches_locked(self):
+        """새 키 연결 또는 연결 해제 시 이전 계정의 모델·잔액·누적 비용·진행 요청이 절대 섞이지 않게 초기화한다 (§2A-4)."""
+        for rid, rec in list(self.requests_by_id.items()):
+            if rec.get("status") == "in_flight":
+                self.stopped_ids.add(rid)
+                rec["status"] = "stopped"
+        self.requests_by_id.clear()
+        self.image_models = []
+        self.llm_models = []
+        self.recommended_model = ""
+        self.credits_remaining = None
+        self.credits_note = "확인 불가"
+        self.spent_credits = 0.0
+        self.pending_settlement = None
+        self.last_checked_at = ""
+
     def public_snapshot(self):
         """절대 비밀키 원문이나 부분 문자열을 포함하지 않는 상태 요약만 반환한다."""
+        store_info = self.secret_store.info()
         with self._lock:
             return {
                 "configured": bool(self._api_key),
                 "configured_source": self.configured_source if self._api_key else "",
                 "state": self.state if self._api_key or self.state == "permission_or_quota_issue" else "disconnected",
                 "gateway_base": self.gateway_base,
-                "keychain_supported": is_macos_keychain_available(),
+                "os_family": store_info.get("os_family", "other"),
+                "keychain_supported": bool(store_info.get("available")),
+                "secret_store_available": bool(store_info.get("available")),
+                "secret_store_backend_id": store_info.get("backend_id", "memory_only"),
+                "secret_store_label_ko": store_info.get("backend_label_ko", "이번 실행만 사용"),
+                "secret_store_reason_ko": store_info.get("reason_ko", ""),
+                "has_saved_os_key": bool(store_info.get("has_saved_key")),
+                "legacy_macos_key_detected": bool(store_info.get("legacy_macos_key_detected")),
+                "env_key_ignored": bool(self.env_key_ignored),
+                "profile_id": store_info.get("profile_id", ""),
                 "image_models": list(self.image_models),
                 "recommended_model": self.recommended_model,
                 "llm_model_count": len(self.llm_models),
@@ -380,55 +391,140 @@ class FactChatRuntimeManager:
                 "spent_credits": round(self.spent_credits, 4),
                 "pending_settlement": dict(self.pending_settlement) if self.pending_settlement else None,
                 "last_error_ko": self.last_error_ko,
+                "save_warning_ko": self.save_warning_ko,
                 "last_checked_at": self.last_checked_at,
                 "share_text_consent": bool(self.share_text_consent),
             }
 
-    def connect_key(self, api_key, gateway_base="", persist_keychain=False, share_text_consent=False):
-        clean_key = str(api_key or "").strip()
-        if not clean_key:
-            raise ValueError("API 키가 비어 있습니다.")
-        if re.search(r"\s", clean_key) or re.search(r"[^\x21-\x7e]", clean_key):
-            raise ValueError("API 키에 공백·줄바꿈·한글이 포함되어 있습니다.")
-        if len(clean_key) < 8:
-            raise ValueError("API 키 길이가 너무 짧습니다. 전체 키를 복사했는지 확인해 주세요.")
+    def connect_key(
+        self,
+        api_key,
+        gateway_base="",
+        persist_keychain=False,
+        persist_os_store=None,
+        share_text_consent=False,
+        replace_mode=False,
+        verify_on_replace=False,
+    ):
+        clean_key = validate_api_key_shape(api_key)
         clean_base = validate_gateway_base(gateway_base or self.gateway_base)
+        want_persist = bool(persist_os_store) if persist_os_store is not None else bool(persist_keychain)
 
-        saved_kc = False
-        if persist_keychain and is_macos_keychain_available():
-            saved_kc = _keychain_save(clean_key)
+        # 키 교체(replace_mode) 시 새 키 확인 실패하면 기존 정상 키를 완벽히 보존한다 (§2A-3)
+        with self._lock:
+            prev_snapshot = {
+                "api_key": self._api_key,
+                "gateway_base": self.gateway_base,
+                "configured_source": self.configured_source,
+                "state": self.state,
+                "image_models": list(self.image_models),
+                "llm_models": list(self.llm_models),
+                "recommended_model": self.recommended_model,
+                "credits_remaining": self.credits_remaining,
+                "credits_note": self.credits_note,
+                "share_text_consent": self.share_text_consent,
+            }
+
+        if replace_mode and verify_on_replace and prev_snapshot["api_key"]:
+            try:
+                st_probe, _h, raw_probe = self._transport(
+                    "GET", f"{clean_base}/models/", headers=self._auth_headers(clean_key), timeout_s=15
+                )
+            except Exception as exc:
+                msg = redact_secret(f"새 키 연결 확인 중 네트워크 오류가 발생해 기존 키를 그대로 보존했습니다: {exc}", clean_key)
+                raise ValueError(msg) from exc
+            if st_probe != 200:
+                obj_p = self._parse_json_safe(raw_probe)
+                err_p = self._extract_gateway_error(st_probe, obj_p, raw_probe, clean_key)
+                raise ValueError(f"새 키 검증 실패로 기존 정상 키를 그대로 보존했습니다 — {err_p}")
+
+        saved_os = False
+        save_warn = ""
+        if want_persist:
+            if self.secret_store.available():
+                saved_os, save_err = self.secret_store.save(clean_key)
+                if not saved_os:
+                    save_warn = redact_secret(save_err or "비밀 저장소에 저장하지 못해 이번 실행 메모리에만 보관합니다.", clean_key)
+            else:
+                save_warn = "이 PC에서는 비밀 저장소를 사용할 수 없어 이번 실행 메모리에만 보관합니다."
 
         with self._lock:
+            self._reset_account_session_caches_locked()
             self._api_key = clean_key
             self.gateway_base = clean_base
-            self.configured_source = "macos_keychain" if saved_kc else "session_memory"
-            # 키 입력만으로는 절대 완료 처리하지 않고 '설정됨·미검증' 상태로 둔다 (§2, §3)
+            self.configured_source = self.secret_store.backend.backend_id if saved_os else "session_memory"
             self.state = "configured_unverified"
-            self.image_models = []
-            self.llm_models = []
-            self.recommended_model = ""
-            self.credits_remaining = None
-            self.credits_note = "확인 불가"
             self.last_error_ko = ""
+            self.save_warning_ko = save_warn
             self.share_text_consent = bool(share_text_consent)
+
+        if replace_mode and verify_on_replace:
+            self.verify_connection()
         return self.public_snapshot()
 
-    def disconnect(self, clear_keychain=True):
-        if clear_keychain:
-            _keychain_delete()
+    def disconnect(self, clear_keychain=False, clear_os_store=None):
+        """기본은 '이번 연결 끊기'(메모리·모델·한도·진행 요청만 정리, 저장된 키 보존)이다 (§2A-3).
+        clear_os_store=True (또는 clear_keychain=True)일 때만 현재 프로필의 저장된 키까지 함께 삭제한다."""
+        want_clear = bool(clear_os_store) if clear_os_store is not None else bool(clear_keychain)
+        if want_clear:
+            self.secret_store.delete()
         with self._lock:
-            # 환경변수(FACTCHAT_API_KEY)로 주입된 경우에도 현재 세션 연결은 즉시 해제한다
             self._api_key = ""
             self.configured_source = ""
             self.state = "disconnected"
-            self.image_models = []
-            self.llm_models = []
-            self.recommended_model = ""
-            self.credits_remaining = None
-            self.credits_note = "확인 불가"
+            self._reset_account_session_caches_locked()
             self.last_error_ko = ""
+            self.save_warning_ko = ""
             self.share_text_consent = False
         return self.public_snapshot()
+
+    def delete_saved_os_key(self, also_disconnect_memory=True):
+        """'이 PC에서 저장한 키 삭제' — 현재 설치 프로필의 OS 저장 항목만 명시적으로 삭제하고 결과를 반환한다."""
+        ok_del, msg_ko = self.secret_store.delete()
+        with self._lock:
+            if also_disconnect_memory or self.configured_source == self.secret_store.backend.backend_id:
+                self._api_key = ""
+                self.configured_source = ""
+                self.state = "disconnected"
+                self._reset_account_session_caches_locked()
+                self.share_text_consent = False
+            elif self._api_key:
+                self.configured_source = "session_memory"
+            self.save_warning_ko = ""
+        return ok_del, msg_ko, self.public_snapshot()
+
+    def reload_saved_os_key(self):
+        """이번 연결을 끊은 뒤 이 PC에 저장된 키를 다시 현재 세션으로 불러온다(인증 전이므로 configured_unverified)."""
+        if not self.secret_store.available():
+            raise ValueError("이 PC에서는 운영체제 비밀 저장소를 사용할 수 없습니다.")
+        val, err = self.secret_store.load()
+        if not val:
+            raise ValueError(err or "현재 프로필에 저장된 FactChat API 키가 없습니다.")
+        with self._lock:
+            self._reset_account_session_caches_locked()
+            self._api_key = val
+            self.configured_source = self.secret_store.backend.backend_id
+            self.state = "configured_unverified"
+            self.last_error_ko = ""
+            self.save_warning_ko = ""
+        return self.public_snapshot()
+
+    def handle_legacy_macos_key(self, accept: bool):
+        """기존 Mac 사용자의 전역 키체인 항목에 대한 명시적 이전 동의/거부 처리 (§2A-4)."""
+        if not accept:
+            self.secret_store.decline_legacy_macos_key()
+            return self.public_snapshot(), "이전에 저장된 키를 사용하지 않고 새 프로필로 시작합니다(기존 키체인 항목은 삭제하지 않고 보존됨)."
+        val, err = self.secret_store.migrate_legacy_macos_key_with_consent()
+        if not val:
+            raise ValueError(err or "이전 키체인 항목을 가져오지 못했습니다.")
+        with self._lock:
+            self._reset_account_session_caches_locked()
+            self._api_key = val
+            self.configured_source = self.secret_store.backend.backend_id
+            self.state = "configured_unverified"
+            self.last_error_ko = ""
+            self.save_warning_ko = ""
+        return self.public_snapshot(), "이전에 저장한 키를 현재 프로필로 연결했습니다(상태: 설정됨·미검증). 이어서 [연결 확인]을 눌러 주세요."
 
     def clear_pending_settlement(self, revert_reserved=False):
         with self._lock:
@@ -466,7 +562,7 @@ class FactChatRuntimeManager:
         if status == 404:
             return f"경로 또는 모델을 찾을 수 없습니다(404): 계정에 허용된 모델 목록을 다시 불러와 선택해 주세요. ({detail})"
         if status == 429:
-            return "요청 한도 또는 크레딧 예약 한도 초과(429): 잠시 후 사용 내역과 잔여 크레딧을 확인한 뒤 다시 시도해 주세요."
+            return "요청 한도 또는 크레딧 잔액 부족(429): 스누챗 사용 내역과 잔여 크레딧을 확인한 뒤 다시 시도해 주세요."
         return f"FactChat 게이트웨이 오류(HTTP {status}): {detail or '응답을 처리하지 못했습니다.'}"
 
     def verify_connection(self):
@@ -475,9 +571,8 @@ class FactChatRuntimeManager:
             key_val = self._api_key
             base = self.gateway_base
         if not key_val:
-            raise ValueError("연결된 FactChat API 키가 없습니다. 먼저 [안전하게 연결]에서 키를 입력해 주세요.")
+            raise ValueError("연결된 FactChat API 키가 없습니다. 먼저 상단 [서울대 FactChat API 키 연결]에서 키를 입력해 주세요.")
 
-        # 1) GET /models/ 및 GET /models/?type=image 조회 (크레딧 차감 0)
         try:
             st_all, _h1, raw_all = self._transport("GET", f"{base}/models/", headers=self._auth_headers(key_val), timeout_s=20)
         except Exception as exc:
@@ -498,7 +593,6 @@ class FactChatRuntimeManager:
             return self.public_snapshot(), err_ko
 
         entries = obj_all if isinstance(obj_all, list) else (obj_all.get("data") or obj_all.get("models") or [])
-        # 추가로 ?type=image 필터 조회를 시도해 누락된 미디어 카탈로그까지 병합
         img_catalog_checked = any(isinstance(it, dict) and str(it.get("type") or "").strip() for it in entries)
         try:
             st_img, _h2, raw_img = self._transport(
@@ -528,13 +622,11 @@ class FactChatRuntimeManager:
                 "owned_by": str(item.get("owned_by") or ""),
                 "type": mtype or "llm",
             }
-            # 텍스트/시각 입력 모델(llm)과 이미지 생성 출력 모델(image)을 엄격히 구분 (§5.1)
             if mtype == "image":
                 img_models.append(rec)
             elif mtype in ("", "llm"):
                 llm_models.append(rec)
 
-        # 2) GET /credits/ 잔액 조회 (크레딧 차감 0, 미지원/권한 제한 시 '확인 불가')
         credits_rem = None
         credits_note = "확인 불가"
         quota_exhausted = False
@@ -577,7 +669,6 @@ class FactChatRuntimeManager:
                     f"(추천 모델: {rec_model} · 잔액: {credits_note})"
                 )
             elif not img_catalog_checked:
-                # 인증은 확인되었으나 게이트웨이가 모델 유형(type=image) 정보를 제공하지 않아 무료로 이미지 권한을 확정할 수 없는 경우
                 self.state = "auth_verified"
                 self.last_error_ko = ""
                 msg_ko = (
@@ -585,7 +676,6 @@ class FactChatRuntimeManager:
                     "다만 무료 목록에서 이미지 출력 모델 구분값이 확인되지 않아 시험 차감 없이 '인증 확인' 상태만 유지합니다."
                 )
             else:
-                # 인증 자체는 성공했으나 이미지 출력 모델이 0개인 경우 구분!
                 self.state = "permission_or_quota_issue"
                 self.last_error_ko = (
                     f"키 인증은 성공(텍스트 모델 {len(llm_models)}개 확인)했으나 현재 계정에 허용된 이미지 생성(type=image) 모델이 없습니다. "
@@ -697,7 +787,6 @@ class FactChatRuntimeManager:
         }
 
     def _extract_image_bytes_from_gateway_obj(self, obj):
-        """게이트웨이 동기/폴링 응답 JSON 에서 base64 또는 승인된 서명 URL 이미지를 추출해 정제된 바이트로 반환한다."""
         candidates = []
         if isinstance(obj, dict):
             for list_key in ("data", "images", "files", "output", "results"):
@@ -776,7 +865,6 @@ class FactChatRuntimeManager:
             return 400, {"ok": False, "error": safe_reason}
 
         with self._lock:
-            # 1) 중복 클릭 / 타임아웃 재시도 차단
             existing = self.requests_by_id.get(req_id)
             if existing:
                 if existing["status"] == "done":
@@ -805,7 +893,7 @@ class FactChatRuntimeManager:
                 if self.active_live_count >= 1:
                     return 429, {"ok": False, "error": "이미 진행 중인 FactChat 생성 요청이 있습니다. 완료 후 다시 시도해 주세요."}
                 if not self._api_key:
-                    return 503, {"ok": False, "code": "NO_FACTCHAT_KEY", "error": "로컬 서버에 연결된 FactChat API 키가 없습니다. [준비 사항 → 안전하게 연결]을 먼저 진행해 주세요."}
+                    return 503, {"ok": False, "code": "NO_FACTCHAT_KEY", "error": "로컬 서버에 연결된 FactChat API 키가 없습니다. 상단 [서울대 FactChat API 키 연결]을 먼저 진행해 주세요."}
                 if not bool(body.get("user_confirmed_cost")):
                     return 400, {"ok": False, "error": "크레딧 사용 및 공개 주제 전송 범위에 대한 사용자 확인 체크가 필요합니다."}
 
@@ -833,7 +921,6 @@ class FactChatRuntimeManager:
                 self.active_live_count += 1
 
         try:
-            # 모의 지연 / 취소('결과 반영 중지') 시험
             if mode in ("mock_delay", "mock_async_poll") or delay_ms > 0:
                 wait_s = max(delay_ms / 1000.0, 0.9 if mode in ("mock_delay", "mock_async_poll") else 0.0)
                 end_t = time.time() + wait_s
@@ -923,7 +1010,6 @@ class FactChatRuntimeManager:
                     self.requests_by_id[req_id] = {"status": "done", "event_slug": event_slug, "response": resp}
                 return 200, resp
 
-            # ---------------- 실제 FactChat /v1/gateway/images/generate/ 호출 ----------------
             est = self.estimate_credits(
                 use_model,
                 number_of_images=1,
@@ -1012,7 +1098,6 @@ class FactChatRuntimeManager:
                         }
                 return (st if 400 <= st < 600 else 502), {"ok": False, "error": err_ko, "factchat": self.public_snapshot()}
 
-            # 비동기 지연 작업(operation_id) 폴링 지원
             op_id = str(obj.get("operation_id") or "").strip()
             if op_id and not any(k in obj for k in ("data", "images", "b64_json", "url")):
                 poll_deadline = time.time() + 110.0
@@ -1073,6 +1158,18 @@ class FactChatRuntimeManager:
                     "factchat": self.public_snapshot(),
                 }
 
+            # 교체된 키의 늦은 응답이 새 계정 상태를 덮어쓰지 않도록 현재 활성 키와 일치 확인
+            with self._lock:
+                still_same_key = (self._api_key == key_val and bool(key_val))
+            if not still_same_key:
+                return 499, {
+                    "ok": False,
+                    "stopped": True,
+                    "label_ko": "결과 반영 중지",
+                    "error": "요청 도중 키 연결이 해제되거나 다른 키로 교체되어 이전 계정의 응답을 폐기했습니다.",
+                    "factchat": self.public_snapshot(),
+                }
+
             clean_bytes, mime, _ext = self._extract_image_bytes_from_gateway_obj(obj)
             charged = self._extract_charged_credits(obj, resp_headers)
             now_iso = _utc_iso()
@@ -1085,9 +1182,6 @@ class FactChatRuntimeManager:
                     if isinstance(self.credits_remaining, (int, float)):
                         self.credits_remaining = max(0.0, round(self.credits_remaining - charged, 4))
                         self.credits_note = f"{self.credits_remaining:,.2f} cr"
-                else:
-                    # 차감액 필드가 없는 계정(기관 일괄 계약 등)은 확인 불가로 정직하게 기록
-                    pass
 
             snap = self.public_snapshot()
             charge_txt = f"{charged:,.4f} cr 차감" if isinstance(charged, (int, float)) else "차감량 확인 불가"

@@ -723,6 +723,52 @@ def poster_preflight(data_json, layout="", size=""):
     return json.dumps(res, ensure_ascii=False)
 
 
+def audit_uploaded_zip(path):
+    """[홈페이지 운영 · ZIP 단독 진입] 사용자가 선택한 ZIP 파일이 공개 게시용인지 내부 수정용 백업인지 판별·감사한다 (§5, §8)."""
+    p = Path(path)
+    if not p.is_file():
+        return json.dumps({"ok": False, "code": "FILE_NOT_FOUND", "error": "업로드된 ZIP 파일을 찾을 수 없습니다."}, ensure_ascii=False)
+    raw = p.read_bytes()
+    if not zipfile.is_zipfile(io.BytesIO(raw)):
+        return json.dumps({"ok": False, "code": "CORRUPT_ZIP", "error": "올바른 ZIP 압축 파일이 아니거나 파일이 손상되었습니다."}, ensure_ascii=False)
+    with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+        names = [inf.filename for inf in zf.infolist() if not inf.is_dir()]
+        is_internal = any(
+            nm.startswith("internal/")
+            or nm.endswith(("HANDOVER.md", "ASSET_RIGHTS.json", "DO_NOT_PUBLISH_TO_GITHUB.txt"))
+            for nm in names
+        )
+        conf_meta = {}
+        if "conference.json" in names and not is_internal:
+            try:
+                c_raw = zf.read("conference.json").decode("utf-8", errors="replace")
+                c_obj = json.loads(c_raw)
+                if isinstance(c_obj, dict):
+                    if any(str(k).startswith("_") for k in c_obj.keys()) or ('"email":' in c_raw and "@" in c_raw):
+                        is_internal = True
+                    t_obj = c_obj.get("title") if isinstance(c_obj.get("title"), dict) else {}
+                    conf_meta = {
+                        "title_ko": str(t_obj.get("ko") or t_obj.get("en") or c_obj.get("slug") or "게시용 ZIP 행사").strip(),
+                        "slug": str(c_obj.get("slug") or "event-site").strip(),
+                        "site_url": str(c_obj.get("site_url") or "").strip(),
+                    }
+            except Exception:
+                pass
+        if is_internal:
+            return json.dumps({
+                "ok": False,
+                "zip_kind": "internal_backup",
+                "is_internal_backup": True,
+                "code": "INTERNAL_BACKUP_ZIP_BLOCKED",
+                "error": "이 파일은 비공개 정보·원본 자산이 담긴 '수정용 백업(인수인계) ZIP'입니다! 공개 GitHub 저장소에 올리면 안 됩니다. [홈페이지 관리]에서 안전하게 열어 주세요.",
+            }, ensure_ascii=False)
+    aud = PF.audit_public_zip(raw)
+    aud["zip_kind"] = "public_site"
+    aud["is_internal_backup"] = False
+    aud["standalone_meta"] = conf_meta
+    return json.dumps(aud, ensure_ascii=False)
+
+
 def audit_zip(data_json):
     """[홈페이지 게시용 ZIP] 생성 전 포함 파일 목록·GitHub 25MiB/100개 한도·비공개/이메일/EXIF 감사."""
     zb = make_zip(data_json)

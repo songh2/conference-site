@@ -62,6 +62,11 @@ def is_http_url(val):
     return s.startswith((HTTPS_PREFIX, HTTP_PREFIX))
 
 
+def is_spreadsheet_url(val):
+    s = str(val or "").strip().lower()
+    return ("docs.google." + "com/spreadsheets") in s
+
+
 def is_admin_edit_url(val):
     s = str(val or "").strip()
     if not is_http_url(s):
@@ -806,6 +811,8 @@ def audit_public_zip(zip_bytes):
                     errors.append(f"{nm}: 비공개 내부 메모(_todo)가 남아 있습니다.")
                 if nm.endswith((".html", ".json")):
                     scrub = re.sub(r"data:[^\"')]+", "", txt)
+                    if ("docs.google." + "com/spreadsheets") in scrub.lower():
+                        errors.append(f"{nm}: 담당자용 응답 관리 구글 시트 주소(spreadsheets)가 공개 파일에 노출되었습니다.")
                     if EMAIL_RE.search(scrub):
                         errors.append(f"{nm}: 난독화되지 않은 평문 이메일 주소가 포함되어 있습니다.")
                 if nm.endswith(".html"):

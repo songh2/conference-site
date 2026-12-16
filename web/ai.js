@@ -5,6 +5,7 @@
 // - 서비스(factchat / openai / custom) 전환 시 키·모델·예산 원장·캐시가 서로 섞이지 않도록 공급자별로 분리한다.
 // 주의: 텍스트 요청에는 /v1/gateway/estimate/ 를 절대 호출하지 않는다(팩트챗 공식 문서상 이미지 생성 전용).
 import { writeTemp, call } from './engine.js';
+import { scopedLsKey } from './storage_ns.js';
 
 const HTTPS = 'https' + '://';
 
@@ -52,7 +53,7 @@ const OLD_FACTCHAT_BASE = `${HTTPS}factchat-cloud.mindlogic.ai/v1/gateway`;
 export const DEFAULT_BUDGET = { perCallLimit: 15, sessionLimit: 120 };
 
 function readRawSettingsObj() {
-  try { return JSON.parse(localStorage.getItem(SKEY) || '{}') || {}; } catch (e) { return {}; }
+  try { return JSON.parse(localStorage.getItem(scopedLsKey(SKEY)) || localStorage.getItem(SKEY) || '{}') || {}; } catch (e) { return {}; }
 }
 
 function activeProviderFromStorage() {
@@ -95,7 +96,7 @@ export function clearLegacyFactchatBrowserKey() {
     const raw = readRawSettingsObj();
     if (raw.provider === 'factchat' || !raw.provider) raw.remember = false;
     if (raw.byProvider && raw.byProvider.factchat) raw.byProvider.factchat.remember = false;
-    localStorage.setItem(SKEY, JSON.stringify(raw));
+    localStorage.setItem(scopedLsKey(SKEY), JSON.stringify(raw));
   } catch (e) { /* ignore */ }
   return { cleared: true, preservedOtherProvider: false };
 }
@@ -166,7 +167,7 @@ export function saveSettings(s) {
       perCallLimit: Number(s.perCallLimit) > 0 ? Number(s.perCallLimit) : DEFAULT_BUDGET.perCallLimit,
       sessionLimit: Number(s.sessionLimit) > 0 ? Number(s.sessionLimit) : DEFAULT_BUDGET.sessionLimit,
     };
-    localStorage.setItem(SKEY, JSON.stringify({
+    localStorage.setItem(scopedLsKey(SKEY), JSON.stringify({
       provider: prov,
       base: byProvider[prov].base,
       model: byProvider[prov].model,
@@ -213,7 +214,7 @@ export function revokeGuidance(provider) {
 // ---------- 로컬 앱 예산 예약 원장 (공급자별 분리 + 정산 미확인 잠금 영속 보존) ----------
 function ledgerStorageKeyFor(provider = null) {
   const prov = provider && PROVIDERS[provider] ? provider : activeProviderFromStorage();
-  return prov === 'factchat' ? LEDGER_KEY : `${LEDGER_KEY}:${prov}`;
+  return scopedLsKey(prov === 'factchat' ? LEDGER_KEY : `${LEDGER_KEY}:${prov}`);
 }
 
 export function loadLedger(provider = null) {

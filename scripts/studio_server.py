@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""conference-site 로컬 루프백 실시간 디자인 스튜디오 서버 (127.0.0.1 전용).
+"""conference-site 로컬 루프백 실시간 디자인 스튜디오 서버 (127.0.0.1 전용 · 직원별 PC 독립 실행 지원).
 
-역할:
-1. 정적 웹 스튜디오(index.html, web/*)를 로컬 루프백(127.0.0.1)에서 서빙한다(인터넷 공개 금지).
-2. 로컬 파이썬 web/bridge.py 빠른 실행 엔드포인트(/api/bridge/*)를 제공해 오프라인이나 첫 실행에서도 즉시(<25ms) 렌더링한다.
-3. 사용자 컴퓨터의 conference-site_Gallery_B_8.zip 이 연결된 경우 1회 클릭 일괄 가져오기(/api/local-gallery/bundle.zip)를 지원한다.
-4. gemini-nano-banana-3 이미지 생성 브리지(/api/nano-banana/*)를 제공한다:
-   - GEMINI_API_KEY 는 오직 서버 환경변수(os.environ)에서만 읽으며 HTML·JS·로그·응답·ZIP 에 절대 노출하지 않는다.
-   - 허용 출처(Origin/Host)·세션 토큰(X-Studio-Session)·요청 크기(<=64KB)·분당 요청 횟수·요청 식별자(request_id) 중복 과금 방지를 강제한다.
-   - 기본 유료 호출은 0회이며, 모의 API 모드(mock_success/mock_error/mock_duplicate/mock_delay/mock_budget_exceeded)와
-     명시적 사용자 비용 승인 후 실제 gemini-nano-banana-3 호출을 엄격히 구분한다.
+역할 및 보안 경계 (§2A):
+1. 정적 웹 스튜디오(index.html, web/*)를 로컬 루프백(127.0.0.1)에서만 서빙한다(외부 네트워크 바인딩 금지).
+2. 설치 폴더별 격리 프로필(scripts/secret_store.py)과 연동하여 OS·비밀 저장 가능 여부·저장 방식·상태·이유 및
+   제작 도구 저장소 보호 목록(원본 + 현재 포크)만 UI 에 반환한다(키 원문·부분값 반환 0건).
+3. 동일 PC의 다른 OS 로그인 사용자가 루프백 포트에 접속해 타인의 저장 키·모델·원고·파일을 조작하지 못하도록
+   소켓 소유자 UID 검증(POSIX) 및 로컬 실행 티켓 HttpOnly 쿠키 검증을 수행한다.
+4. Downloads·Desktop 외 임의 폴더의 사진 묶음 ZIP 직접 선택 연결(/api/local-gallery/connect-zip),
+   포트 변경 시 초안 복원용 비공개 프로필 볼트(/api/profile-vault/projects, 비밀키 제외),
+   공용 PC 작업 종료를 위한 안전한 서버 종료(/api/studio/shutdown)를 제공한다.
 """
 import argparse
 import base64
 import hashlib
+import http.cookies
 import http.server
 import io
 import json
@@ -24,12 +25,15 @@ import secrets
 import shutil
 import socketserver
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -37,17 +41,19 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import nano_banana as NB  # noqa: E402
 import factchat_adapter as FCA  # noqa: E402
+import secret_store as SS_STORE  # noqa: E402
 
 ALLOWED_HOSTS_RE = re.compile(r"^(?:127\.0\.0\.1|localhost|studio\.localtest)(?::\d+)?$", re.I)
 EMAIL_LEAK_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
-MAX_JSON_BODY_BYTES = 8 * 1024 * 1024
+MAX_JSON_BODY_BYTES = 16 * 1024 * 1024
+MAX_GALLERY_ZIP_UPLOAD_BYTES = 72 * 1024 * 1024
 MAX_NANO_BODY_BYTES = 64 * 1024
-RATE_LIMIT_PER_MIN = 12
+RATE_LIMIT_PER_MIN = 16
+OWNER_COOKIE_NAME = "ConfStudioOwner"
 
 
 def _make_editorial_mock_png(width=1280, height=720, seed_text="direction-a", direction_id="engraved-plate"):
-    """외부 유료 호출 없이 후보 합성·모바일 보호 영역·지연 응답 격리를 검증하기 위한 고해상도 모의 원화 PNG 생성 ($0.00).
-    좌상단 제목 안전 여백을 비워 두고 오른쪽/하단에 방향 A(동판 기하 도판) 또는 방향 B(건축적 색면 조형)를 그린다."""
+    """외부 유료 호출 없이 후보 합성·모바일 보호 영역·지연 응답 격리를 검증하기 위한 고해상도 모의 원화 PNG 생성 ($0.00)."""
     digest = hashlib.sha256(f"{direction_id}:{seed_text}".encode("utf-8")).digest()
     try:
         from PIL import Image, ImageDraw
@@ -64,7 +70,6 @@ def _make_editorial_mock_png(width=1280, height=720, seed_text="direction-a", di
 
         im = Image.new("RGB", (width, height), bg)
         dr = ImageDraw.Draw(im)
-        # 좌상단 40% × 46% 제목 보호 여백은 깨끗한 종이 지면으로 유지하고 우측/하단에 도판 작도
         if direction_id == "architectural-material":
             dr.rectangle([int(width * 0.44), int(height * 0.12), int(width * 0.92), int(height * 0.86)], fill=c3)
             dr.polygon([
@@ -87,7 +92,6 @@ def _make_editorial_mock_png(width=1280, height=720, seed_text="direction-a", di
         im.save(buf, format="PNG", optimize=True)
         return buf.getvalue()
     except Exception:
-        # Pillow 미설치 환경용 순수 표준 라이브러리 PNG 생성기 (640x360)
         w, h = 640, 360
         rows = []
         for y in range(h):
@@ -108,67 +112,173 @@ def _make_editorial_mock_png(width=1280, height=720, seed_text="direction-a", di
         return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", raw) + _chunk(b"IEND", b"")
 
 
+def _resolve_loopback_peer_uid_posix(peer_port: int, server_port: int):
+    """동일 PC 다중 사용자 환경에서 루프백 접속 소켓의 실제 OS 사용자 UID를 확인한다.
+    확인할 수 없는 환경에서는 None 을 반환하고, 다른 UID임이 확인되면 해당 정수 UID를 반환한다."""
+    if not hasattr(os, "getuid") or peer_port <= 0:
+        return None
+    # 1) Linux /proc/net/tcp, /proc/net/tcp6 (커널 소켓 테이블 직접 조회, <0.3ms)
+    if sys.platform.startswith("linux"):
+        target_port_hex = f"{int(peer_port):04X}"
+        srv_port_hex = f"{int(server_port):04X}" if server_port else ""
+        for proc_path in ("/proc/net/tcp", "/proc/net/tcp6"):
+            try:
+                txt = Path(proc_path).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for line in txt.splitlines()[1:]:
+                cols = line.split()
+                if len(cols) < 8:
+                    continue
+                local_addr, rem_addr, st_hex = cols[1], cols[2], cols[3]
+                if st_hex != "01":  # TCP_ESTABLISHED
+                    continue
+                loc_p = local_addr.split(":")[-1].upper()
+                rem_p = rem_addr.split(":")[-1].upper()
+                if loc_p == target_port_hex and (not srv_port_hex or rem_p == srv_port_hex):
+                    try:
+                        return int(cols[7])
+                    except ValueError:
+                        pass
+        return None
+
+    # 2) macOS: lsof 는 현재 사용자 소유 소켓만 빠르게 반환(-a -u $UID). 일치 항목이 있으면 본인 UID 반환.
+    if sys.platform == "darwin" and shutil.which("lsof"):
+        my_uid = os.getuid()
+        try:
+            proc = subprocess.run(
+                ["lsof", "-nP", "-a", "-u", str(my_uid), f"-iTCP@127.0.0.1:{int(peer_port)}", "-Fn"],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+            )
+            if proc.returncode == 0 and f":{int(peer_port)}->" in (proc.stdout or ""):
+                return my_uid
+            # 타 사용자 소켓인지 전체 조회 시도(권한 제한 시 빈 출력 -> 타 사용자로 간주 가능)
+            proc_all = subprocess.run(
+                ["lsof", "-nP", f"-iTCP@127.0.0.1:{int(peer_port)}", "-Fu"],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+            )
+            for ln in (proc_all.stdout or "").splitlines():
+                if ln.startswith("u") and ln[1:].isdigit():
+                    uid_found = int(ln[1:])
+                    if uid_found != my_uid:
+                        return uid_found
+        except Exception:
+            pass
+    return None
+
+
+def find_default_gallery_zip(profile: SS_STORE.StudioInstallationProfile = None):
+    env_p = str(os.environ.get("CONF_GALLERY_ZIP") or "").strip()
+    prof_p = str(profile.custom_gallery_zip or "").strip() if profile else ""
+    candidates = []
+    if env_p:
+        candidates.append(Path(env_p).expanduser())
+    if prof_p:
+        candidates.append(Path(prof_p).expanduser())
+    candidates.extend([
+        REPO_ROOT / "conference-site_Gallery_B_8.zip",
+        REPO_ROOT.parent / "conference-site_Gallery_B_8.zip",
+        Path.home() / "Downloads" / "conference-site_Gallery_B_8.zip",
+        Path.home() / "Desktop" / "conference-site_Gallery_B_8.zip",
+    ])
+    for c in candidates:
+        try:
+            if c.is_file():
+                return c.resolve()
+        except OSError:
+            continue
+    return None
+
+
 class StudioRuntimeState:
-    def __init__(self, gallery_zip_path=None, budget_limit_usd=0.50):
+    def __init__(
+        self,
+        gallery_zip_path=None,
+        budget_limit_usd=0.50,
+        profile_dir=None,
+        repo_root=None,
+        allow_env_api_key=False,
+        require_launch_ticket=False,
+        secret_backend=None,
+        peer_uid_resolver=None,
+        port_number=8765,
+    ):
+        self.repo_root = Path(repo_root).expanduser().resolve() if repo_root else REPO_ROOT
+        self.profile = SS_STORE.StudioInstallationProfile(
+            self.repo_root,
+            appdata_root=Path(profile_dir).expanduser().resolve() if profile_dir else None,
+        )
+        self.secret_store = SS_STORE.ProfileScopedSecretStore(self.profile, backend=secret_backend)
         self.session_token = secrets.token_urlsafe(24)
+        self.owner_cookie_token = secrets.token_urlsafe(24)
+        self.launch_ticket = secrets.token_urlsafe(24)
+        self.require_launch_ticket = bool(require_launch_ticket)
+        self.peer_uid_resolver = peer_uid_resolver
+        self.owner_uid = os.getuid() if hasattr(os, "getuid") else None
+        self.port_number = int(port_number or 8765)
+        self.server_ref = None
+
         self.work_dir = Path(tempfile.mkdtemp(prefix="conf_studio_work_"))
         (self.work_dir / "assets").mkdir(parents=True, exist_ok=True)
         if gallery_zip_path:
             cand_p = Path(gallery_zip_path).expanduser().resolve()
             self.gallery_zip_path = cand_p if cand_p.is_file() else None
         else:
-            self.gallery_zip_path = None
-            for auto_cand in (
-                REPO_ROOT / "conference-site_Gallery_B_8.zip",
-                REPO_ROOT.parent / "conference-site_Gallery_B_8.zip",
-                Path.home() / "Downloads" / "conference-site_Gallery_B_8.zip",
-                Path.home() / "Desktop" / "conference-site_Gallery_B_8.zip",
-            ):
-                try:
-                    if auto_cand.is_file():
-                        self.gallery_zip_path = auto_cand.resolve()
-                        break
-                except Exception:
-                    pass
+            self.gallery_zip_path = find_default_gallery_zip(self.profile)
+
         self.budget_limit_usd = float(budget_limit_usd)
         self.spent_usd = 0.0
         self.lock = threading.Lock()
         self.bridge_lock = threading.Lock()
         self.rate_timestamps = []
-        self.requests_by_id = {}   # request_id -> {"status": "in_flight"|"done"|"cancelled"|"error", "response": dict}
+        self.requests_by_id = {}
         self.cancelled_ids = set()
-        self.factchat = FCA.FactChatRuntimeManager(mock_png_builder=_make_editorial_mock_png)
+        self.factchat = FCA.FactChatRuntimeManager(
+            mock_png_builder=_make_editorial_mock_png,
+            secret_store=self.secret_store,
+            allow_env_api_key=allow_env_api_key,
+        )
 
-        os.environ["CONF_SITE_ROOT"] = str(REPO_ROOT)
+        # 비공개 프로필 폴더(0600)에 현재 실행 인스턴스 정보 기록 (동일 작업본 재사용 및 수동 복구용 · API 키 미포함)
+        if self.profile.storage_ready:
+            try:
+                SS_STORE._write_private_json(self.profile.profile_dir / "active_instance.json", {
+                    "pid": os.getpid(),
+                    "port": self.port_number,
+                    "profile_id": self.profile.profile_id,
+                    "launch_ticket": self.launch_ticket,
+                    "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                })
+            except Exception:
+                pass
+
+        os.environ["CONF_SITE_ROOT"] = str(self.repo_root)
         os.environ["CONF_SITE_WORK"] = str(self.work_dir)
-        if str(REPO_ROOT / "web") not in sys.path:
-            sys.path.insert(0, str(REPO_ROOT / "web"))
+        if str(self.repo_root / "web") not in sys.path:
+            sys.path.insert(0, str(self.repo_root / "web"))
         import bridge as web_bridge  # noqa: E402
         self.bridge = web_bridge
 
     def cleanup(self):
+        try:
+            self.factchat.disconnect(clear_os_store=False)
+        except Exception:
+            pass
+        if self.profile.storage_ready:
+            inst_f = self.profile.profile_dir / "active_instance.json"
+            try:
+                if inst_f.is_file():
+                    inst_f.unlink()
+            except Exception:
+                pass
         shutil.rmtree(self.work_dir, ignore_errors=True)
 
     def has_api_key(self):
         return bool(str(os.environ.get("GEMINI_API_KEY") or "").strip())
-
-
-def find_default_gallery_zip():
-    env_p = str(os.environ.get("CONF_GALLERY_ZIP") or "").strip()
-    candidates = [
-        Path(env_p).expanduser() if env_p else REPO_ROOT / "__none__",
-        REPO_ROOT / "conference-site_Gallery_B_8.zip",
-        REPO_ROOT.parent / "conference-site_Gallery_B_8.zip",
-        Path.home() / "Downloads" / "conference-site_Gallery_B_8.zip",
-        Path.home() / "Desktop" / "conference-site_Gallery_B_8.zip",
-    ]
-    for c in candidates:
-        try:
-            if c.is_file():
-                return c
-        except OSError:
-            continue
-    return None
 
 
 def make_handler(runtime: StudioRuntimeState):
@@ -180,10 +290,10 @@ def make_handler(runtime: StudioRuntimeState):
 
     class StudioHandler(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
-            super().__init__(*args, directory=str(REPO_ROOT), **kwargs)
+            super().__init__(*args, directory=str(runtime.repo_root), **kwargs)
 
         def log_message(self, fmt, *args):
-            # API 키나 쿼리 토큰이 로그에 남지 않도록 경로만 최소 기록
+            # API 키나 쿼리 티켓이 로그에 남지 않도록 기본 출력 억제
             pass
 
         def _is_loopback_and_allowed_origin(self):
@@ -200,18 +310,61 @@ def make_handler(runtime: StudioRuntimeState):
                     return False, "허용되지 않은 Origin 출처입니다."
             return True, ""
 
+        def _has_valid_owner_cookie(self):
+            raw_cookie = self.headers.get("Cookie") or ""
+            if not raw_cookie:
+                return False
+            try:
+                jar = http.cookies.SimpleCookie()
+                jar.load(raw_cookie)
+                morsel = jar.get(OWNER_COOKIE_NAME)
+                if morsel and secrets.compare_digest(morsel.value, runtime.owner_cookie_token):
+                    return True
+            except Exception:
+                pass
+            return False
+
+        def _verify_same_os_user(self):
+            """동일 PC의 다른 OS 로그인 계정이 이 로컬 스튜디오 세션·저장 키·원고에 접근하는 것을 차단한다."""
+            if self._has_valid_owner_cookie():
+                return True, ""
+
+            peer_port = int(self.client_address[1]) if len(self.client_address) > 1 else 0
+            srv_port = int(self.server.server_address[1]) if getattr(self, "server", None) else runtime.port_number
+            peer_uid = None
+            if callable(runtime.peer_uid_resolver):
+                peer_uid = runtime.peer_uid_resolver(peer_port, self.headers)
+            elif runtime.owner_uid is not None:
+                peer_uid = _resolve_loopback_peer_uid_posix(peer_port, srv_port)
+
+            if runtime.owner_uid is not None and peer_uid is not None and peer_uid != runtime.owner_uid:
+                return False, "보안 차단: 이 스튜디오를 시작한 운영체제 로그인 계정만 접근할 수 있습니다. 본인 계정으로 로그인해 별도 스튜디오를 실행해 주세요."
+
+            if runtime.require_launch_ticket:
+                return False, "보안 차단: 시작 실행기(Start-Studio)가 발급한 로컬 사용자 인증 쿠키가 없습니다. 실행기 파일을 다시 열어 접속해 주세요."
+
+            return True, ""
+
         def _require_session(self):
+            user_ok, _msg = self._verify_same_os_user()
+            if not user_ok:
+                return False
             tok = (self.headers.get("X-Studio-Session") or "").strip()
             if not tok or not secrets.compare_digest(tok, runtime.session_token):
                 return False
             return True
 
-        def _send_json(self, code, payload):
+        def _send_json(self, code, payload, set_owner_cookie=False):
             raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
             self.send_header("Cache-Control", "no-store")
+            if set_owner_cookie:
+                self.send_header(
+                    "Set-Cookie",
+                    f"{OWNER_COOKIE_NAME}={runtime.owner_cookie_token}; HttpOnly; SameSite=Strict; Path=/",
+                )
             self.end_headers()
             self.wfile.write(raw)
 
@@ -227,26 +380,76 @@ def make_handler(runtime: StudioRuntimeState):
             if not ok:
                 return self._send_json(403, {"ok": False, "error": reason})
 
-            parsed_path = self.path.split("?", 1)[0]
-            if parsed_path == "/api/session":
+            parsed_url = urllib.parse.urlsplit(self.path)
+            parsed_path = parsed_url.path
+
+            # 1) 실행기 티켓 교환: URL 쿼리에 티켓이 있으면 즉시 HttpOnly 쿠키로 교환하고 주소창에서 제거(302)한다 (§2A-4 URL 비밀 미노출)
+            if parsed_url.query:
+                qs = urllib.parse.parse_qs(parsed_url.query)
+                ticket_vals = qs.get("studio_ticket") or []
+                if ticket_vals:
+                    cand_ticket = str(ticket_vals[0] or "").strip()
+                    if secrets.compare_digest(cand_ticket, runtime.launch_ticket):
+                        clean_q = urllib.parse.urlencode([(k, v) for k, vals in qs.items() if k != "studio_ticket" for v in vals])
+                        redir_to = (parsed_path or "/") + (f"?{clean_q}" if clean_q else "")
+                        self.send_response(302)
+                        self.send_header("Location", redir_to)
+                        self.send_header("Cache-Control", "no-store")
+                        self.send_header(
+                            "Set-Cookie",
+                            f"{OWNER_COOKIE_NAME}={runtime.owner_cookie_token}; HttpOnly; SameSite=Strict; Path=/",
+                        )
+                        self.end_headers()
+                        return
+                    return self._send_json(403, {"ok": False, "error": "유효하지 않은 로컬 실행 티켓입니다."})
+
+            # 2) 공개 비민감 인스턴스 식별 핸드셰이크 (실행기가 기존 포트 8765 재사용 가능 여부를 판별할 때 사용 · 키/토큰 미포함)
+            if parsed_path == "/api/instance":
+                srv_port = int(self.server.server_address[1]) if getattr(self, "server", None) else runtime.port_number
                 return self._send_json(200, {
                     "ok": True,
+                    "app": "conference-site-studio",
+                    "profile_id": runtime.profile.profile_id,
+                    "install_slot": runtime.profile.install_slot,
+                    "os_family": runtime.profile.os_family,
+                    "port": srv_port,
+                    "port_changed_from_default": srv_port != 8765,
+                    "tool_repo": runtime.profile.tool_identity,
+                })
+
+            if parsed_path == "/api/session":
+                same_user, user_err = self._verify_same_os_user()
+                if not same_user:
+                    return self._send_json(403, {"ok": False, "code": "DIFFERENT_OS_USER", "error": user_err})
+                srv_port = int(self.server.server_address[1]) if getattr(self, "server", None) else runtime.port_number
+                return self._send_json(200, {
+                    "ok": True,
+                    "app": "conference-site-studio",
                     "session_token": runtime.session_token,
                     "native_bridge": True,
+                    "os_family": runtime.profile.os_family,
+                    "profile_id": runtime.profile.profile_id,
+                    "install_slot": runtime.profile.install_slot,
+                    "port": srv_port,
+                    "port_changed_from_default": srv_port != 8765,
+                    "tool_repo": runtime.profile.tool_identity,
                     "model": NB.MODEL_ID,
                     "has_gemini_api_key": runtime.has_api_key(),
-                    "local_gallery_available": bool(runtime.gallery_zip_path),
-                    "local_gallery_name": runtime.gallery_zip_path.name if runtime.gallery_zip_path else "",
+                    "local_gallery_available": bool(runtime.gallery_zip_path and runtime.gallery_zip_path.is_file()),
+                    "local_gallery_name": runtime.gallery_zip_path.name if (runtime.gallery_zip_path and runtime.gallery_zip_path.is_file()) else "",
                     "budget_limit_usd": round(runtime.budget_limit_usd, 4),
                     "spent_usd": round(runtime.spent_usd, 4),
                     "pricing_usd": NB.STANDARD_IMAGE_OUTPUT_USD,
                     "default_image_provider": "factchat",
                     "factchat": runtime.factchat.public_snapshot(),
-                })
+                }, set_owner_cookie=True)
 
             if parsed_path == "/api/local-gallery/bundle.zip":
+                same_user, user_err = self._verify_same_os_user()
+                if not same_user:
+                    return self._send_json(403, {"ok": False, "error": user_err})
                 if not runtime.gallery_zip_path or not runtime.gallery_zip_path.is_file():
-                    return self._send_json(404, {"ok": False, "error": "연결된 로컬 Gallery ZIP 파일이 없습니다."})
+                    return self._send_json(404, {"ok": False, "error": "연결된 로컬 사진 묶음 ZIP 파일이 없습니다."})
                 data = runtime.gallery_zip_path.read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/zip")
@@ -255,6 +458,15 @@ def make_handler(runtime: StudioRuntimeState):
                 self.end_headers()
                 self.wfile.write(data)
                 return
+
+            if parsed_path == "/api/profile-vault/projects":
+                if not self._require_session():
+                    return self._send_json(403, {"ok": False, "error": "유효한 로컬 세션 토큰이 필요합니다."})
+                return self._send_json(200, {
+                    "ok": True,
+                    "profile_id": runtime.profile.profile_id,
+                    "projects": runtime.profile.load_vault_projects_index(),
+                })
 
             rel_clean = parsed_path.lstrip("/")
             parts = [p for p in rel_clean.split("/") if p]
@@ -268,6 +480,9 @@ def make_handler(runtime: StudioRuntimeState):
             ok, reason = self._is_loopback_and_allowed_origin()
             if not ok:
                 return self._send_json(403, {"ok": False, "error": reason})
+            same_user, user_err = self._verify_same_os_user()
+            if not same_user:
+                return self._send_json(403, {"ok": False, "code": "DIFFERENT_OS_USER", "error": user_err})
             if not self._require_session():
                 return self._send_json(403, {"ok": False, "error": "유효하지 않은 스튜디오 세션 토큰입니다. 페이지를 새로고침해 주세요."})
 
@@ -278,6 +493,12 @@ def make_handler(runtime: StudioRuntimeState):
                 return self._handle_bridge_call()
             if parsed_path == "/api/github-ops/check-live":
                 return self._handle_github_check_live()
+            if parsed_path == "/api/local-gallery/connect-zip":
+                return self._handle_connect_gallery_zip()
+            if parsed_path == "/api/profile-vault/projects":
+                return self._handle_save_profile_vault()
+            if parsed_path == "/api/studio/shutdown":
+                return self._handle_studio_shutdown()
             if parsed_path == "/api/nano-banana/generate":
                 return self._handle_nano_generate()
             if parsed_path == "/api/nano-banana/cancel":
@@ -288,6 +509,12 @@ def make_handler(runtime: StudioRuntimeState):
                 return self._handle_factchat_verify()
             if parsed_path == "/api/factchat/disconnect":
                 return self._handle_factchat_disconnect()
+            if parsed_path == "/api/factchat/delete-saved-key":
+                return self._handle_factchat_delete_saved_key()
+            if parsed_path == "/api/factchat/reload-saved-key":
+                return self._handle_factchat_reload_saved_key()
+            if parsed_path == "/api/factchat/legacy-key":
+                return self._handle_factchat_legacy_key()
             if parsed_path == "/api/factchat/estimate":
                 return self._handle_factchat_estimate()
             if parsed_path == "/api/factchat/generate":
@@ -298,11 +525,89 @@ def make_handler(runtime: StudioRuntimeState):
                 return self._handle_factchat_unlock_settlement()
             return self._send_json(404, {"ok": False, "error": "알 수 없는 API 경로입니다."})
 
+        def _handle_connect_gallery_zip(self):
+            """Downloads/Desktop 이외의 어느 폴더에 있는 사진 묶음 ZIP이든 파일 선택기로 올려 로컬 갤러리로 연결한다."""
+            try:
+                body = self._read_json_body(MAX_GALLERY_ZIP_UPLOAD_BYTES)
+            except Exception as exc:
+                return self._send_json(400, {"ok": False, "error": str(exc)})
+
+            local_path_str = str(body.get("local_path") or "").strip()
+            b64_data = str(body.get("bytes_b64") or "").strip()
+            fname = re.sub(r"[^A-Za-z0-9가-힣._ ()\-]", "_", str(body.get("filename") or "custom-gallery.zip"))
+            if not fname.lower().endswith(".zip"):
+                fname += ".zip"
+
+            if b64_data:
+                try:
+                    raw = base64.b64decode(b64_data.encode("ascii"))
+                except Exception:
+                    return self._send_json(400, {"ok": False, "error": "ZIP 바이트 인코딩이 올바르지 않습니다."})
+                try:
+                    with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+                        img_entries = [
+                            n for n in zf.namelist()
+                            if not n.endswith("/") and n.lower().endswith((".webp", ".jpg", ".jpeg", ".png"))
+                        ]
+                except Exception:
+                    return self._send_json(400, {"ok": False, "error": "올바른 ZIP 압축 파일이 아니거나 파일이 손상되었습니다."})
+                if not img_entries:
+                    return self._send_json(400, {"ok": False, "error": "선택한 ZIP 파일 안에 사용할 수 있는 사진(.webp, .jpg, .png)이 없습니다."})
+
+                dst_dir = runtime.profile.profile_dir if runtime.profile.storage_ready else runtime.work_dir
+                dst_path = dst_dir / fname
+                dst_path.write_bytes(raw)
+                if os.name != "nt":
+                    try:
+                        os.chmod(dst_path, 0o600)
+                    except OSError:
+                        pass
+                runtime.gallery_zip_path = dst_path
+                runtime.profile.set_custom_gallery_zip(str(dst_path))
+                return self._send_json(200, {
+                    "ok": True,
+                    "local_gallery_available": True,
+                    "local_gallery_name": dst_path.name,
+                    "image_count": len(img_entries),
+                })
+
+            if local_path_str:
+                cand = Path(local_path_str).expanduser()
+                if not cand.is_file() or not zipfile.is_zipfile(cand):
+                    return self._send_json(400, {"ok": False, "error": "지정한 경로에서 유효한 사진 ZIP 파일을 찾을 수 없습니다."})
+                runtime.gallery_zip_path = cand.resolve()
+                runtime.profile.set_custom_gallery_zip(str(runtime.gallery_zip_path))
+                return self._send_json(200, {
+                    "ok": True,
+                    "local_gallery_available": True,
+                    "local_gallery_name": runtime.gallery_zip_path.name,
+                })
+
+            return self._send_json(400, {"ok": False, "error": "연결할 사진 ZIP 파일을 선택해 주세요."})
+
+        def _handle_save_profile_vault(self):
+            try:
+                body = self._read_json_body(MAX_JSON_BODY_BYTES)
+            except Exception as exc:
+                return self._send_json(400, {"ok": False, "error": str(exc)})
+            projects = body.get("projects") if isinstance(body.get("projects"), list) else []
+            saved = runtime.profile.save_vault_projects_index(projects)
+            return self._send_json(200, {"ok": True, "saved": saved, "profile_id": runtime.profile.profile_id})
+
+        def _handle_studio_shutdown(self):
+            """공용 PC 사용 후 메모리 내 키를 즉시 비우고 로컬 서버 프로세스를 안전하게 종료한다."""
+            runtime.factchat.disconnect(clear_os_store=False)
+            self._send_json(200, {
+                "ok": True,
+                "message_ko": "현재 실행 중인 로컬 스튜디오 서버와 메모리 연결을 안전하게 종료했습니다(저장해 둔 행사 파일과 공개된 홈페이지는 그대로 유지됩니다).",
+            })
+            srv = runtime.server_ref or getattr(self, "server", None)
+            if srv is not None:
+                threading.Thread(target=lambda: (time.sleep(0.18), srv.shutdown()), daemon=True).start()
 
         def _handle_github_check_live(self):
             import ipaddress
             import socket
-            import urllib.parse
             try:
                 body = self._read_json_body(8192)
             except Exception as exc:
@@ -336,7 +641,7 @@ def make_handler(runtime: StudioRuntimeState):
 
             req = urllib.request.Request(
                 target_url,
-                headers={"Accept": "text/html,application/xhtml+xml;q=0.9", "User-Agent": "conference-site-version-checker/1.0"},
+                headers={"Accept": "text/html,application/xhtml+xml;q=0.9", "User-Agent": "conference-site-version-checker/2.0"},
                 method="GET",
             )
             try:
@@ -391,7 +696,7 @@ def make_handler(runtime: StudioRuntimeState):
                 "check", "preview", "preview_bundle", "recommend_style", "make_zip", "public_json",
                 "registration_code", "poster", "abstract_book", "opendesign_brief", "opendesign_context",
                 "opendesign_bundle", "theme_contrast", "themes_list", "extract_text", "import_zip",
-                "archetypes_list", "poster_preflight", "audit_zip", "make_handover", "design_brief",
+                "archetypes_list", "poster_preflight", "audit_zip", "audit_uploaded_zip", "make_handover", "design_brief",
                 "commons_queries", "commons_parse_response", "nano_banana_prompt_export",
                 "nano_banana_two_directions", "deleted_github_files", "editorial_plan",
                 "topic_illustration_plan", "topic_illustration_regenerate_one",
@@ -399,6 +704,7 @@ def make_handler(runtime: StudioRuntimeState):
                 "topic_illustration_api_preview", "signage_preview", "motion_poster_preview",
                 "shared_identity_info", "artwork_lifecycle_status", "artwork_set_lifecycle_state",
                 "inspect_zip_for_import", "commit_staged_zip", "discard_staged_zip",
+                "public_build_version", "removed_github_files",
                 "_write_temp", "_read_asset", "_read_staged_asset",
             }
             if fn_name not in allowed_fns:
@@ -441,19 +747,29 @@ def make_handler(runtime: StudioRuntimeState):
             except Exception as e:
                 return self._send_json(400, {"ok": False, "error": str(e)})
 
-
         def _handle_factchat_connect(self):
+            bad_key_for_redact = ""
             try:
                 body = self._read_json_body(MAX_NANO_BODY_BYTES)
+                bad_key_for_redact = str(body.get("api_key") or "")
+                persist_flag = body.get("persist_os_store")
+                if persist_flag is None:
+                    persist_flag = body.get("persist_keychain")
                 snap = runtime.factchat.connect_key(
                     api_key=body.get("api_key"),
                     gateway_base=body.get("gateway_base") or "",
-                    persist_keychain=bool(body.get("persist_keychain")),
+                    persist_os_store=bool(persist_flag),
                     share_text_consent=bool(body.get("share_text_consent")),
+                    replace_mode=bool(body.get("replace_mode")),
+                    verify_on_replace=bool(body.get("verify_on_replace")),
                 )
                 return self._send_json(200, {"ok": True, "factchat": snap})
             except Exception as e:
-                return self._send_json(400, {"ok": False, "error": FCA.redact_secret(str(e)), "factchat": runtime.factchat.public_snapshot()})
+                return self._send_json(400, {
+                    "ok": False,
+                    "error": FCA.redact_secret(str(e), bad_key_for_redact),
+                    "factchat": runtime.factchat.public_snapshot(),
+                })
 
         def _handle_factchat_verify(self):
             try:
@@ -463,12 +779,46 @@ def make_handler(runtime: StudioRuntimeState):
                 return self._send_json(400, {"ok": False, "error": FCA.redact_secret(str(e)), "factchat": runtime.factchat.public_snapshot()})
 
         def _handle_factchat_disconnect(self):
+            """'이번 연결 끊기' 기본 동작: clear_os_store 기본값은 False (저장된 OS 키를 무단 삭제하지 않음 — §2A-3)."""
             try:
                 body = self._read_json_body(MAX_NANO_BODY_BYTES)
             except Exception:
-                body = {"clear_keychain": True}
-            snap = runtime.factchat.disconnect(clear_keychain=bool(body.get("clear_keychain", True)))
+                body = {}
+            clear_flag = body.get("clear_os_store")
+            if clear_flag is None:
+                clear_flag = bool(body.get("clear_keychain", False))
+            snap = runtime.factchat.disconnect(clear_os_store=bool(clear_flag))
             return self._send_json(200, {"ok": True, "factchat": snap})
+
+        def _handle_factchat_delete_saved_key(self):
+            """'이 PC에서 저장한 키 삭제' 명시적 동작."""
+            try:
+                body = self._read_json_body(MAX_NANO_BODY_BYTES)
+            except Exception:
+                body = {}
+            also_disc = bool(body.get("also_disconnect_memory", True))
+            ok_del, msg_ko, snap = runtime.factchat.delete_saved_os_key(also_disconnect_memory=also_disc)
+            return self._send_json(200 if ok_del else 400, {"ok": ok_del, "message_ko": msg_ko, "factchat": snap})
+
+        def _handle_factchat_reload_saved_key(self):
+            try:
+                snap = runtime.factchat.reload_saved_os_key()
+                return self._send_json(200, {
+                    "ok": True,
+                    "message_ko": "이 PC의 내 계정에 저장된 키를 불러왔습니다(상태: 설정됨·미검증). [연결 확인]을 눌러 주세요.",
+                    "factchat": snap,
+                })
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": FCA.redact_secret(str(e)), "factchat": runtime.factchat.public_snapshot()})
+
+        def _handle_factchat_legacy_key(self):
+            try:
+                body = self._read_json_body(MAX_NANO_BODY_BYTES)
+                accept = bool(body.get("accept"))
+                snap, msg_ko = runtime.factchat.handle_legacy_macos_key(accept=accept)
+                return self._send_json(200, {"ok": True, "message_ko": msg_ko, "factchat": snap})
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": FCA.redact_secret(str(e)), "factchat": runtime.factchat.public_snapshot()})
 
         def _handle_factchat_estimate(self):
             try:
@@ -565,7 +915,6 @@ def make_handler(runtime: StudioRuntimeState):
 
             now = time.time()
             with runtime.lock:
-                # 1) 중복 요청 방지 (중복 클릭·재시도·새로고침 시 재과금 0회)
                 existing = runtime.requests_by_id.get(req_id)
                 if existing:
                     if existing["status"] == "done":
@@ -580,7 +929,6 @@ def make_handler(runtime: StudioRuntimeState):
                             "error": "동일한 요청(request_id)이 이미 생성 중입니다. 중복 과금을 막기 위해 추가 호출을 차단했습니다.",
                         })
 
-                # 2) 분당 요청 횟수 제한
                 runtime.rate_timestamps = [t for t in runtime.rate_timestamps if now - t < 60.0]
                 if len(runtime.rate_timestamps) >= RATE_LIMIT_PER_MIN:
                     return self._send_json(429, {"ok": False, "error": "분당 요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요."})
@@ -601,12 +949,11 @@ def make_handler(runtime: StudioRuntimeState):
                         return self._send_json(503, {
                             "ok": False,
                             "code": "NO_API_KEY",
-                            "error": "로컬 서버에 GEMINI_API_KEY 환경변수가 설정되지 않았습니다. 모의 시험 모드를 쓰거나 터미널에서 키를 설정해 실행해 주세요.",
+                            "error": "로컬 서버에 GEMINI_API_KEY 환경변수가 설정되지 않았습니다.",
                         })
 
                 runtime.requests_by_id[req_id] = {"status": "in_flight", "started_at": now}
 
-            # 지연 모의 시험 (빠른 사진 전환 중 늦게 도착한 응답 격리 시험용)
             if mode == "mock_delay" or delay_ms > 0:
                 wait_s = max(delay_ms / 1000.0, 0.9 if mode == "mock_delay" else 0.0)
                 end_t = time.time() + wait_s
@@ -647,7 +994,6 @@ def make_handler(runtime: StudioRuntimeState):
                 return self._send_json(200, resp)
 
             if mode == "live":
-                # 2026-12-15 공식 Gemini API v1beta/interactions 규격 (max_output_tokens 미포함, 대문자 K 해상도)
                 api_key = str(os.environ.get("GEMINI_API_KEY") or "").strip()
                 api_url = "https://generativelanguage.googleapis.com/v1beta/interactions"
                 payload_api = {
@@ -673,7 +1019,6 @@ def make_handler(runtime: StudioRuntimeState):
                 try:
                     with urllib.request.urlopen(req, timeout=45) as resp_http:
                         raw_api = json.loads(resp_http.read().decode("utf-8"))
-                    # 응답 내 base64 이미지 추출 (v1beta interactions / inline_data 호환)
                     img_b64 = ""
                     mime_out = "image/png"
                     blob_str = json.dumps(raw_api)
@@ -726,27 +1071,44 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="conference-site 로컬 루프백 실시간 디자인 스튜디오 서버")
     ap.add_argument("--bind", default="127.0.0.1", help="루프백 바인딩 주소 (기본 127.0.0.1, 외부 공개 금지)")
     ap.add_argument("--port", type=int, default=8765, help="포트 번호 (기본 8765)")
-    ap.add_argument("--gallery-zip", default="", help="브로슈어 8장 ZIP 경로 (생략 시 ~/Downloads/conference-site_Gallery_B_8.zip 자동 탐색)")
-    ap.add_argument("--budget-usd", type=float, default=0.50, help="세션 최대 이미지 생성 예산 한도 USD (기본 $0.50, 승인 전 유료 호출 0회)")
+    ap.add_argument("--gallery-zip", default="", help="사진 묶음 ZIP 경로 (생략 시 자동 탐색 또는 브라우저에서 직접 선택)")
+    ap.add_argument("--budget-usd", type=float, default=0.50, help="세션 최대 이미지 생성 예산 한도 USD (기본 $0.50)")
+    ap.add_argument("--profile-dir", default="", help="사용자 프로필 저장 경로 재정의(시험·격리용)")
+    ap.add_argument("--allow-env-api-key", action="store_true", help="개발자 전용: FACTCHAT_API_KEY 환경변수 명시적 사용 허용")
+    ap.add_argument("--require-launch-ticket", action="store_true", help="다중 사용자 PC 보호용 로컬 실행 티켓 쿠키 강제")
     args = ap.parse_args(argv)
 
     if args.bind not in ("127.0.0.1", "localhost"):
-        raise SystemExit("보안 정책 위반: 검수용 로컬 스튜디오 서버는 127.0.0.1(루프백)에만 바인딩할 수 있습니다.")
+        raise SystemExit("보안 정책 위반: 로컬 스튜디오 서버는 127.0.0.1(루프백)에만 바인딩할 수 있습니다.")
 
-    gzip = Path(args.gallery_zip).expanduser() if args.gallery_zip else find_default_gallery_zip()
-    runtime = StudioRuntimeState(gallery_zip_path=gzip, budget_limit_usd=args.budget_usd)
+    runtime = StudioRuntimeState(
+        gallery_zip_path=Path(args.gallery_zip).expanduser() if args.gallery_zip else None,
+        budget_limit_usd=args.budget_usd,
+        profile_dir=args.profile_dir or None,
+        allow_env_api_key=bool(args.allow_env_api_key),
+        require_launch_ticket=bool(args.require_launch_ticket),
+        port_number=args.port,
+    )
     try:
         srv = ThreadingLoopbackServer((args.bind, args.port), make_handler(runtime))
+        runtime.server_ref = srv
     except OSError as exc:
         runtime.cleanup()
         raise SystemExit(
-            f"포트 {args.port} 를 열지 못했습니다({exc}). 이미 사용 중이면 `python3 scripts/studio_server.py --port 8766` 처럼 다른 포트를 지정해 실행하세요."
+            f"포트 {args.port} 를 열지 못했습니다({exc}). 이미 사용 중이면 `python3 scripts/start_studio.py` 또는 `--port 8766`으로 실행하세요."
         ) from exc
+
+    actual_port = srv.server_address[1]
     fc_snap = runtime.factchat.public_snapshot()
-    print(f"OK    conference-site 실시간 디자인 스튜디오: http://127.0.0.1:{args.port}/")
-    print(f"      로컬 갤러리 ZIP 연결: {'예 (' + runtime.gallery_zip_path.name + ')' if runtime.gallery_zip_path else '아니오 (브라우저에서 ZIP 직접 선택 가능)'}")
-    print(f"      서울대 FactChat(기본): {'설정됨·미검증 (화면에서 [연결 확인] 실행 필요)' if fc_snap['configured'] else '미연결 (화면의 [안전하게 연결]에서 1회 마스킹 연결 가능)'}")
-    print(f"      Google Gemini 직접 연동(선택): {'설정됨 (승인 전 호출 0회)' if runtime.has_api_key() else '미설정 (FactChat 사용에 영향 없음)'}")
+    open_url = f"http://127.0.0.1:{actual_port}/"
+    print(f"OK    conference-site 학회 디자인 스튜디오: {open_url}")
+    print(f"      실행 환경 · 프로필: {runtime.profile.os_family} ({fc_snap['secret_store_label_ko']}) · 프로필 {runtime.profile.profile_id}")
+    print(f"      로컬 사진 묶음 ZIP: {'연결됨 (' + runtime.gallery_zip_path.name + ')' if runtime.gallery_zip_path else '미연결 (기본 샘플 8장 내장됨 · 화면에서 사진 ZIP 직접 선택 가능)'}")
+    print(f"      서울대 FactChat 상태: {'저장된 키 불러옴(미검증 — 화면에서 [연결 확인] 실행)' if fc_snap['configured'] else '미연결 (화면 상단 [서울대 FactChat API 키 연결]에서 입력)'}")
+    if fc_snap.get("env_key_ignored"):
+        print("      참고: 다른 작업 키 혼선을 막기 위해 시스템 FACTCHAT_API_KEY 환경변수는 자동 채택하지 않았습니다.")
+    print("      종료 방법: 화면 상단 [스튜디오 종료] 버튼 또는 이 창에서 Ctrl+C")
+    sys.stdout.flush()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
