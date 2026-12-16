@@ -1046,3 +1046,10 @@ def removed_github_files(prev_paths_json, cur_paths_json):
     prev_list = json.loads(prev_paths_json)
     cur_list = json.loads(cur_paths_json)
     return json.dumps({"removed_assets": PF.compute_removed_github_files(prev_list, cur_list)}, ensure_ascii=False)
+
+
+def make_url_qr_svg(url):
+    from preflight import make_qr_svg
+    warns = []
+    svg = make_qr_svg(str(url or "").strip(), warnings=warns, dark="#0f172a")
+    return json.dumps({"ok": bool(svg), "svg": svg, "warnings": warns}, ensure_ascii=False)

@@ -6,6 +6,8 @@
 //   오래된 ZIP은 '이전 파일'로 표시하며 현재 올릴 파일명과 버전을 크게 보여 준다.
 
 import { h } from './form.js';
+import { GITHUB_10_STEPS, renderGithub10StepWizardPanel, evaluate10StepTruthStatuses } from './github_10step_wizard.js';
+export { GITHUB_10_STEPS, evaluate10StepTruthStatuses };
 import { loadOrgReadiness, saveOrgReadiness } from './readiness_panel.js';
 import { scopedLsKey, isProtectedToolRepository, studioProfileState } from './storage_ns.js';
 
@@ -85,6 +87,10 @@ export const githubOpsUiState = {
   subMode: 'first-publish',    // 'first-publish' | 'update-site' | 'check-status' | 'troubleshoot' | 'retire-handover'
   rightView: 'github-guide',   // 'github-guide' | 'public-preview' | 'publish-result'
   activeStep: 1,               // 1..5 (운영 1 ~ 운영 5)
+  active10Step: 1,             // 1..10 (초보자용 10단계 공개 마법사)
+  cachedQrUrl: '',
+  cachedQrSvg: '',
+  qrLoading: false,
   osTab: 'mac',                // 'mac' | 'win'
   draftRepoInput: '',
   draftPublicUrlInput: '',
@@ -759,6 +765,8 @@ export function renderGithubOpsStudio(hooks) {
     recentProjects = [],
     onSelectRecentProjectForOps = null,
     verifyRemoteUrlViaServer,
+    makeQrSvg = null,
+    onBackToCreate6 = null,
     toast,
   } = hooks;
 
@@ -809,9 +817,16 @@ export function renderGithubOpsStudio(hooks) {
   const shareablePublicUrl = confirmedPubParsed.ok ? confirmedPubParsed.url : '';
   const stepNo = Math.min(5, Math.max(1, Number(githubOpsUiState.activeStep || 1)));
 
-  const goStep = (n) => {
+  const OPS5_TO_DEFAULT_10 = { 1: 1, 2: 2, 3: 6, 4: 7, 5: 9 };
+  const goStep = (n, opts = {}) => {
     const clamped = Math.min(5, Math.max(1, Number(n || 1)));
     githubOpsUiState.activeStep = clamped;
+    if (!opts || !opts.from10Step) {
+      const curSpec = GITHUB_10_STEPS[(githubOpsUiState.active10Step || 1) - 1];
+      if (!curSpec || curSpec.opsStep !== clamped) {
+        githubOpsUiState.active10Step = OPS5_TO_DEFAULT_10[clamped] || 1;
+      }
+    }
     if (typeof onNavigateOpsStep === 'function') {
       onNavigateOpsStep(clamped);
     } else {
@@ -1028,6 +1043,27 @@ export function renderGithubOpsStudio(hooks) {
       githubOpsUiState.handoverBannerText,
     ]) : null,
   ]));
+
+  root.appendChild(renderGithub10StepWizardPanel({
+    uiState: githubOpsUiState,
+    data: d,
+    orgReadiness,
+    parsedRepo,
+    rec,
+    zipCheck,
+    isStandalonePublicZip,
+    currentBuildVersion,
+    effStateCode,
+    expectedPubUrl,
+    shareablePublicUrl,
+    activeSlug: activeRepo || suggestedRepo || d.slug || 'conference',
+    goOps5Step: goStep,
+    onUpdateRecord: (patch) => updateIsolatedDeployRecord(d, patch),
+    onBackToCreate6,
+    makeQrSvg,
+    rerender: rerenderKeepScroll,
+    toast,
+  }));
 
   // =========================================================================
   // 운영 1. 게시 대상 선택

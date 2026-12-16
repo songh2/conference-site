@@ -704,7 +704,7 @@ def make_handler(runtime: StudioRuntimeState):
                 "topic_illustration_api_preview", "signage_preview", "motion_poster_preview",
                 "shared_identity_info", "artwork_lifecycle_status", "artwork_set_lifecycle_state",
                 "inspect_zip_for_import", "commit_staged_zip", "discard_staged_zip",
-                "public_build_version", "removed_github_files",
+                "public_build_version", "removed_github_files", "make_url_qr_svg",
                 "_write_temp", "_read_asset", "_read_staged_asset",
             }
             if fn_name not in allowed_fns:

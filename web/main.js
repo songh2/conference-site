@@ -4155,6 +4155,8 @@ function githubOpsHooks() {
       if (file) await importProjectFromFileAtomically(file, makeProjectHooks());
     },
     onOpenManageFromBackup: () => navigateToArea('manage', 'manage-1'),
+    makeQrSvg: async (url) => E.callJson('make_url_qr_svg', String(url || '')),
+    onBackToCreate6: () => navigateToArea('create', 'create-6'),
     recentProjects: projectUiState.recentProjectsCache || [],
     onSelectRecentProjectForOps: async (pid) => {
       const { proj, assets } = await loadProjectWithAssetsFromVault(pid);
