@@ -46,6 +46,7 @@ import signage_preflight as SP  # noqa: E402
 import make_signage as MS  # noqa: E402
 import commons_search as CS  # noqa: E402
 import nano_banana as NB  # noqa: E402
+import doc_extractor as DE  # noqa: E402
 
 SITE_README = """# {title}
 
@@ -413,27 +414,14 @@ def themes_list():
 
 
 def extract_text(path):
-    """한글(hwpx)·워드(docx)·텍스트 파일에서 글자만 뽑는다(AI 자료 읽기용). hwp(옛 형식)는 지원하지 않는다."""
-    p = Path(path)
-    name = p.name.lower()
-    if name.endswith((".txt", ".md", ".csv", ".json")):
-        return p.read_bytes().decode("utf-8", errors="replace")
-    if name.endswith(".hwpx"):
-        parts = []
-        with zipfile.ZipFile(p) as z:
-            secs = sorted(n for n in z.namelist() if re.match(r"Contents/section\d+\.xml$", n))
-            for n in secs:
-                xml = z.read(n).decode("utf-8", errors="replace")
-                for para in re.findall(r"<hp:p[ >].*?</hp:p>", xml, flags=re.S):
-                    t = "".join(re.findall(r"<hp:t>(.*?)</hp:t>", para, flags=re.S))
-                    parts.append(re.sub(r"<[^>]+>", "", t))
-        return _unescape("\n".join(parts))
-    if name.endswith(".docx"):
-        with zipfile.ZipFile(p) as z:
-            xml = z.read("word/document.xml").decode("utf-8", errors="replace")
-        paras = re.findall(r"<w:p[ >].*?</w:p>", xml, flags=re.S)
-        return _unescape("\n".join("".join(re.findall(r"<w:t[^>]*>(.*?)</w:t>", x, flags=re.S)) for x in paras))
-    raise ValueError("글자를 뽑을 수 없는 파일 형식입니다: " + p.name)
+    """한글(hwpx)·워드(docx)·엑셀(xlsx)·CSV·PDF(텍스트 레이어)·텍스트 파일에서 글자를 추출한다."""
+    res = DE.extract_any_document_file(path)
+    return res.get("text") or ""
+
+
+def analyze_document_text(raw_text, source_name=""):
+    """원문 텍스트에서 확인된 사실(verified_facts)과 확인 필요 항목(needs_human_check), PII 경고, 추천 템플릿을 구조화해 반환한다."""
+    return json.dumps(DE.parse_academic_document_structured(raw_text, source_name=source_name), ensure_ascii=False)
 
 
 def _unescape(s):

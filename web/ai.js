@@ -467,13 +467,12 @@ export async function readFiles(files, onProgress) {
         parts.push({ kind: 'image', name, mime: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.85).split(',')[1] });
         images++;
       } finally { URL.revokeObjectURL(url); }
-    } else if (/\.(txt|md|csv|json|hwpx|docx)$/.test(low)) {
+    } else if (/\.(txt|md|csv|tsv|xlsx|json|hwpx|docx|pdf)$/.test(low)) {
       const p = await writeTemp(name, new Uint8Array(await f.arrayBuffer()));
       const text = await call('extract_text', p);
-      if (text.trim()) parts.push({ kind: 'text', name, text: text.trim() });
+      if (text && text.trim()) parts.push({ kind: 'text', name, text: text.trim() });
+      else if (low.endsWith('.pdf')) notes.push(`${name}: 글자 레이어가 없는 스캔형 PDF입니다(외부 CDN 미사용). 포스터 이미지(PNG/JPG)나 HWPX·DOCX·안내문 붙여넣기를 이용해 주세요.`);
       else notes.push(`${name}: 글자를 찾지 못했습니다.`);
-    } else if (low.endsWith('.pdf')) {
-      notes.push(`${name}: 오프라인 개인정보 보호 모드에서는 외부 PDF.js CDN 을 불러오지 않습니다. HWPX·DOCX·TXT 파일이나 포스터 이미지(PNG/JPG)로 올려 주세요.`);
     } else if (low.endsWith('.hwp')) {
       notes.push(`${name}: 예전 한글 형식(.hwp)은 읽을 수 없습니다. 한글에서 "다른 이름으로 저장 → HWPX"로 저장해 올려 주세요.`);
     } else {

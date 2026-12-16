@@ -11,6 +11,8 @@ import {
 import { PRESET_HTML_CACHE } from './presets_cache.js';
 import { TEMPLATES_12, TEMPLATE_BY_ID, recommendTemplateForManuscript } from './templates_catalog.js';
 import { galleryUiState, renderFeatured3HomeTemplates, renderStudioInlineTemplateBar, renderTemplateGalleryModal } from './template_gallery_ui.js';
+import { directEditState, openDirectEditForTarget, renderDirectEditModal } from './direct_edit.js';
+import { nlEditorState, renderNaturalLanguageEditorCard, renderDocumentVerificationCard } from './nl_editor.js';
 import { resolveFieldGuide, STUDIO_CONTROL_GUIDES } from './field_guides.js';
 import { renderHeroMediaSelectorPanel, refreshGalleryRuntimeState, applyDefaultSamplePhotoIfBlankNewEvent, heroUiState } from './hero_studio.js';
 import {
@@ -92,6 +94,8 @@ window.__confStudioDiag = () => ({
   activeTemplateId: state.studio.activeTemplateId,
   webStyle: (state.data && state.data.web_style) || '',
   galleryOpen: galleryUiState.modalOpen,
+  directEditOpen: directEditState.open,
+  directEditRegion: (directEditState.target && directEditState.target.region) || '',
   modifiers: state.studio.modifiers,
   previewSampleMode: state.studio.previewSampleMode,
   previewBuildMode: state.previewBuildMode,
@@ -870,6 +874,8 @@ function renderStudioModals() {
   if (helpModal) mount.appendChild(helpModal);
   const tplModal = renderTemplateGalleryModal(templateGalleryHooks());
   if (tplModal) mount.appendChild(tplModal);
+  const deModal = renderDirectEditModal(directEditHooks());
+  if (deModal) mount.appendChild(deModal);
 }
 
 function makeProjectHooks() {
@@ -1331,6 +1337,20 @@ function wireChrome() {
   const btnUseCp = $('#btn-use-checkpoint');
   const btnCmp = $('#btn-compare-before');
   const btnRev = $('#btn-revert-checkpoint');
+  const btnDirectToggle = $('#btn-toggle-direct-edit');
+  if (btnDirectToggle) {
+    btnDirectToggle.addEventListener('click', () => {
+      directEditState.clickToEditEnabled = !directEditState.clickToEditEnabled;
+      const on = directEditState.clickToEditEnabled;
+      btnDirectToggle.setAttribute('aria-pressed', on ? 'true' : 'false');
+      btnDirectToggle.classList.toggle('is-direct-on', on);
+      btnDirectToggle.textContent = on ? '✎ 클릭 편집 켜짐' : '✎ 클릭 편집 꺼짐';
+      const fr = $('#preview-frame');
+      if (fr && fr.contentWindow) {
+        try { fr.contentWindow.postMessage({ type: 'conf-preview-direct-mode', enabled: on }, '*'); } catch (e) { /* ignore */ }
+      }
+    });
+  }
   const btnUndo = $('#btn-undo');
   const btnRedo = $('#btn-redo');
   const btnSampleToggle = $('#btn-toggle-sample-source');
@@ -1431,6 +1451,7 @@ function wireChrome() {
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (directEditState.open) { directEditState.open = false; directEditState.target = null; renderStudioModals(); return; }
       if (galleryUiState.fullscreenId) { galleryUiState.fullscreenId = ''; renderStudioModals(); return; }
       if (galleryUiState.modalOpen) { galleryUiState.modalOpen = false; renderStudioModals(); return; }
       if (state.fullscreenPreview) toggleFullscreenPreview(false);
@@ -3202,6 +3223,125 @@ const PHOTO_FREE_DEFAULT_TEMPLATES = new Set([
   'tpl-08-registration-workshop',
 ]);
 
+
+function materializeSampleIntoManuscriptIfBlank() {
+  if (!isUserManuscriptBlank(state.data)) return;
+  const eff = buildEffectiveSourceForRender();
+  if (!eff) return;
+  for (const k of ['kicker', 'title', 'short_title', 'subtitle', 'host', 'dates', 'venue', 'about', 'speakers', 'program', 'registration', 'contact', 'co_hosts', 'workshop_prep', 'general_assembly', 'international_guide']) {
+    if (eff[k] !== undefined) state.data[k] = cloneJson(eff[k]);
+  }
+  delete state.data._virtual_sample;
+  delete state.data._hybrid_sample_overlay;
+  ensureAutoIds(state.data);
+  state.studio.previewSampleMode = 'manuscript';
+}
+
+function directEditHooks() {
+  return {
+    getData: () => state.data,
+    pushUndo: (lbl) => pushDesignUndo(lbl),
+    onEnsureWritableManuscript: () => materializeSampleIntoManuscriptIfBlank(),
+    onChanged: (pathArr, opts) => {
+      changed(pathArr, opts);
+      renderTab();
+    },
+    onRerenderModals: () => renderStudioModals(),
+    onPickSamplePhoto: (ph) => applyQuickBundledSamplePhoto(ph, true),
+    onUploadCustomHeroFile: async (file) => {
+      pushDesignUndo(`내 대표 사진 업로드 (${file.name})`);
+      state.studio.userPickedCustomPhoto = true;
+      const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+      const assetPath = `assets/hero-custom-${Date.now().toString(36)}.${ext}`;
+      const buf = new Uint8Array(await file.arrayBuffer());
+      await E.putAsset(assetPath, buf, file.type || 'image/jpeg', file.name);
+      state.data.hero = Object.assign({}, state.data.hero || {}, {
+        image: assetPath,
+        credit: { ko: '', en: '' },
+      });
+      state.data.photo_rights = 'review_pending';
+      const eo = ensureEditorialDesignObj();
+      delete eo._explicit_no_photo;
+      eo.visual_mode = 'photo';
+      changed(['hero', 'image'], { structure: true });
+      renderTab();
+      toast(`"${file.name}" 사진을 대표 이미지로 적용했습니다. 공개 전 저작권·초상권 확인란을 체크해 주세요.`);
+    },
+    onJumpToHeroAiStudio: () => {
+      heroUiState.activeTab = 'ai-gen';
+      navigateToArea('create', 'create-3');
+    },
+    onJumpToPath: (p) => jumpToPath(p),
+  };
+}
+
+function nlEditorHooks() {
+  return {
+    getData: () => state.data,
+    getEffectivePreviewData: () => buildEffectiveSourceForRender(),
+    toast,
+    onRerender: () => renderTab(),
+    onApplyProposal: (prop) => {
+      pushDesignUndo(`자연어 수정 (${prop.summaryKo.slice(0, 24)})`);
+      if (prop.nextTemplateId && TEMPLATE_BY_ID[prop.nextTemplateId]) {
+        state.studio.activeTemplateId = prop.nextTemplateId;
+      }
+      const keepPid = state.data && state.data._project_id;
+      const next = cloneJson(prop.nextData);
+      delete next._virtual_sample;
+      delete next._hybrid_sample_overlay;
+      if (keepPid) next._project_id = keepPid;
+      ensureAutoIds(next);
+      state.data = next;
+      if (!isUserManuscriptBlank(state.data)) {
+        state.studio.previewSampleMode = 'manuscript';
+      }
+      if (next.lang_default === 'en') {
+        state.previewLang = 'en';
+        syncPreviewLangButtons();
+      }
+      if (prop.switchMobilePreview) {
+        setDevice('mobile');
+      }
+      ++state.changeSeq;
+      saveNow();
+      saveStudioMeta();
+      syncCheckpointToolbar();
+      renderNav();
+      renderTab();
+      refreshPreview({ immediate: true });
+      refreshCheck();
+      toast('검토한 변경안을 홈페이지에 반영했습니다(언제든 [되돌리기]로 복원 가능).');
+    },
+    onConfirmGenerateFromDoc: async (report) => {
+      pushDesignUndo('문서 구조화 추출 기반 홈페이지 생성');
+      const recTpl = report.recommended_template_id || 'tpl-05-speaker-workshop';
+      state.studio.recommendedTemplateId = recTpl;
+      if (TEMPLATE_BY_ID[recTpl]) {
+        state.studio.activeTemplateId = recTpl;
+        state.data.web_style = recTpl;
+      }
+      Object.assign(state.data, cloneJson(Object.assign({}, state.data, report.patch || {})));
+      if (Array.isArray(report.needs_human_check) && report.needs_human_check.length) {
+        state.data._todo = report.needs_human_check.map((n) => `${n.label_ko}: ${n.reason_ko}`);
+      }
+      ensureAutoIds(state.data);
+      if (!state.data.slug || state.data.slug === 'site') {
+        state.data.slug = makeAutoSlug(state.data) || 'conference-2027';
+      }
+      state.studio.previewSampleMode = 'manuscript';
+      nlEditorState.docAnalysisReport = null;
+      ++state.changeSeq;
+      saveNow();
+      saveStudioMeta();
+      await refreshPreview({ immediate: true });
+      await refreshCheck();
+      navigateToArea('create', 'create-4');
+      toast(`원문에서 확인된 사실 ${(report.verified_facts || []).length}건을 반영해 홈페이지를 생성했습니다.`);
+    },
+  };
+}
+
 function templateGalleryHooks() {
   return {
     getData: () => state.data,
@@ -3552,7 +3692,7 @@ function renderHomeHubPanel() {
           type: 'button',
           class: 'btn-sm ghost',
           id: 'btn-home-pick-doc-files',
-          text: '파일 선택 (HWPX · DOCX · CSV · TXT · 이미지)',
+          text: '파일 선택 (HWPX · DOCX · PDF · XLSX · CSV · TXT · 이미지)',
           onclick: () => docFileInput.click(),
         }),
         docFileInput,
@@ -3564,48 +3704,56 @@ function renderHomeHubPanel() {
         }),
       ]),
       state.homeDocStatus ? h('div', { class: 'home-doc-status', role: 'status', text: state.homeDocStatus }) : null,
+      nlEditorState.docAnalysisReport ? renderDocumentVerificationCard(nlEditorState.docAnalysisReport, nlEditorHooks()) : null,
       h('label', { class: 'home-quick-label', for: 'home-doc-paste-area' }, [
         h('span', { text: '행사 안내문 또는 이메일 본문 붙여넣기' }),
       ]),
-      h('textarea', {
-        id: 'home-doc-paste-area',
-        class: 'f-input home-doc-textarea',
-        rows: 6,
+      (() => {
+        const ta = h('textarea', {
+          id: 'home-doc-paste-area',
+          class: 'f-input home-doc-textarea',
+          rows: 6,
         placeholder: '예시:\n행사명: 2027 서울대학교 수리과학 공동 심포지엄\n일시: 2027년 5월 14일(금) 09:30–17:30\n장소: 서울대학교 상산수리과학관 101호\n주최: 서울대학교 수리과학부\n취지: 확률론과 기하학 분야의 최신 연구 성과를 공유합니다.',
-        value: state.homeDocPasteText || '',
-        oninput: (ev) => { state.homeDocPasteText = ev.target.value; },
-      }),
+          oninput: (ev) => { state.homeDocPasteText = ev.target.value; },
+        });
+        ta.value = state.homeDocPasteText || '';
+        return ta;
+      })(),
       h('p', { class: 'home-privacy-note', text: '개인정보 보호 안내: 참가자 명단, 주민등록번호, 개인 계좌번호 등 불필요한 개인정보는 붙여넣기 전에 제외해 주세요.' }),
       h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;margin-top:10px' }, [
         h('button', {
           type: 'button',
           class: 'btn btn-primary-studio',
           id: 'btn-home-generate-from-doc',
-          text: '안내문으로 홈페이지 초안 만들기 →',
-          onclick: () => {
-            const parsed = parseBasicNoticeLocally(state.homeDocPasteText);
-            if (!parsed || !parsed.foundFields.length) {
-              toast('먼저 행사 안내문을 붙여넣거나 파일을 선택해 주세요.', 'bad');
+          text: '문서 내용 자동 분석 및 사실 검수하기 →',
+          onclick: async () => {
+            const raw = String(state.homeDocPasteText || '').trim();
+            if (!raw) {
+              toast('먼저 행사 안내문을 붙여넣거나 문서 파일(HWPX·DOCX·PDF·XLSX·CSV·TXT)을 선택해 주세요.', 'bad');
               return;
             }
-            pushDesignUndo('행사 안내문 기반 초안 생성');
-            const recTplId = recommendTemplateForManuscript(state.homeDocPasteText);
-            state.studio.recommendedTemplateId = recTplId;
-            if (TEMPLATE_BY_ID[recTplId]) {
-              state.studio.activeTemplateId = recTplId;
-              state.data.web_style = recTplId;
-            } else {
-              selectEventType(parsed.recType);
+            if (E.isReady()) {
+              try {
+                const rep = await E.callJson('analyze_document_text', raw, '행사자료');
+                nlEditorState.docAnalysisReport = rep;
+                if (rep && rep.recommended_template_id && TEMPLATE_BY_ID[rep.recommended_template_id]) {
+                  state.studio.recommendedTemplateId = rep.recommended_template_id;
+                  await applyAcademicTemplate(rep.recommended_template_id, { enterEditor: false });
+                }
+                renderTab();
+                return;
+              } catch (err) {
+                toast('문서 분석 오류: ' + err.message, 'bad');
+              }
+            }
+            const parsed = parseBasicNoticeLocally(raw);
+            if (!parsed || !parsed.foundFields.length) {
+              toast('문서에서 추출 가능한 항목을 찾지 못했습니다.', 'bad');
+              return;
             }
             Object.assign(state.data, cloneJson(Object.assign({}, state.data, parsed.patch)));
-            if (!state.data.slug || state.data.slug === 'site') {
-              state.data.slug = makeAutoSlug(state.data) || 'conference-2027';
-            }
-            state.studio.previewSampleMode = 'hybrid';
             saveNow();
-            saveStudioMeta();
             refreshPreview({ immediate: true });
-            toast(`안내문에서 확인한 항목(${parsed.foundFields.length}개)을 반영하고 어울리는 템플릿을 적용했습니다.`);
             navigateToArea('create', 'create-4');
           },
         }),
@@ -4021,6 +4169,7 @@ function renderTab() {
   if (state.mode === 'wizard' && state.area === 'manage') {
     clearGithubRightPaneOverlay();
     panel.appendChild(renderManageStepPanel(projectUiState.manageStep || 1, makeProjectHooks()));
+    if ((projectUiState.manageStep || 1) === 2) panel.appendChild(renderNaturalLanguageEditorCard(nlEditorHooks()));
     return;
   }
 
@@ -4182,6 +4331,14 @@ window.addEventListener('message', (e) => {
       state.previewLang = lg;
       syncPreviewLangButtons();
     }
+  } else if (e.data.type === 'conf-preview-click-edit') {
+    openDirectEditForTarget({
+      region: String(e.data.region || 'title'),
+      speakerIdx: typeof e.data.speakerIdx === 'number' ? e.data.speakerIdx : -1,
+      dayIdx: typeof e.data.dayIdx === 'number' ? e.data.dayIdx : -1,
+      itemIdx: typeof e.data.itemIdx === 'number' ? e.data.itemIdx : -1,
+      catIdx: typeof e.data.catIdx === 'number' ? e.data.catIdx : -1,
+    }, directEditHooks());
   } else if (e.data.type === 'conf-preview-fast-photo-ack') {
     state.iframeObserved.fastPhotoAckToken = Number(e.data.token || 0);
     state.iframeObserved.fastPhotoAckId = String(e.data.photoId || '');
@@ -4311,6 +4468,58 @@ function withPreviewBridge(html, hash, restoreState = null) {
     document.addEventListener('toggle',function(){reportState(false);},true);
     window.addEventListener('load',function(){reportState(false);});
     document.addEventListener('load',function(ev){if(ev&&ev.target&&ev.target.tagName==='IMG')reportState(false);},true);
+    var directOn=${directEditState.clickToEditEnabled ? 'true' : 'false'};
+    var stTag=document.createElement('style');
+    stTag.textContent='[data-studio-hover-edit]{outline:2px dashed #0b5d57 !important;outline-offset:3px !important;cursor:pointer !important;position:relative;}#__studio_edit_tip{position:fixed;z-index:9999;pointer-events:none;background:#172826;color:#fff;font:600 12px/1.3 system-ui,sans-serif;padding:5px 10px;border-radius:999px;box-shadow:0 6px 18px rgba(0,0,0,0.22);display:none;}';
+    document.head.appendChild(stTag);
+    var tip=document.createElement('div');tip.id='__studio_edit_tip';document.body.appendChild(tip);
+    var regionNames={title:'제목·머리말',hero:'대표 사진',when:'행사 일시',venue:'개최 장소',speakers:'발표자',program:'프로그램 일정',registration:'참가 신청',about:'행사 소개',contact:'문의처'};
+    function findEditableRegion(node){
+      if(!node||!node.closest)return null;
+      if(node.closest('[data-prog-view-btn],[data-day-target],[data-set-lang],summary,.at-topbar'))return null;
+      var el=node.closest('[data-region]');
+      if(el)return el;
+      if(node.closest('h1'))return node.closest('h1');
+      if(node.closest('.ed-cover picture, .ed-cover img'))return node.closest('.ed-cover');
+      return null;
+    }
+    function resolvePayload(el){
+      var reg=el.getAttribute('data-region')||(el.tagName==='H1'?'title':(el.classList.contains('ed-cover')?'hero':'title'));
+      var sIdx=el.hasAttribute('data-speaker-idx')?Number(el.getAttribute('data-speaker-idx')):-1;
+      var dIdx=el.hasAttribute('data-day-idx')?Number(el.getAttribute('data-day-idx')):-1;
+      var iIdx=el.hasAttribute('data-item-idx')?Number(el.getAttribute('data-item-idx')):-1;
+      var cIdx=el.hasAttribute('data-cat-idx')?Number(el.getAttribute('data-cat-idx')):-1;
+      return {type:'conf-preview-click-edit',region:reg,speakerIdx:sIdx,dayIdx:dIdx,itemIdx:iIdx,catIdx:cIdx};
+    }
+    var lastHov=null;
+    document.addEventListener('mousemove',function(ev){
+      if(!directOn){if(lastHov){lastHov.removeAttribute('data-studio-hover-edit');lastHov=null;}tip.style.display='none';return;}
+      var el=findEditableRegion(ev.target);
+      if(lastHov&&lastHov!==el)lastHov.removeAttribute('data-studio-hover-edit');
+      lastHov=el;
+      if(el){
+        el.setAttribute('data-studio-hover-edit','1');
+        var p=resolvePayload(el);
+        tip.textContent='✎ 클릭하여 '+(regionNames[p.region]||'이 영역')+' 바로 수정';
+        tip.style.left=Math.min(window.innerWidth-190,ev.clientX+12)+'px';
+        tip.style.top=Math.max(8,ev.clientY-34)+'px';
+        tip.style.display='block';
+      }else{tip.style.display='none';}
+    },{passive:true});
+    document.addEventListener('click',function(ev){
+      if(!directOn)return;
+      var el=findEditableRegion(ev.target);
+      if(!el)return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      window.parent.postMessage(resolvePayload(el),'*');
+    },true);
+    window.addEventListener('message',function(ev){
+      if(ev.source===window.parent&&ev.data&&ev.data.type==='conf-preview-direct-mode'){
+        directOn=Boolean(ev.data.enabled);
+        if(!directOn&&lastHov){lastHov.removeAttribute('data-studio-hover-edit');lastHov=null;tip.style.display='none';}
+      }
+    });
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){applyRestore();setTimeout(function(){reportState(false);},20);});
     else setTimeout(function(){applyRestore();setTimeout(function(){reportState(false);},20);},0);
   })();<\/script>`;
@@ -5174,6 +5383,7 @@ const CUSTOM = {
   // 제작 4 — 행사 기본 정보와 프로그램 (기본정보·문의처 -> 연사·일정 -> 공지·교통·자료 + 신청 요약만 표시 — §4 제작 4)
   createStep4Content() {
     const wrap = h('div', { class: 'custom wiz-content-unified' });
+    wrap.appendChild(renderNaturalLanguageEditorCard(nlEditorHooks()));
     wrap.appendChild(CUSTOM.wizBasicTop());
 
     // 1. 행사명·일시·장소·주최·문의처

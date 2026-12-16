@@ -695,7 +695,7 @@ def make_handler(runtime: StudioRuntimeState):
             allowed_fns = {
                 "check", "preview", "preview_bundle", "recommend_style", "make_zip", "public_json",
                 "registration_code", "poster", "abstract_book", "opendesign_brief", "opendesign_context",
-                "opendesign_bundle", "theme_contrast", "themes_list", "extract_text", "import_zip",
+                "opendesign_bundle", "theme_contrast", "themes_list", "extract_text", "analyze_document_text", "import_zip",
                 "archetypes_list", "poster_preflight", "audit_zip", "audit_uploaded_zip", "make_handover", "design_brief",
                 "commons_queries", "commons_parse_response", "nano_banana_prompt_export",
                 "nano_banana_two_directions", "deleted_github_files", "editorial_plan",

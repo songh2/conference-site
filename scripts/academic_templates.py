@@ -646,6 +646,9 @@ def _render_program_section(data, spec, lang):
     default_view = "by-day" if (multi_day and spec["id"] != "tpl-07-timetable-conference") else "overview"
     if spec["id"] == "tpl-03-lecture-series":
         default_view = "chronological"
+    user_pref_view = str(data.get("program_default_view") or "").strip()
+    if user_pref_view in ("overview", "by-day", "chronological", "by-room", "parallel", "mobile-cards", "printable"):
+        default_view = user_pref_view
     view_defs = [
         ("overview", {"ko": "전체 일정표", "en": "Full Timetable"}),
         ("by-day", {"ko": "날짜별 일정표", "en": "By Date"}),
@@ -734,7 +737,7 @@ def _render_program_section(data, spec, lang):
             for r in r_items
         )
         room_blocks.append(f'<div class="at-room-group">{room_heading}{lis}</div>')
-    view_by_room = f'<div class="at-prog-pane" data-prog-pane="by-room"><div class="at-room-groups">{"".join(room_blocks)}</div></div>'
+    view_by_room = f'<div class="at-prog-pane{" is-active" if default_view == "by-room" else ""}" data-prog-pane="by-room"><div class="at-room-groups">{"".join(room_blocks)}</div></div>'
 
     # View 5: 동시 진행 세션 (Parallel matrix by time slot x room)
     slot_keys = []
@@ -762,7 +765,7 @@ def _render_program_section(data, spec, lang):
         )
     par_note = "" if has_parallel else f'<p class="at-prog-hint">{bi_span({"ko": "동일 시간대에 복수 강의실(트랙) 세션을 입력하면 열별로 나란히 비교됩니다.", "en": "Sessions running concurrently across multiple rooms appear side-by-side here."}, lang)}</p>'
     view_parallel = (
-        f'<div class="at-prog-pane" data-prog-pane="parallel">{par_note}'
+        f'<div class="at-prog-pane{" is-active" if default_view == "parallel" else ""}" data-prog-pane="parallel">{par_note}'
         f'<div class="at-table-scroll"><table class="at-prog-table at-parallel-table"><thead><tr><th>{bi_span({"ko": "시간대", "en": "Time Slot"}, lang)}</th>{par_head}</tr></thead>'
         f'<tbody>{"".join(par_trs)}</tbody></table></div></div>'
     )
@@ -776,7 +779,7 @@ def _render_program_section(data, spec, lang):
         f'<div class="at-mob-prog-room">{bi_span(r["room_obj"], lang)}</div></article>'
         for r in flat_items
     )
-    view_mobile = f'<div class="at-prog-pane" data-prog-pane="mobile-cards"><div class="at-mob-prog-stack">{mob_cards}</div></div>'
+    view_mobile = f'<div class="at-prog-pane{" is-active" if default_view == "mobile-cards" else ""}" data-prog-pane="mobile-cards"><div class="at-mob-prog-stack">{mob_cards}</div></div>'
 
     # View 7: 인쇄용 일정표 (Clean monochrome print sheet + Print button)
     pr_rows = "".join(
@@ -787,7 +790,7 @@ def _render_program_section(data, spec, lang):
         for r in flat_items
     )
     view_printable = (
-        f'<div class="at-prog-pane" data-prog-pane="printable">'
+        f'<div class="at-prog-pane{" is-active" if default_view == "printable" else ""}" data-prog-pane="printable">'
         f'<div class="at-print-toolbar"><p>{bi_span({"ko": "현장 배부 및 공문 첨부용 흑백 정돈 시간표입니다.", "en": "Clean monochrome schedule formatted for printing and handouts."}, lang)}</p>'
         f'<button type="button" class="at-btn-outline" onclick="window.print()">{bi_span({"ko": "인쇄 / PDF 저장", "en": "Print / Save PDF"}, lang)}</button></div>'
         f'<table class="at-print-sheet-table"><thead><tr><th>{bi_span({"ko": "일자", "en": "Date"}, lang)}</th><th>{bi_span({"ko": "시간", "en": "Time"}, lang)}</th><th>{bi_span({"ko": "구분", "en": "Category"}, lang)}</th><th>{bi_span({"ko": "내용 · 발표자", "en": "Session & Speaker"}, lang)}</th><th>{bi_span({"ko": "장소", "en": "Room"}, lang)}</th></tr></thead><tbody>{pr_rows}</tbody></table></div>'

@@ -174,7 +174,8 @@ function recommendCompatiblePhotoComposition(itemMeta, data) {
 
 // 활자/도판 구도에서 사진으로 전환할 때 이전 활자 구도를 보관하고 호환 사진 구도를 즉시 적용한다.
 export function applyPhotoToEventData(data, assetPath, itemMeta, pref, sourceKind = 'brochure_b8') {
-  data.web_style = 'editorial';
+  const keepTplStyle = String(data.web_style || '').startsWith('tpl-') ? data.web_style : 'editorial';
+  data.web_style = keepTplStyle;
   if (!data.editorial_design || typeof data.editorial_design !== 'object') data.editorial_design = {};
   const eo = data.editorial_design;
 
@@ -319,7 +320,7 @@ export function clearPhotoFromEventAndRestoreTypographic(data) {
 
   const snap = eo._stashed_typographic_config;
   if (snap && typeof snap === 'object') {
-    data.web_style = snap.web_style || 'editorial';
+    data.web_style = String(data.web_style || '').startsWith('tpl-') ? data.web_style : (snap.web_style || 'editorial');
     if (snap.folio) {
       eo.folio = snap.folio;
       eo.composition = 'monograph-ledger';
@@ -339,7 +340,7 @@ export function clearPhotoFromEventAndRestoreTypographic(data) {
       if (snap.paper_tone) eo.paper_tone = snap.paper_tone;
     }
   } else {
-    data.web_style = 'editorial';
+    if (!String(data.web_style || '').startsWith('tpl-')) data.web_style = 'editorial';
     delete eo.folio;
     eo.composition = 'monograph-ledger';
     eo.visual_mode = 'typographic';

@@ -1,5 +1,5 @@
 {
-  "version": "7c06f6572747",
+  "version": "388e76bfcaaa",
   "files": [
     "scripts/build.py",
     "scripts/validate.py",
@@ -7,6 +7,7 @@
     "scripts/emailcodec.py",
     "scripts/archetypes.py",
     "scripts/academic_templates.py",
+    "scripts/doc_extractor.py",
     "scripts/web_design.py",
     "scripts/scene_engine.py",
     "scripts/photo_pipeline.py",
