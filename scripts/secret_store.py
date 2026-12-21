@@ -546,15 +546,18 @@ class WindowsCredManagerBackend(BaseSecretBackend):
         cred = _CREDENTIALW()
         cred.Flags = 0
         cred.Type = CRED_TYPE_GENERIC
-        cred.TargetName = ctypes.cast(ctypes.create_unicode_buffer(target), wintypes.LPWSTR)
-        cred.Comment = ctypes.cast(ctypes.create_unicode_buffer("학회 디자인 스튜디오 로컬 프로필 전용 키"), wintypes.LPWSTR)
+        target_buf = ctypes.create_unicode_buffer(target)
+        comment_buf = ctypes.create_unicode_buffer("학회 디자인 스튜디오 로컬 프로필 전용 키")
+        user_buf = ctypes.create_unicode_buffer(str(account))
+        cred.TargetName = ctypes.cast(target_buf, wintypes.LPWSTR)
+        cred.Comment = ctypes.cast(comment_buf, wintypes.LPWSTR)
         cred.CredentialBlobSize = len(blob_bytes)
         cred.CredentialBlob = ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte))
         cred.Persist = CRED_PERSIST_LOCAL_MACHINE  # 기기 한정! 엔터프라이즈 로밍 사용 금지 (§2A-4)
         cred.AttributeCount = 0
         cred.Attributes = None
         cred.TargetAlias = None
-        cred.UserName = ctypes.cast(ctypes.create_unicode_buffer(str(account)), wintypes.LPWSTR)
+        cred.UserName = ctypes.cast(user_buf, wintypes.LPWSTR)
         ok = bool(self._advapi.CredWriteW(ctypes.byref(cred), 0))
         if ok:
             return True, ""

@@ -141,16 +141,16 @@ def export_theme(pid, p, out_root, stamp=True):
         "source": {"type": "github", "url": "https://github.com/songh2/conference-site", "branch": "main"},
         "files": {"design": "DESIGN.md", "tokens": "tokens.css"},
     }
-    (d / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (d / "DESIGN.md").write_text(design_md(pid, p, v), encoding="utf-8")
-    (d / "tokens.css").write_text(tokens_css(pid, name_en, v, stamp), encoding="utf-8")
+    (d / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    (d / "DESIGN.md").write_text(design_md(pid, p, v), encoding="utf-8", newline="\n")
+    (d / "tokens.css").write_text(tokens_css(pid, name_en, v, stamp), encoding="utf-8", newline="\n")
     # OpenDesign 앱의 "디자인 시스템 추가 → 로컬/GitHub → 프로젝트에서 가져오기"는 폴더를 분석해 DESIGN.md 를 새로 쓴다
     # (apps/daemon/src/design-systems/import.ts: package.json 의 name·description, README.md 앞 1400자, CSS 변수를 읽음).
     # 그래서 이름·설명·핵심 규칙을 package.json 과 README.md 에도 짧게 넣어 둔다.
     pkg = {"name": f"conference-{pid}", "private": True,
            "description": f"{name_en} ({p['name'].get('ko', pid)}) — academic event palette from conference-site. No logos bundled."}
-    (d / "package.json").write_text(json.dumps(pkg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (d / "README.md").write_text(readme_md(pid, p, v), encoding="utf-8")
+    (d / "package.json").write_text(json.dumps(pkg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    (d / "README.md").write_text(readme_md(pid, p, v), encoding="utf-8", newline="\n")
     return d
 
 
@@ -269,7 +269,7 @@ def brief(site_dir, out_dir=None):
     out = Path(out_dir) if out_dir else ROOT / "dist" / data.get("slug", site_dir.name) / "open-design"
     out.mkdir(parents=True, exist_ok=True)
     path = out / "poster-brief.md"
-    path.write_text("\n".join(L) + "\n", encoding="utf-8")
+    path.write_text("\n".join(L) + "\n", encoding="utf-8", newline="\n")
     return path, theme
 
 

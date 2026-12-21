@@ -119,8 +119,8 @@ def build_blank(out_dir, quiet=False):
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / "index.html"
-    path.write_text(out, encoding="utf-8")
-    (out_dir / ".nojekyll").write_text("", encoding="utf-8")
+    path.write_text(out, encoding="utf-8", newline="\n")
+    (out_dir / ".nojekyll").write_text("", encoding="utf-8", newline="\n")
     if not quiet:
         print(f"OK    빈 템플릿: {path} — conference.json 과 함께 올리면 동작합니다")
     return path
@@ -234,7 +234,7 @@ def build(site_dir, deploy_dir=None, quiet=False, allow_pending_preview=False):
     out = _render_html_for(public)
 
     index_path = site_dir / "index.html"
-    index_path.write_text(out, encoding="utf-8")
+    index_path.write_text(out, encoding="utf-8", newline="\n")
     if not quiet:
         print(f"OK    {index_path} ({len(out.encode('utf-8'))/1024:.1f} KB) — 보호된 이메일 {n_protected}건")
 
@@ -371,7 +371,7 @@ def build(site_dir, deploy_dir=None, *args, **kwargs):
             html_doc = target_path.read_text(encoding="utf-8")
             stamped_doc, _ver = _inject_public_version_stamp(html_doc, pub_obj, base_dir)
             if stamped_doc != html_doc:
-                target_path.write_text(stamped_doc, encoding="utf-8")
+                target_path.write_text(stamped_doc, encoding="utf-8", newline="\n")
     return out_index
 
 

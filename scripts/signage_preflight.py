@@ -520,7 +520,7 @@ def inspect_generated_signage_pdf(pdf_path, expected_boxes, expected_texts=None,
     embedded_fonts = []
     pdffonts_bin = shutil.which("pdffonts")
     if pdffonts_bin:
-        proc = subprocess.run([pdffonts_bin, str(p)], capture_output=True, text=True, check=False)
+        proc = subprocess.run([pdffonts_bin, str(p)], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
         for line in proc.stdout.splitlines()[2:]:
             cols = line.split()
             if len(cols) >= 5:

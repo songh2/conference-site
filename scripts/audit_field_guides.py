@@ -7,6 +7,13 @@ import sys
 import tempfile
 from pathlib import Path
 
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -87,7 +94,7 @@ console.log(JSON.stringify(rows));
         (td / "field_guides.mjs").write_text((REPO_ROOT / "web" / "field_guides.js").read_text(encoding="utf-8"), encoding="utf-8")
         tmp_mjs = td / "audit.mjs"
         tmp_mjs.write_text(node_script, encoding="utf-8")
-        proc = subprocess.run([node_bin, str(tmp_mjs)], cwd=str(td), capture_output=True, text=True, check=True)
+        proc = subprocess.run([node_bin, str(tmp_mjs)], cwd=str(td), capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
     rows = json.loads(proc.stdout)
     omissions = [r for r in rows if not (r["authored"] and r["has5Parts"] and r["hasExample"] and r["hasRecovery"])]
 
@@ -105,7 +112,8 @@ console.log(JSON.stringify(rows));
         for r in rows:
             ok_mark = "예 (5요소 완비)" if (r["authored"] and r["has5Parts"]) else "누락"
             lines.append(f"| `{r['path']}` | {r['label']} | {', '.join(r['modes'])} | {r['location']} | {ok_mark} |")
-        (REPO_ROOT / "docs" / "field-guide-coverage.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        with (REPO_ROOT / "docs" / "field-guide-coverage.md").open("w", encoding="utf-8", newline="\n") as _fh:
+            _fh.write("\n".join(lines) + "\n")
 
     if omissions:
         print("FAIL 도움말 누락 항목:", json.dumps(omissions, ensure_ascii=False, indent=2))

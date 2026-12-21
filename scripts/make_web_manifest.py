@@ -13,8 +13,19 @@ import json
 import sys
 from pathlib import Path
 
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "web" / "manifest.json"
+
+TEXT_EXTS = frozenset({
+    ".py", ".html", ".css", ".js", ".mjs", ".gs", ".json", ".md", ".svg", ".txt", ".ics", ".yml", ".yaml", ".toml", ".sql",
+})
 
 FILES = [
     "scripts/build.py", "scripts/validate.py", "scripts/themes.py", "scripts/emailcodec.py",
@@ -27,6 +38,15 @@ FILES = [
     "open-design/skills/conference-poster/SKILL.md",   # 웹 도구의 "OpenDesign 앱용 묶음"에 넣는다
 ]
 EXAMPLE = "sites/example-2027"
+
+
+def _canonical_file_bytes(path_obj: Path) -> bytes:
+    """Windows Git core.autocrlf=true 환경에서 텍스트 파일이 CRLF로 체크아웃된 경우에도
+    LF 기준으로 동일한 매니페스트 버전 해시를 산출한다(바이너리 파일은 원바이트 그대로 해시)."""
+    raw = path_obj.read_bytes()
+    if path_obj.suffix.lower() in TEXT_EXTS and b"\x00" not in raw:
+        return raw.replace(b"\r\n", b"\n")
+    return raw
 
 
 def _verify_pyodide_imports(files):
@@ -62,7 +82,7 @@ def build_manifest():
     h = hashlib.sha256()
     for f in files + [EXAMPLE + "/conference.json"] + [EXAMPLE + "/" + a for a in example_assets]:
         h.update(f.encode())
-        h.update((ROOT / f).read_bytes())
+        h.update(_canonical_file_bytes(ROOT / f))
     return {
         "version": h.hexdigest()[:12],
         "files": files,
@@ -78,7 +98,7 @@ def main():
         ok = OUT.exists() and OUT.read_text(encoding="utf-8") == text
         print("OK" if ok else "web/manifest.json 이 최신이 아닙니다 — python3 scripts/make_web_manifest.py")
         return 0 if ok else 1
-    OUT.write_text(text, encoding="utf-8")
+    OUT.write_text(text, encoding="utf-8", newline="\n")
     print(f"OK    {OUT.relative_to(ROOT)}  (파일 {len(m['files'])}개, version {m['version']})")
     return 0
 

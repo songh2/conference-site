@@ -29,6 +29,13 @@ import sys
 import tempfile
 from pathlib import Path
 
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 try:
@@ -110,7 +117,7 @@ def main():
             enc = encode_email(addr, "example-2027")
             ok(decode_email(enc, "example-2027") == addr and "@" not in enc, f"이메일 난독화 왕복: {addr}")
         zip_path = tmp / "skill.zip"
-        r = subprocess.run([sys.executable, str(ROOT / "scripts" / "package_skill.py"), "--out", str(zip_path)], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, str(ROOT / "scripts" / "package_skill.py"), "--out", str(zip_path)], capture_output=True, text=True, encoding="utf-8", errors="replace")
         import zipfile
         with zipfile.ZipFile(zip_path) as z:
             names = z.namelist()
@@ -181,7 +188,7 @@ def main():
         # 8. 웹 도구 (브라우저 안 파이썬이 쓰는 web/bridge.py 를 여기서는 컴퓨터 파이썬으로 시험)
         import io as _io
         import os as _os
-        r = subprocess.run([sys.executable, str(ROOT / "scripts" / "make_web_manifest.py"), "--check"], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, str(ROOT / "scripts" / "make_web_manifest.py"), "--check"], capture_output=True, text=True, encoding="utf-8", errors="replace")
         ok(r.returncode == 0, "web/manifest.json 최신 (scripts/template/themes 를 고치면 make_web_manifest.py 실행)")
         man = json.loads((ROOT / "web" / "manifest.json").read_text(encoding="utf-8"))
         missing = [f for f in man["files"] + [man["vendor"]["segno"], man["example"]["conference"]] if not (ROOT / f).exists()]
@@ -722,7 +729,7 @@ const merged = AI.mergeSelectedCandidates(cur, parsed, ['dates'], 'replace');
 assert(merged.title.ko === '기존 행사명' && merged.venue.name.ko === '기존 장소' && merged.dates.start === '2028-10-19', 'selective candidate adoption preserves unchecked fields');
 console.log('P06_NODE_OK');
 """, encoding="utf-8")
-            nr = subprocess.run([node_bin, str(js_test)], capture_output=True, text=True)
+            nr = subprocess.run([node_bin, str(js_test)], capture_output=True, text=True, encoding="utf-8", errors="replace")
             ok(nr.returncode == 0 and "P06_NODE_OK" in nr.stdout, "web/ai.js P0-6(가짜 모델 제거·15/120 예산 원장·정산 미확인 잠금·PII 마스킹·부분 후보 채택)" + (f" — {nr.stderr}" if nr.returncode else ""))
 
         # 8. 작업지시서 4절 시안별 인수표 세부 검증 (7탭 포털·비동의 참석자 차단·단일 언어 전환기 숨김·겸임 역할·비공개 Zoom 차단·무후원 숨김·다중 탭 충돌 가드)
@@ -818,8 +825,11 @@ console.log('P06_NODE_OK');
             "print('PYODIDE_ISOLATED_FS_OK')\n",
             encoding="utf-8",
         )
-        iso_env = {"PATH": os.environ.get("PATH", ""), "CONF_SITE_ROOT": str(iso_repo), "CONF_SITE_WORK": str(iso_work)}
-        ir = subprocess.run([sys.executable, "-I", str(iso_runner)], env=iso_env, capture_output=True, text=True)
+        iso_env = {"PATH": os.environ.get("PATH", ""), "CONF_SITE_ROOT": str(iso_repo), "CONF_SITE_WORK": str(iso_work), "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+        for _wk in ("SYSTEMROOT", "SystemRoot", "WINDIR", "windir", "COMSPEC", "ComSpec", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "HOMEDRIVE", "HOMEPATH"):
+            if _wk in os.environ:
+                iso_env[_wk] = os.environ[_wk]
+        ir = subprocess.run([sys.executable, "-X", "utf8", "-I", str(iso_runner)], env=iso_env, capture_output=True, text=True, encoding="utf-8", errors="replace")
         ok(
             ir.returncode == 0 and "PYODIDE_ISOLATED_FS_OK" in ir.stdout,
             "Pyodide 가상 디스크(/repo 격리) 재현: web/manifest.json 파일만으로 bridge 전 기능(웹 8종·포스터 7종·ZIP·프리플라이트) 정상 작동"
@@ -1206,7 +1216,7 @@ def selftest_redesign_2026_12():
 
         # package_skill.py 패키지에 새 모듈·템플릿·매뉴얼이 포함되는지 검증
         pkg_zip = tmp / "skill-check.zip"
-        rp = subprocess.run([sys.executable, str(ROOT / "scripts" / "package_skill.py"), "--out", str(pkg_zip)], capture_output=True, text=True)
+        rp = subprocess.run([sys.executable, str(ROOT / "scripts" / "package_skill.py"), "--out", str(pkg_zip)], capture_output=True, text=True, encoding="utf-8", errors="replace")
         with zipfile.ZipFile(pkg_zip) as pzf:
             pnames = set(pzf.namelist())
         ok(
@@ -1222,7 +1232,7 @@ def selftest_redesign_2026_12():
         node_bin = shutil.which("node") or ("/opt/homebrew/bin/node" if Path("/opt/homebrew/bin/node").is_file() else ("/usr/local/bin/node" if Path("/usr/local/bin/node").is_file() else None))
         if node_bin:
             core_js_path = ROOT / "template" / "web" / "core.js"
-            chk = subprocess.run([node_bin, "--check", str(core_js_path)], capture_output=True, text=True)
+            chk = subprocess.run([node_bin, "--check", str(core_js_path)], capture_output=True, text=True, encoding="utf-8", errors="replace")
             ok(chk.returncode == 0, f"template/web/core.js JS 문법 검사 (node --check){': ' + chk.stderr if chk.returncode else ''}")
 
             # Node 가상 DOM/타임존 하네스로 Asia/Seoul 자정 경계 및 내장/외부/미설정/비교차단 등록 동작 시험
@@ -1533,7 +1543,7 @@ async function makeDom(dataObj, artObj, comparePreview, nowIso, transportFn) {
   }));
 })();
 """
-            rr = subprocess.run([node_bin, "-e", node_test_js, str(core_js_path)], capture_output=True, text=True)
+            rr = subprocess.run([node_bin, "-e", node_test_js, str(core_js_path)], capture_output=True, text=True, encoding="utf-8", errors="replace")
             res = json.loads(rr.stdout.strip()) if rr.returncode == 0 and rr.stdout.strip() else {"err": rr.stderr}
             ok(
                 rr.returncode == 0
@@ -2915,7 +2925,7 @@ def selftest_factchat_github_integration():
         # 4) Pyodide 정적 매니페스트 서버 모듈 격리 + 필드 가이드 전수(0 누락) + 5단계 UI·GitHub URL 파서/한도 Node 검증
         manifest_obj = json.loads((ROOT / "web" / "manifest.json").read_text(encoding="utf-8"))
         manifest_paths = set(manifest_obj.get("files", {}).keys() if isinstance(manifest_obj.get("files"), dict) else manifest_obj.get("files", []))
-        rp_audit = subprocess.run([sys.executable, str(ROOT / "scripts" / "audit_field_guides.py")], capture_output=True, text=True)
+        rp_audit = subprocess.run([sys.executable, str(ROOT / "scripts" / "audit_field_guides.py"), "--no-write"], capture_output=True, text=True, encoding="utf-8", errors="replace")
         guide_src = (ROOT / "web" / "guide.js").read_text(encoding="utf-8")
 
         node_bin = shutil.which("node") or ("/opt/homebrew/bin/node" if Path("/opt/homebrew/bin/node").is_file() else ("/usr/local/bin/node" if Path("/usr/local/bin/node").is_file() else None))
@@ -2926,7 +2936,7 @@ def selftest_factchat_github_integration():
             (esm_dir / "package.json").write_text('{"type": "module"}\n', encoding="utf-8")
             shutil.copytree(ROOT / "web", esm_dir / "web")
             for js_rel in ("web/factchat_ephemeral.js", "web/readiness_panel.js", "web/github_ops.js", "web/hero_studio.js", "web/ai.js", "web/main.js", "web/guide.js", "web/fields.js", "web/field_guides.js"):
-                rc = subprocess.run([node_bin, "--check", str(esm_dir / js_rel)], capture_output=True, text=True)
+                rc = subprocess.run([node_bin, "--check", str(esm_dir / js_rel)], capture_output=True, text=True, encoding="utf-8", errors="replace")
                 if rc.returncode != 0:
                     node_gh_ok = False
             gh_unit_code = """
@@ -2956,7 +2966,7 @@ if (!(ok5 && r1.ok && r1.expectedPublicUrl === 'https://example-lab.github.io/sp
 }
 """
             (esm_dir / "run_check.mjs").write_text(gh_unit_code, encoding="utf-8")
-            rc_u = subprocess.run([node_bin, str(esm_dir / "run_check.mjs")], cwd=str(esm_dir), capture_output=True, text=True)
+            rc_u = subprocess.run([node_bin, str(esm_dir / "run_check.mjs")], cwd=str(esm_dir), capture_output=True, text=True, encoding="utf-8", errors="replace")
             if rc_u.returncode != 0:
                 print("NODE ESM CHECK ERR:", rc_u.stderr)
                 node_gh_ok = False
@@ -3160,7 +3170,7 @@ if (!(ok5 && r1.ok && r1.expectedPublicUrl === 'https://example-lab.github.io/sp
             profile_dir=tmp / "multi_user_profile",
             secret_backend=shared_os_vault,
             require_launch_ticket=True,
-            peer_uid_resolver=lambda _port, hdrs: 9999 if hdrs.get("X-Sim-Peer-Uid") == "other" else os.getuid(),
+            peer_uid_resolver=lambda _port, hdrs: 9999 if hdrs.get("X-Sim-Peer-Uid") == "other" else (os.getuid() if hasattr(os, "getuid") else 0),
             port_number=8765,
         )
         handler_cls = SRV_MOD.make_handler(rt_multi)
@@ -3299,8 +3309,8 @@ if (!(ok5 && r1.ok && r1.expectedPublicUrl === 'https://example-lab.github.io/sp
             and (not aud_ho_block["ok"]) and aud_ho_block.get("is_internal_backup") is True
             and aud_pub_pass["ok"] and aud_pub_pass.get("zip_kind") == "public_site"
             and b"\r\n" in win_cmd and b"pause" in win_cmd.lower()
-            and mac_cmd.is_file() and os.access(mac_cmd, os.X_OK)
-            and lin_sh.is_file() and os.access(lin_sh, os.X_OK)
+            and mac_cmd.is_file() and b"\r\n" not in mac_cmd.read_bytes() and (True if os.name == "nt" else os.access(mac_cmd, os.X_OK))
+            and lin_sh.is_file() and b"\r\n" not in lin_sh.read_bytes() and (True if os.name == "nt" else os.access(lin_sh, os.X_OK))
             and cli_key_rejected
             and unextracted_detected,
             "담당자 시트 URL 비공개 격리, 운영 내 백업 ZIP 업로드 차단, OS별 실행기 3종(CRLF·권한·CLI 키 거부·미압축해제 감지) 통과",
@@ -3319,7 +3329,7 @@ if (!(ok5 && r1.ok && r1.expectedPublicUrl === 'https://example-lab.github.io/sp
             w_tmp.mkdir(parents=True, exist_ok=True)
             (w_tmp / "package.json").write_text('{"type": "module"}\n', encoding="utf-8")
             shutil.copy2(worker_js_file, w_tmp / "worker.js")
-            rc_w = subprocess.run([node_bin, "--check", str(w_tmp / "worker.js")], capture_output=True, text=True)
+            rc_w = subprocess.run([node_bin, "--check", str(w_tmp / "worker.js")], capture_output=True, text=True, encoding="utf-8", errors="replace")
             if rc_w.returncode != 0:
                 print("WORKER SYNTAX ERR:", rc_w.stderr)
                 worker_syntax_ok = False
@@ -3491,6 +3501,63 @@ if (!(ok5 && r1.ok && r1.expectedPublicUrl === 'https://example-lab.github.io/sp
             )
         finally:
             d1_svc.close()
+
+        # 21. Windows CI(core.autocrlf=true CRLF 체크아웃·owner_uid=None 루프백 격리·.gitattributes 줄바꿈 정책) 회귀 검증
+        print("21. Windows 환경 호환성 (CRLF 체크아웃 매니페스트 해시 일관성·owner_uid=None 다중 사용자 차단·.gitattributes 정책)")
+        import make_web_manifest as MWM_MOD
+        gitattr_txt = (ROOT / ".gitattributes").read_text(encoding="utf-8") if (ROOT / ".gitattributes").is_file() else ""
+        crlf_sample = tmp / "crlf_sample.py"
+        lf_sample = tmp / "lf_sample.py"
+        bin_crlf_sample = tmp / "sample.png"
+        lf_bytes = "def hello():\n    return '한글 Windows 검증'\n".encode("utf-8")
+        crlf_bytes = lf_bytes.replace(b"\n", b"\r\n")
+        raw_png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\r\nBINARY"
+        lf_sample.write_bytes(lf_bytes)
+        crlf_sample.write_bytes(crlf_bytes)
+        bin_crlf_sample.write_bytes(raw_png_bytes)
+
+        # Windows(os.getuid 미존재 → owner_uid=None) 상태를 모사했을 때도 peer_uid_resolver 주입 시 타 계정(UID 9999) 403 차단 동작 검증
+        rt_win_sim = SRV_MOD.StudioRuntimeState(
+            profile_dir=tmp / "win_sim_uid_profile",
+            secret_backend=shared_os_vault,
+            require_launch_ticket=False,
+            peer_uid_resolver=lambda _port, hdrs: 9999 if hdrs.get("X-Sim-Peer-Uid") == "other" else 0,
+            port_number=8766,
+        )
+        rt_win_sim.owner_uid = None
+        win_handler_cls = SRV_MOD.make_handler(rt_win_sim)
+        class _WinMemSock:
+            def __init__(self, raw_req: bytes):
+                self._r = io.BytesIO(raw_req)
+                self._w = io.BytesIO()
+            def makefile(self, mode, *a, **kw):
+                return self._r if "r" in mode else self._w
+            def sendall(self, data):
+                self._w.write(data)
+            def close(self):
+                pass
+        class _WinDummySrv:
+            server_name = "127.0.0.1"
+            server_port = 8766
+            server_address = ("127.0.0.1", 8766)
+        try:
+            s_oth = _WinMemSock(b"GET /api/session HTTP/1.1\r\nHost: 127.0.0.1:8766\r\nX-Sim-Peer-Uid: other\r\nConnection: close\r\n\r\n")
+            win_handler_cls(s_oth, ("127.0.0.1", 55111), _WinDummySrv())
+            win_oth_code = int(s_oth._w.getvalue().split(b"\r\n", 1)[0].split()[1])
+            s_own = _WinMemSock(b"GET /api/session HTTP/1.1\r\nHost: 127.0.0.1:8766\r\nConnection: close\r\n\r\n")
+            win_handler_cls(s_own, ("127.0.0.1", 55112), _WinDummySrv())
+            win_own_code = int(s_own._w.getvalue().split(b"\r\n", 1)[0].split()[1])
+        finally:
+            rt_win_sim.cleanup()
+
+        ok(
+            "* text=auto eol=lf" in gitattr_txt
+            and "*.cmd text eol=crlf" in gitattr_txt
+            and MWM_MOD._canonical_file_bytes(lf_sample) == MWM_MOD._canonical_file_bytes(crlf_sample)
+            and MWM_MOD._canonical_file_bytes(bin_crlf_sample) == raw_png_bytes
+            and win_oth_code == 403 and win_own_code == 200,
+            "Windows CRLF 체크아웃 시 web/manifest.json SHA-256 일치(바이너리 무변형)·.gitattributes LF 고정·owner_uid=None 다중 사용자 차단 통과",
+        )
 
 
     finally:

@@ -621,16 +621,16 @@ def collect_public_asset_refs(public_data, want_ics=False):
 def stage_public_site(site_dir, index_html_text, public_data, want_ics=False, ics_text="", default_readme_text=""):
     """새 임시 스테이징 폴더에 공개 허용된 파일만 조립해 반환한다 (원본→공개객체→허용참조→새임시폴더)."""
     stage_dir = Path(tempfile.mkdtemp(prefix="conf-public-stage-"))
-    (stage_dir / "index.html").write_text(index_html_text, encoding="utf-8")
-    (stage_dir / "conference.json").write_text(json.dumps(public_data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (stage_dir / ".nojekyll").write_text("", encoding="utf-8")
+    (stage_dir / "index.html").write_text(index_html_text, encoding="utf-8", newline="\n")
+    (stage_dir / "conference.json").write_text(json.dumps(public_data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    (stage_dir / ".nojekyll").write_text("", encoding="utf-8", newline="\n")
 
     site_root = Path(site_dir)
     readme_src = site_root / "README.md"
     if readme_src.exists() and not readme_src.is_symlink() and readme_src.is_file():
         shutil.copy2(readme_src, stage_dir / "README.md")
     elif default_readme_text:
-        (stage_dir / "README.md").write_text(default_readme_text, encoding="utf-8")
+        (stage_dir / "README.md").write_text(default_readme_text, encoding="utf-8", newline="\n")
 
     copied = []
     skipped_warnings = []
@@ -690,7 +690,7 @@ def stage_public_site(site_dir, index_html_text, public_data, want_ics=False, ic
     if want_ics and ics_text:
         ics_dst = stage_dir / "assets" / "conference.ics"
         ics_dst.parent.mkdir(parents=True, exist_ok=True)
-        ics_dst.write_text(ics_text, encoding="utf-8")
+        ics_dst.write_text(ics_text, encoding="utf-8", newline="\n")
         copied.append("assets/conference.ics")
 
     return stage_dir, sorted(set(copied)), skipped_warnings

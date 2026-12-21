@@ -1,6 +1,8 @@
 @echo off
 setlocal EnableExtensions
 chcp 65001 >nul 2>&1
+set "PYTHONUTF8=1"
+set "PYTHONIOENCODING=utf-8"
 title 학회 디자인 스튜디오 (내 PC 독립 실행 - Windows)
 
 set "STUDIO_DIR=%~dp0"

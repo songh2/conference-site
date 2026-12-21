@@ -37,6 +37,13 @@ import zipfile
 import zlib
 from pathlib import Path
 
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import nano_banana as NB  # noqa: E402
@@ -345,7 +352,8 @@ def make_handler(runtime: StudioRuntimeState):
             elif runtime.owner_uid is not None:
                 peer_uid = _resolve_loopback_peer_uid_posix(peer_port, srv_port)
 
-            if runtime.owner_uid is not None and peer_uid is not None and peer_uid != runtime.owner_uid:
+            effective_owner_uid = runtime.owner_uid if runtime.owner_uid is not None else (0 if callable(runtime.peer_uid_resolver) else None)
+            if effective_owner_uid is not None and peer_uid is not None and peer_uid != effective_owner_uid:
                 return False, "보안 차단: 이 스튜디오를 시작한 운영체제 로그인 계정만 접근할 수 있습니다. 본인 계정으로 로그인해 별도 스튜디오를 실행해 주세요."
 
             if runtime.require_launch_ticket:

@@ -9,8 +9,16 @@ ZIP 안에는 'conference-site/' 폴더가 최상위로 들어갑니다(claude.a
 dist/, .git/, __pycache__/, node_modules/ 는 제외합니다.
 """
 import argparse
+import sys
 import zipfile
 from pathlib import Path
+
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
 
 ROOT = Path(__file__).resolve().parent.parent
 EXCLUDE_DIRS = {"dist", ".git", "__pycache__", "node_modules", ".DS_Store"}
@@ -33,7 +41,7 @@ def main():
                 continue
             if p.is_dir() or p.suffix in EXCLUDE_SUFFIX:
                 continue
-            z.write(p, Path("conference-site") / rel)
+            z.write(p, (Path("conference-site") / rel).as_posix())
             count += 1
     print(f"OK    {out}  ({count} files)  — claude.ai(설정 → Skills) 또는 ChatGPT(Skills → Create → Upload) 에 올리세요.")
 

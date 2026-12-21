@@ -7,10 +7,18 @@
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -24,13 +32,18 @@ const mod = await import(url);
 process.stdout.write(JSON.stringify(mod.VIRTUAL_SAMPLE_FIXTURES));
 """
     env = dict(os.environ)
-    env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + env.get("PATH", "")
+    if os.name != "nt":
+        extra_paths = [p for p in ("/opt/homebrew/bin", "/usr/local/bin") if Path(p).is_dir()]
+        if extra_paths:
+            env["PATH"] = os.pathsep.join(extra_paths + ([env["PATH"]] if env.get("PATH") else []))
+    node_bin = shutil.which("node", path=env.get("PATH")) or shutil.which("node") or "node"
     res = subprocess.run(
-        ["node", "--input-type=module", "-e", js_code],
+        [node_bin, "--input-type=module", "-e", js_code],
         cwd=str(ROOT),
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     )
     return json.loads(res.stdout)
@@ -57,7 +70,7 @@ def build_cache():
         "export const PRESET_HTML_CACHE = "
     )
     body = json.dumps(cache, ensure_ascii=False, indent=2)
-    out_path.write_text(header + body + ";\n", encoding="utf-8")
+    out_path.write_text(header + body + ";\n", encoding="utf-8", newline="\n")
     print(f"OK    {out_path.relative_to(ROOT)}  (유형 {len(cache)}개, {out_path.stat().st_size / 1024:.1f} KB)")
 
 
