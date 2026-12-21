@@ -1,5 +1,5 @@
 {
-  "version": "1242be37c81d",
+  "version": "52ea3eb0055e",
   "files": [
     "scripts/build.py",
     "scripts/validate.py",
@@ -24,6 +24,7 @@
     "scripts/make_signage.py",
     "scripts/make_abstract_book.py",
     "scripts/make_registration_script.py",
+    "scripts/builtin_reg_widget.py",
     "scripts/export_open_design.py",
     "template/index.template.html",
     "template/style.css",

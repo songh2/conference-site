@@ -1219,7 +1219,7 @@ body { word-break: keep-all; overflow-wrap: break-word; }
     if (eventEnded(d)) return 'ended';
     var dl = parseISO(r.deadline);
     if (dl && today() > dl) return 'closed';
-    return (r.form_url || r.endpoint) ? 'open' : 'soon';
+    return (r.form_url || r.endpoint || (r.d1 && r.d1.enabled)) ? 'open' : 'soon';
   }
 
   /* ---------- sections ---------- */
@@ -1243,7 +1243,7 @@ body { word-break: keep-all; overflow-wrap: break-word; }
 
     var actions = h('div', { class: 'hero-actions' });
     var rs = registrationStatus(d);
-    if (rs === 'open' && d.registration.endpoint) actions.appendChild(h('a', { class: 'btn btn-primary', href: '#registration', text: t('hero_register') }));
+    if (rs === 'open' && (d.registration.endpoint || (d.registration.d1 && d.registration.d1.enabled))) actions.appendChild(h('a', { class: 'btn btn-primary', href: '#registration', text: t('hero_register') }));
     else if (rs === 'open') actions.appendChild(h('a', { class: 'btn btn-primary', href: d.registration.form_url, target: '_blank', rel: 'noopener', text: t('hero_register') }));
     else if (rs === 'soon') actions.appendChild(h('a', { class: 'btn btn-primary', href: '#registration', text: t('hero_register') }));
     if (d.program && d.program.length) actions.appendChild(h('a', { class: 'btn btn-ghost', href: '#program', text: t('hero_program') }));

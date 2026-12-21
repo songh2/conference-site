@@ -822,17 +822,72 @@ export function validateFormsResponderUrl(raw) {
   return { ok: true, isExternalUrl: true, level: 'ok', text: '✓ 외부 참가 신청 웹 주소가 연결되었습니다. 오른쪽 미리보기의 [참가 신청] 버튼을 확인해 주세요.' };
 }
 
+const d1SetupUiState = {
+  busy: false,
+  feedback: '',
+  feedbackKind: 'ok',
+};
+
+function buildDefaultD1Config(data, prevD1 = null) {
+  const base = (prevD1 && typeof prevD1 === 'object') ? prevD1 : {};
+  const progDays = [];
+  for (const day of ((data && data.program) || [])) {
+    if (day && day.date && !progDays.includes(String(day.date).trim())) {
+      progDays.push(String(day.date).trim());
+    }
+  }
+  const st = data && data.dates && String(data.dates.start || '').trim();
+  const en = data && data.dates && String(data.dates.end || '').trim();
+  if (!progDays.length && st) {
+    progDays.push(st);
+    if (en && en !== st) progDays.push(en);
+  }
+  let defaultAtt = Array.isArray(base.attendance_options) && base.attendance_options.length ? base.attendance_options : null;
+  if (!defaultAtt) {
+    if (progDays.length <= 1) {
+      defaultAtt = [{ id: 'attend-all', label: { ko: '행사 참석', en: 'Attend Event' }, days: progDays }];
+    } else {
+      defaultAtt = [
+        { id: 'all-days', label: { ko: `전 일정 참석 (${progDays.length}일)`, en: `All Days (${progDays.length} days)` }, days: progDays.slice() },
+        ...progDays.map((dt, idx) => ({
+          id: `day-${idx + 1}`,
+          label: { ko: `${idx + 1}일차만 참석 (${dt})`, en: `Day ${idx + 1} Only (${dt})` },
+          days: [dt],
+        })),
+      ];
+    }
+  }
+  const defaultBq = Array.isArray(base.banquet_options) && base.banquet_options.length ? base.banquet_options : [
+    { id: 'banquet-yes', attending: true, label: { ko: '뱅큇(공식 만찬) 참석', en: 'Attend Official Banquet' } },
+    { id: 'banquet-no', attending: false, label: { ko: '뱅큇(공식 만찬) 불참', en: 'Will Not Attend Banquet' } },
+  ];
+  return {
+    enabled: true,
+    api_base: String(base.api_base || '').trim().replace(/\/+$/, ''),
+    capacity: Math.max(0, Number(base.capacity || 0)),
+    banquet_enabled: base.banquet_enabled !== false,
+    dietary_enabled: base.dietary_enabled !== false,
+    role_enabled: base.role_enabled !== false,
+    phone_enabled: Boolean(base.phone_enabled),
+    memo_enabled: Boolean(base.memo_enabled),
+    public_roster_enabled: base.public_roster_enabled !== false,
+    attendance_options: defaultAtt,
+    banquet_options: defaultBq,
+  };
+}
+
 export function inferRegistrationMode(regObj) {
   const reg = regObj || {};
-  if (reg._selected_mode && ['forms', 'builtin', 'none'].includes(reg._selected_mode)) {
+  if (reg._selected_mode && ['d1', 'forms', 'builtin', 'none'].includes(reg._selected_mode)) {
     return reg._selected_mode;
   }
+  if (reg.d1 && reg.d1.enabled) return 'd1';
   if (reg.status === 'not_required' || reg.status === 'soon' || reg.status === 'closed') {
     if (!reg.form_url && !reg.endpoint) return 'none';
   }
   if (reg.endpoint && !reg.form_url) return 'builtin';
   if (reg.form_url) return 'forms';
-  return 'forms';
+  return 'd1';
 }
 
 export function switchRegistrationModeCleanly(data, nextMode) {
@@ -843,25 +898,35 @@ export function switchRegistrationModeCleanly(data, nextMode) {
   if (!reg._saved_modes || typeof reg._saved_modes !== 'object') {
     reg._saved_modes = {};
   }
-  // 현재 값 백업 후 선택한 접수 경로만 공개본에 활성화 (§4 제작 5: 신청 방식 전환 시 이전 설정을 내부에 보존하되 공개본에는 선택한 경로만 활성화)
   if (reg.form_url) reg._saved_modes.form_url = reg.form_url;
   if (reg.endpoint) reg._saved_modes.endpoint = reg.endpoint;
+  if (reg.d1 && typeof reg.d1 === 'object') reg._saved_modes.d1 = JSON.parse(JSON.stringify(reg.d1));
   if (reg.status) reg._saved_modes.last_status = reg.status;
 
   reg._selected_mode = nextMode;
-  if (nextMode === 'forms') {
+  if (nextMode === 'd1') {
+    reg.form_url = '';
     reg.endpoint = '';
+    reg.embed = false;
+    reg.d1 = buildDefaultD1Config(data, reg.d1 || reg._saved_modes.d1);
+    reg.d1.enabled = true;
+    if (['not_required', 'soon', 'closed'].includes(reg.status)) reg.status = 'open';
+  } else if (nextMode === 'forms') {
+    reg.endpoint = '';
+    if (reg.d1) reg.d1.enabled = false;
     if (!reg.form_url && reg._saved_modes.form_url) reg.form_url = reg._saved_modes.form_url;
     if (['not_required', 'soon', 'closed'].includes(reg.status)) reg.status = 'open';
   } else if (nextMode === 'builtin') {
     reg.form_url = '';
     reg.embed = false;
+    if (reg.d1) reg.d1.enabled = false;
     if (!reg.endpoint && reg._saved_modes.endpoint) reg.endpoint = reg._saved_modes.endpoint;
     if (['not_required', 'soon', 'closed'].includes(reg.status)) reg.status = 'open';
   } else if (nextMode === 'none') {
     reg.form_url = '';
     reg.endpoint = '';
     reg.embed = false;
+    if (reg.d1) reg.d1.enabled = false;
     if (!['not_required', 'soon', 'closed'].includes(reg.status)) {
       reg.status = 'not_required';
     }
@@ -888,11 +953,17 @@ export function renderRegistrationStep5Panel({ getRoot, onChanged, makeScript, s
     h('p', { class: 'f-help', style: 'margin:4px 0 0', text: '받지 않으면 바로 완료로 처리되며, 신청을 받으면 초보자 추천 방식(Google Forms) 또는 홈페이지 내장 신청서 중 하나만 활성화합니다.' }),
   ]));
 
-  // 3가지 방식 선택 카드 (가. Google Forms 추천 / 나. 홈페이지 직접 신청 / 다. 신청 없음·준비 중·마감)
+  if (activeMode === 'd1' && (!reg.d1 || !reg.d1.enabled)) {
+    reg.d1 = buildDefaultD1Config(data, reg.d1);
+    if (typeof onChanged === 'function') onChanged('registration.d1');
+  }
+
+  // 4가지 방식 선택 카드 (가. 자체 내장 신청·관리(Google 불필요) / 나. Google Forms / 다. Google Sheets Apps Script / 라. 신청 없음)
   const modeCards = [
-    ['forms', '가. Google Forms 신청서 + Sheets 응답 관리 (초보자 추천)', '설문지 응답자 링크만 연결해 가장 안전하고 빠르게 신청을 받습니다.'],
-    ['builtin', '나. 홈페이지 내장 신청서 + Google Sheets 저장 (고급 선택)', 'Apps Script 웹 앱(/exec)을 배포해 홈페이지 안에서 바로 입력받습니다.'],
-    ['none', '다. 신청 없음 · 준비 중 · 마감', '별도 신청을 받지 않거나 추후 오픈·마감 상태만 안내합니다.'],
+    ['d1', '가. 홈페이지 자체 신청 · 뱅큇 조사 · 내장 관리자 (초보자 추천 · Google 불필요)', '구글 폼·시트 없이 홈페이지 안에서 바로 신청·만찬 조사를 받고 학회별 비밀번호로 마감·엑셀·파기까지 관리합니다.'],
+    ['forms', '나. Google Forms 설문 링크 + Sheets 관리', '기존 Google 설문지의 참가자 응답 링크(viewform / forms.gle)를 연결합니다.'],
+    ['builtin', '다. 홈페이지 내장 신청서 + Google Sheets (Apps Script)', 'Google Apps Script 웹 앱(/exec)을 배포해 구글 시트로 직접 저장합니다.'],
+    ['none', '라. 신청 없음 · 준비 중 · 마감', '별도 신청을 받지 않거나 추후 오픈·마감 상태만 안내합니다.'],
   ];
 
   wrap.appendChild(h('div', { class: 'reg-mode-grid', role: 'tablist', 'aria-label': '참가 신청 방식 선택' },
@@ -902,6 +973,7 @@ export function renderRegistrationStep5Panel({ getRoot, onChanged, makeScript, s
         type: 'button',
         role: 'tab',
         id: `btn-reg-mode-${mid}`,
+        'data-reg-mode': mid,
         class: 'reedit-sec-card' + (on ? ' is-active' : ''),
         'aria-selected': on ? 'true' : 'false',
         onclick: () => {
@@ -958,6 +1030,368 @@ export function renderRegistrationStep5Panel({ getRoot, onChanged, makeScript, s
       h('label', { class: 'f-label', style: 'margin-top:8px' }, ['신청 안내 문구', noteKoIn]),
     ]);
   };
+
+  // =========================================================================
+  // 가. 구글 폼·시트 없는 학회 홈페이지 자체 참가 신청 · 뱅큇 조사 · 내장 관리자 (Cloudflare Workers + D1)
+  // =========================================================================
+  if (activeMode === 'd1') {
+    const d1 = reg.d1 || (reg.d1 = buildDefaultD1Config(data));
+    const curSlug = String(data.slug || 'snu-conf-2027').trim();
+    const isLocalHost = typeof window !== 'undefined' && /^(127\.0\.0\.1|localhost|studio\.localtest)$/i.test(window.location.hostname || '');
+
+    const makeToggleRow = (id, checked, labelTxt, onToggle) => h('label', { class: 'readiness-check-row', for: id }, [
+      h('input', {
+        type: 'checkbox',
+        id,
+        checked: checked ? 'checked' : null,
+        onchange: (ev) => {
+          onToggle(Boolean(ev.target.checked));
+          commitRegChange('registration.d1');
+        },
+      }),
+      h('span', { text: labelTxt }),
+    ]);
+
+    const capInput = h('input', {
+      type: 'number',
+      min: '0',
+      class: 'f-input',
+      id: 'reg5-d1-capacity-input',
+      value: String(d1.capacity || 0),
+      onchange: (ev) => {
+        d1.capacity = Math.max(0, parseInt(ev.target.value, 10) || 0);
+        commitRegChange('registration.d1');
+      },
+    });
+
+    const bqListWrap = h('div', { style: 'display:grid;gap:6px;margin-top:8px' });
+    (d1.banquet_options || []).forEach((bo, idx) => {
+      const koIn = h('input', {
+        type: 'text',
+        class: 'f-input',
+        value: (bo.label && bo.label.ko) || '',
+        placeholder: '한글 선택지 (예: 공식 만찬 참석)',
+        onchange: (ev) => {
+          if (!bo.label) bo.label = { ko: '', en: '' };
+          bo.label.ko = ev.target.value.trim() || `선택지 ${idx + 1}`;
+          bo.attending = !/불참|없음|안 함/i.test(bo.label.ko);
+          commitRegChange('registration.d1');
+        },
+      });
+      const enIn = h('input', {
+        type: 'text',
+        class: 'f-input',
+        value: (bo.label && bo.label.en) || '',
+        placeholder: 'English label (e.g. Attend Official Banquet)',
+        onchange: (ev) => {
+          if (!bo.label) bo.label = { ko: '', en: '' };
+          bo.label.en = ev.target.value.trim() || bo.label.ko;
+          commitRegChange('registration.d1');
+        },
+      });
+      bqListWrap.appendChild(h('div', { class: 'row', style: 'gap:6px;align-items:center;flex-wrap:nowrap;margin:0' }, [
+        koIn,
+        enIn,
+        (d1.banquet_options.length > 2) ? h('button', {
+          type: 'button',
+          class: 'mini ghost',
+          text: '삭제',
+          onclick: () => {
+            d1.banquet_options.splice(idx, 1);
+            commitRegChange('registration.d1');
+          },
+        }) : null,
+      ]));
+    });
+
+    const apiBaseIn = h('input', {
+      type: 'url',
+      class: 'f-input',
+      id: 'reg5-d1-api-base',
+      value: d1.api_base || '',
+      placeholder: `${HTTPS_PROTO}conference-site-registration.<기관계정>.workers.dev`,
+      onchange: (ev) => {
+        d1.api_base = ev.target.value.trim().replace(/\/+$/, '');
+        commitRegChange('registration.d1');
+      },
+    });
+
+    const adminPwIn = h('input', {
+      type: 'password',
+      class: 'f-input',
+      id: 'reg5-d1-admin-pw',
+      autocomplete: 'new-password',
+      spellcheck: 'false',
+      placeholder: `'${curSlug}' 학회 전용 관리자 비밀번호 (8자 이상 · 파일에 저장되지 않음)`,
+    });
+
+    const handleInitD1EventSpace = async () => {
+      const targetApi = (apiBaseIn.value || d1.api_base || '').trim().replace(/\/+$/, '');
+      const rawPw = String(adminPwIn.value || '').trim();
+      adminPwIn.value = ''; // 전송 즉시 입력칸에서 비움 (비밀번호 무저장 원칙)
+
+      if (!targetApi) {
+        toast('먼저 접수 서버 주소(Cloudflare Worker URL)를 입력하거나 [내 PC 로컬 시험 서버 연결]을 눌러 주세요.', 'bad');
+        return;
+      }
+      if (rawPw.length < 8) {
+        toast('학회 전용 관리자 비밀번호를 8자 이상으로 입력해 주세요.', 'bad');
+        return;
+      }
+      d1.api_base = targetApi;
+      d1SetupUiState.busy = true;
+      if (typeof rerender === 'function') rerender();
+
+      try {
+        const res = await fetch(`${targetApi}/api/events/${encodeURIComponent(curSlug)}/init`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify({
+            admin_password: rawPw,
+            title_ko: (data.title && data.title.ko) || curSlug,
+            title_en: (data.title && data.title.en) || '',
+            capacity: Number(d1.capacity || 0),
+            deadline_iso: reg.deadline || '',
+            config: {
+              banquet_enabled: d1.banquet_enabled !== false,
+              dietary_enabled: d1.dietary_enabled !== false,
+              public_roster_enabled: d1.public_roster_enabled !== false,
+              attendance_options: d1.attendance_options || [],
+              banquet_options: d1.banquet_options || [],
+            },
+          }),
+        });
+        const j = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+        if (!res.ok || !j.ok) {
+          throw new Error(j.error || `학회 공간 개설 실패 (${res.status})`);
+        }
+        d1SetupUiState.feedback = `✓ ${j.message_ko || `'${curSlug}' 학회 전용 접수·관리 공간 준비 완료`} — 오른쪽 미리보기 홈페이지 하단 [담당자 관리]에서 방금 정한 비밀번호로 로그인해 보세요.`;
+        d1SetupUiState.feedbackKind = 'ok';
+        toast(d1SetupUiState.feedback);
+        commitRegChange('registration.d1');
+      } catch (err) {
+        d1SetupUiState.feedback = `오류: ${err.message}`;
+        d1SetupUiState.feedbackKind = 'bad';
+        toast(err.message, 'bad');
+      } finally {
+        d1SetupUiState.busy = false;
+        if (typeof rerender === 'function') rerender();
+      }
+    };
+
+    wrap.appendChild(h('div', { class: 'box', id: 'reg5-d1-builtin-box', style: 'margin-top:12px' }, [
+      h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px' }, [
+        h('div', {}, [
+          h('h4', { style: 'margin:0;font-size:15.5px', text: '가. 학회 홈페이지 자체 신청 · 뱅큇 조사 · 내장 관리자' }),
+          h('p', { class: 'f-help', style: 'margin:3px 0 0', text: `구글 폼·시트 없이 홈페이지 안에서 신청을 받고, '${curSlug}' 학회 전용 비밀번호로 명단·만찬 집계·마감·엑셀(.xlsx)·개인정보 파기까지 직접 관리합니다.` }),
+        ]),
+        h('span', {
+          class: 'badge ' + (d1.api_base ? 'ok' : 'warn'),
+          id: 'reg5-d1-conn-badge',
+          text: d1.api_base ? '접수 서버 주소 입력됨' : '미리보기 체험 모드 (서버 연결 전)',
+        }),
+      ]),
+
+      // 1단계: 조사 항목 & 뱅큇 옵션
+      h('div', { class: 'box', style: 'background:#f8fafc;margin-top:10px' }, [
+        h('b', { style: 'font-size:14px', text: '1. 신청 항목 및 뱅큇(만찬) 조사 설정 (오른쪽 미리보기에 즉시 반영)' }),
+        h('div', { style: 'display:grid;gap:6px;margin-top:8px' }, [
+          makeToggleRow('reg5-d1-banquet-chk', d1.banquet_enabled !== false, '뱅큇(만찬) 참석 여부 조사 포함', (v) => { d1.banquet_enabled = v; }),
+          d1.banquet_enabled !== false ? makeToggleRow('reg5-d1-dietary-chk', d1.dietary_enabled !== false, '식사 제한 · 알레르기 메모 받기 (채식 · 할랄 · 알레르기 등 식당 전달용)', (v) => { d1.dietary_enabled = v; }) : null,
+          makeToggleRow('reg5-d1-role-chk', d1.role_enabled !== false, '직위 · 구분 선택 받기 (교수 / 연구원 / 대학원생 / 학부생 등)', (v) => { d1.role_enabled = v; }),
+          makeToggleRow('reg5-d1-phone-chk', Boolean(d1.phone_enabled), '연락처(전화번호) 추가 수집 (꼭 필요한 행사만 켜세요)', (v) => { d1.phone_enabled = v; }),
+          makeToggleRow('reg5-d1-roster-chk', d1.public_roster_enabled !== false, '공개 동의자의 참가자 명단(성명·소속만, 이메일 비공개) 홈페이지 자동 표시', (v) => { d1.public_roster_enabled = v; }),
+        ]),
+
+        d1.banquet_enabled !== false ? h('div', { style: 'margin-top:12px;padding-top:10px;border-top:1px solid #e2e8f0' }, [
+          h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin:0' }, [
+            h('b', { style: 'font-size:13px', text: '뱅큇(만찬) 선택지 문구' }),
+            h('div', { class: 'row', style: 'gap:6px;margin:0;flex-wrap:wrap' }, [
+              h('button', {
+                type: 'button',
+                class: 'mini ghost',
+                text: '기본(참석/불참)',
+                onclick: () => {
+                  d1.banquet_options = [
+                    { id: 'banquet-yes', attending: true, label: { ko: '뱅큇(공식 만찬) 참석', en: 'Attend Official Banquet' } },
+                    { id: 'banquet-no', attending: false, label: { ko: '뱅큇(공식 만찬) 불참', en: 'Will Not Attend Banquet' } },
+                  ];
+                  commitRegChange('registration.d1');
+                },
+              }),
+              h('button', {
+                type: 'button',
+                class: 'mini ghost',
+                text: '리셉션+만찬 분리형',
+                onclick: () => {
+                  d1.banquet_options = [
+                    { id: 'reception-and-banquet', attending: true, label: { ko: '환영 리셉션 + 공식 만찬 모두 참석', en: 'Both Welcome Reception & Banquet' } },
+                    { id: 'banquet-only', attending: true, label: { ko: '공식 만찬만 참석', en: 'Official Banquet Only' } },
+                    { id: 'banquet-no', attending: false, label: { ko: '만찬 행사 불참', en: 'Will Not Attend Social Dinners' } },
+                  ];
+                  commitRegChange('registration.d1');
+                },
+              }),
+              h('button', {
+                type: 'button',
+                class: 'mini ghost',
+                text: '+ 선택지 추가',
+                onclick: () => {
+                  d1.banquet_options.push({
+                    id: `banquet-opt-${Date.now().toString(36).slice(-4)}`,
+                    attending: true,
+                    label: { ko: '추가 만찬 참석', en: 'Additional Dinner' },
+                  });
+                  commitRegChange('registration.d1');
+                },
+              }),
+            ]),
+          ]),
+          bqListWrap,
+        ]) : null,
+
+        h('div', { class: 'grid2', style: 'margin-top:12px;gap:10px;align-items:end' }, [
+          h('label', { class: 'f-label' }, ['신청 정원 (0이면 제한 없음)', capInput]),
+          h('div', {}, [
+            h('button', {
+              type: 'button',
+              class: 'btn-sm ghost',
+              id: 'btn-reg5-d1-sync-days',
+              text: '행사 날짜 기준으로 참석 일정 선택지 자동 맞추기',
+              onclick: () => {
+                const refreshed = buildDefaultD1Config(data, { ...d1, attendance_options: [] });
+                d1.attendance_options = refreshed.attendance_options;
+                toast(`행사 일정에 맞춰 참석 구분(${d1.attendance_options.length}종)을 갱신했습니다.`);
+                commitRegChange('registration.d1');
+              },
+            }),
+          ]),
+        ]),
+      ]),
+
+      // 2단계: 학회별 고유 공간 개설 및 비밀번호 설정
+      h('div', { class: 'box', style: 'margin-top:12px' }, [
+        h('b', { style: 'font-size:14px', text: `2. '${curSlug}' 학회 전용 접수 공간 연결 및 관리자 비밀번호 설정` }),
+        h('p', { class: 'f-help', style: 'margin:4px 0 10px', text: '기관 공용 Cloudflare Worker 주소를 한 번 연결하고 이 학회 전용 비밀번호를 등록합니다. 비밀번호는 암호화 해시로만 서버에 보관되며 홈페이지 파일이나 GitHub에는 절대 포함되지 않습니다.' }),
+        h('label', { class: 'f-label', for: 'reg5-d1-api-base' }, [
+          '접수 서버 주소 (Cloudflare Worker URL)',
+          apiBaseIn,
+        ]),
+        h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin:6px 0 10px' }, [
+          isLocalHost ? h('button', {
+            type: 'button',
+            class: 'mini',
+            id: 'btn-reg5-d1-use-local-mirror',
+            text: '내 PC 로컬 시험 서버로 바로 연결해 테스트하기',
+            onclick: () => {
+              d1.api_base = `${window.location.origin}/api/d1-reg`;
+              toast('내 PC 로컬 D1 호환 시험 서버를 연결했습니다. 아래에 이 학회 비밀번호를 입력하고 [공간 개설]을 눌러 보세요.');
+              commitRegChange('registration.d1');
+            },
+          }) : null,
+          d1.api_base ? h('button', {
+            type: 'button',
+            class: 'mini ghost',
+            text: '서버 연결 비우기 (미리보기 체험 모드로 전환)',
+            onclick: () => {
+              d1.api_base = '';
+              commitRegChange('registration.d1');
+            },
+          }) : null,
+          h('button', {
+            type: 'button',
+            class: 'mini ghost',
+            id: 'btn-reg5-d1-open-preview-admin',
+            text: '오른쪽 미리보기에서 [참가 신청 · 담당자 관리] 바로 보기 →',
+            onclick: () => {
+              const fr = document.getElementById('preview-frame');
+              const doc = fr && fr.contentDocument;
+              if (doc) {
+                const regEl = doc.getElementById('registration');
+                if (regEl) regEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                const admBtn = doc.getElementById('btn-open-d1-admin');
+                if (admBtn) admBtn.click();
+              }
+            },
+          }),
+        ]),
+        h('label', { class: 'f-label', for: 'reg5-d1-admin-pw' }, [
+          `이 학회('${curSlug}') 전용 관리자 비밀번호 (명단 확인 · 마감 · 엑셀 · 개인정보 파기용)`,
+          adminPwIn,
+        ]),
+        h('div', { class: 'row', style: 'margin-top:10px;gap:8px;flex-wrap:wrap' }, [
+          h('button', {
+            type: 'button',
+            class: 'btn',
+            id: 'btn-reg5-d1-init-space',
+            disabled: d1SetupUiState.busy ? 'disabled' : null,
+            text: d1SetupUiState.busy ? '학회 공간 확인 중…' : `'${curSlug}' 학회 접수 공간 개설 · 옵션 동기화`,
+            onclick: handleInitD1EventSpace,
+          }),
+        ]),
+        d1SetupUiState.feedback ? h('div', {
+          class: 'msg ' + (d1SetupUiState.feedbackKind === 'bad' ? 'bad' : 'ok-box'),
+          id: 'reg5-d1-init-feedback',
+          style: 'margin-top:10px;margin-bottom:0',
+          text: d1SetupUiState.feedback,
+        }) : null,
+      ]),
+
+      // 기관 최초 1회 Cloudflare 무료 서버 배포 안내 & 코드 1클릭 복사
+      h('details', { class: 'step-structured-help', id: 'reg5-d1-deploy-guide', style: 'margin-top:12px' }, [
+        h('summary', { text: '기관(학과·연구단) 최초 1회 Cloudflare Workers + D1 무료 서버 만드는 법 (5분 · 코드 복사 제공)' }),
+        h('div', { class: 'step-structured-help-body' }, [
+          h('p', { text: '학과나 연구단에서 무료 Cloudflare Worker + D1 서버를 최초 한 번만 배포해 두면, 이후 모든 학회 홈페이지가 각자의 고유 주소(slug)와 비밀번호로 안전하게 격리되어 영구 재사용할 수 있습니다.' }),
+          h('ol', { style: 'margin:6px 0 10px;padding-left:18px;font-size:12.5px;line-height:1.6' }, [
+            h('li', { text: 'Cloudflare 대시보드 → Storage & Databases → D1 SQL Database → [Create]로 conference-reg-db 생성' }),
+            h('li', { text: 'Workers & Pages → [Create] → Hello World 워커 생성 후 [Edit code]에 아래 [worker.js 서버 코드 복사] 내용을 붙여넣고 Deploy (테이블 자동 생성)' }),
+            h('li', { text: '워커 Settings → Bindings 에서 D1 database 바인딩 이름을 DB 로 연결하고, Variables and Secrets 에 TOKEN_SIGNING_SECRET 시크릿 문자열 등록' }),
+          ]),
+          h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;margin:0' }, [
+            h('button', {
+              type: 'button',
+              class: 'btn-sm ghost',
+              id: 'btn-copy-cloudflare-worker-js',
+              text: 'worker.js 서버 코드 복사',
+              onclick: async () => {
+                try {
+                  const txt = await fetch('cloudflare-d1-registration/worker.js').then((r) => r.text());
+                  await navigator.clipboard.writeText(txt);
+                  toast('Cloudflare Worker 서버 코드(worker.js)를 복사했습니다.');
+                } catch (e) {
+                  toast('cloudflare-d1-registration/worker.js 파일을 폴더에서 직접 확인해 주세요.', 'bad');
+                }
+              },
+            }),
+            h('button', {
+              type: 'button',
+              class: 'btn-sm ghost',
+              id: 'btn-copy-cloudflare-schema-sql',
+              text: 'schema.sql 스키마 복사',
+              onclick: async () => {
+                try {
+                  const txt = await fetch('cloudflare-d1-registration/schema.sql').then((r) => r.text());
+                  await navigator.clipboard.writeText(txt);
+                  toast('Cloudflare D1 테이블 스키마(schema.sql)를 복사했습니다.');
+                } catch (e) {
+                  toast('cloudflare-d1-registration/schema.sql 파일을 폴더에서 직접 확인해 주세요.', 'bad');
+                }
+              },
+            }),
+            h('a', {
+              class: 'btn-sm ghost',
+              href: 'docs/manual-builtin-d1-registration.md',
+              target: '_blank',
+              rel: 'noopener noreferrer',
+              text: '상세 배포·운영 매뉴얼 보기 ↗',
+            }),
+          ]),
+        ]),
+      ]),
+    ]));
+
+    wrap.appendChild(renderCommonRegMetaFields());
+  }
 
   // =========================================================================
   // 가. Google Forms 신청서와 Google Sheets 응답 관리 (5단계 안내 — Apps Script 비노출!)

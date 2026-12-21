@@ -329,7 +329,7 @@
 
   function hasRegistrationTarget(d) {
     var r = (d && d.registration) || {};
-    return Boolean((r.endpoint && String(r.endpoint).trim()) || (r.form_url && String(r.form_url).trim()));
+    return Boolean((r.endpoint && String(r.endpoint).trim()) || (r.form_url && String(r.form_url).trim()) || (r.d1 && r.d1.enabled));
   }
 
   /* 5 distinct states: open | soon | closed | not_required | ended.
@@ -454,7 +454,7 @@
     var hasGallery = Boolean((d.gallery || []).some(function (g) { return g && g.src; }));
 
     if (rs === 'open') {
-      if (r.endpoint && String(r.endpoint).trim()) {
+      if ((r.endpoint && String(r.endpoint).trim()) || (r.d1 && r.d1.enabled)) {
         box.appendChild(h('a', { class: 'c-btn c-btn-primary', href: '#registration', text: t('hero_register') }));
       } else if (r.form_url && String(r.form_url).trim()) {
         var extBtn = h('a', {

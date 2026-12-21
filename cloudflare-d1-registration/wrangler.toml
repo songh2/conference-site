@@ -1,0 +1,19 @@
+# Cloudflare Workers + D1 학회 참가 신청·뱅큇 관리 서버 설정 파일
+# 1) DB 생성: npx wrangler d1 create conference-reg-db
+# 2) 아래 database_id 에 발급된 UUID를 붙여넣기
+# 3) 테이블 초기화: npx wrangler d1 execute conference-reg-db --remote --file=./schema.sql
+# 4) 시크릿 등록: npx wrangler secret put TOKEN_SIGNING_SECRET
+# 5) 서버 배포: npx wrangler deploy
+
+name = "conference-site-registration"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "conference-reg-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[vars]
+# 허용할 공개 홈페이지 도메인 패턴 (비워 두면 모든 GitHub Pages 학회 홈페이지에서 CORS 호출 허용)
+ALLOWED_ORIGIN_PATTERN = "*"

@@ -264,7 +264,22 @@ def validate(data):
         errors.append("registration.form_url 에 담당자용 응답 시트 주소(spreadsheets)가 들어 있습니다. 참가자용 설문 응답자 링크(viewform 또는 forms.gle)를 넣어 주세요")
     elif r.get("form_url") and is_admin_edit_url(r.get("form_url")):
         errors.append("registration.form_url 에 편집용(/edit) 관리자 주소가 들어 있습니다. 응답자용 공개 링크(viewform)로 바꾸세요")
-    if not r.get("form_url") and not r.get("endpoint") and r.get("status") != "not_required":
+    d1_cfg = r.get("d1") if isinstance(r.get("d1"), dict) else {}
+    d1_enabled = bool(d1_cfg.get("enabled"))
+    if d1_cfg:
+        for forbidden_pw_key in ("password", "admin_password", "password_hash", "password_salt", "bootstrap_secret", "token"):
+            if d1_cfg.get(forbidden_pw_key):
+                errors.append(f"registration.d1.{forbidden_pw_key}: 학회 관리자 비밀번호나 인증 비밀값은 conference.json 에 저장할 수 없습니다(서버 개설 시 1회 전송 후 즉시 폐기됨)")
+        d1_api = str(d1_cfg.get("api_base") or "").strip()
+        if d1_api:
+            is_local_dev = any(d1_api.startswith(pfx) for pfx in ("http://127.0.0.1", "http://localhost", "http://studio.localtest"))
+            if not d1_api.startswith(HTTPS_PREFIX) and not is_local_dev:
+                errors.append(f"registration.d1.api_base 는 보안 https:// Worker 주소여야 합니다 → {d1_api!r}")
+            elif is_local_dev:
+                warnings.append("registration.d1.api_base 가 내 PC 로컬 시험 서버(127.0.0.1)로 되어 있습니다. 실제 GitHub Pages 공개 전에는 기관 Cloudflare Worker 주소(https://...workers.dev)로 바꾸세요")
+        elif d1_enabled:
+            warnings.append("registration.d1.api_base(Cloudflare Worker 주소)가 아직 입력되지 않아 홈페이지 미리보기에서 '체험 모드'로 동작합니다. 실제 접수 전 Worker 주소를 연결하고 학회 공간을 개설하세요")
+    if not r.get("form_url") and not r.get("endpoint") and not d1_enabled and r.get("status") != "not_required":
         warnings.append("registration.form_url 이 비어 있어 '사전등록 폼 준비 중'으로 표시됩니다")
     if r.get("status") not in (None, "", "auto", "open", "closed", "soon", "not_required", "extended"):
         errors.append("registration.status 는 auto/open/closed/soon/not_required/extended 중 하나여야 합니다")

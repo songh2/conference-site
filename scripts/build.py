@@ -197,8 +197,10 @@ def build(site_dir, deploy_dir=None, quiet=False, allow_pending_preview=False):
     # JSON 을 <script> 안에 넣을 때 '</' 가 태그 종료로 해석되지 않도록 이스케이프
     data_json = json.dumps(public, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 
-    def _render_html_for(pub_obj):
-        p_json = json.dumps(pub_obj, ensure_ascii=False, separators=(",", ":")).replace("</", "<\/")
+    from builtin_reg_widget import inject_builtin_d1_registration_widget
+
+    def _render_html_for_base(pub_obj):
+        p_json = json.dumps(pub_obj, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
         if web_style == EDITORIAL_STYLE_ID:
             render_in = copy.deepcopy(pub_obj)
             render_in["_site_dir"] = str(site_dir)
@@ -225,6 +227,9 @@ def build(site_dir, deploy_dir=None, quiet=False, allow_pending_preview=False):
                 .replace("{{CSS}}", css)
                 .replace("{{JS}}", js)
                 .replace("{{DATA_JSON}}", p_json))
+
+    def _render_html_for(pub_obj):
+        return inject_builtin_d1_registration_widget(_render_html_for_base(pub_obj), pub_obj)
 
     out = _render_html_for(public)
 

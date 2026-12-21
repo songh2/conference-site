@@ -3306,6 +3306,193 @@ if (!(ok5 && r1.ok && r1.expectedPublicUrl === 'https://example-lab.github.io/sp
             "담당자 시트 URL 비공개 격리, 운영 내 백업 ZIP 업로드 차단, OS별 실행기 3종(CRLF·권한·CLI 키 거부·미압축해제 감지) 통과",
         )
 
+        # 20. Cloudflare Workers + D1 학회별 독립 참가 신청 · 뱅큇 조사 · 내장 관리자 · 엑셀 · 개인정보 파기 검증
+        print("20. 학회 홈페이지 내장 참가 신청·뱅큇 조사·학회별 비밀번호 격리·마감·개인정보 영구 파기(Cloudflare Workers + D1)")
+        import d1_reg_server as D1_MOD
+        import builtin_reg_widget as BRW_MOD
+
+        worker_js_file = ROOT / "cloudflare-d1-registration" / "worker.js"
+        schema_sql_file = ROOT / "cloudflare-d1-registration" / "schema.sql"
+        worker_syntax_ok = worker_js_file.is_file() and schema_sql_file.is_file()
+        if node_bin and worker_syntax_ok:
+            w_tmp = tmp / "worker_esm_chk"
+            w_tmp.mkdir(parents=True, exist_ok=True)
+            (w_tmp / "package.json").write_text('{"type": "module"}\n', encoding="utf-8")
+            shutil.copy2(worker_js_file, w_tmp / "worker.js")
+            rc_w = subprocess.run([node_bin, "--check", str(w_tmp / "worker.js")], capture_output=True, text=True)
+            if rc_w.returncode != 0:
+                print("WORKER SYNTAX ERR:", rc_w.stderr)
+                worker_syntax_ok = False
+
+        d1_svc = D1_MOD.LocalD1RegistrationService(db_path=":memory:")
+        try:
+            # (1) 학회 A vs 학회 B 독립 개설 및 교차 탈취·교차 토큰 위조 차단
+            c1, r_init_a = d1_svc.handle_request("POST", "/api/events/snu-math-2027/init", {
+                "admin_password": "math-secret-pw-2027",
+                "title_ko": "2027 수리과학 학술대회",
+                "capacity": 2,
+                "config": {"banquet_enabled": True, "public_roster_enabled": True},
+            })
+            c2, r_init_b = d1_svc.handle_request("POST", "/api/events/snu-bio-2027/init", {
+                "admin_password": "bio-different-pw-9999",
+                "title_ko": "2027 생명과학 심포지엄",
+                "capacity": 50,
+            })
+            # 타 학회 비밀번호로 기존 학회 덮어쓰기 차단(403)
+            c_hijack, _ = d1_svc.handle_request("POST", "/api/events/snu-math-2027/init", {
+                "admin_password": "bio-different-pw-9999",
+                "title_ko": "탈취 시도",
+            })
+            c_log_a, r_log_a = d1_svc.handle_request("POST", "/api/events/snu-math-2027/admin/login", {"password": "math-secret-pw-2027"})
+            tok_a = r_log_a.get("token", "")
+            # 학회 A 토큰으로 학회 B 대시보드·파기 접근 차단(401)
+            c_cross_dash, _ = d1_svc.handle_request("GET", "/api/events/snu-bio-2027/admin/dashboard", headers={"Authorization": f"Bearer {tok_a}"})
+            c_cross_purge, _ = d1_svc.handle_request("POST", "/api/events/snu-bio-2027/admin/purge-pii", {
+                "password": "math-secret-pw-2027",
+                "confirm_phrase": "개인정보영구파기",
+            }, headers={"Authorization": f"Bearer {tok_a}"})
+
+            ok(
+                worker_syntax_ok and c1 == 200 and c2 == 200 and c_hijack == 403 and c_log_a == 200 and bool(tok_a)
+                and c_cross_dash == 401 and c_cross_purge == 401,
+                "Cloudflare Worker(worker.js) 문법·학회별(slug) 비밀번호 해시 격리·타 학회 토큰 교차 접근 차단(401/403) 통과",
+            )
+
+            # (2) 참가 신청·뱅큇·식사제한 접수, 정원 초과 자동 마감, 본인 확인 코드 수정·취소, 공개 명단 이메일 비노출
+            c_reg1, reg1 = d1_svc.handle_request("POST", "/api/events/snu-math-2027/register", {
+                "name": "김대수",
+                "affiliation": "서울대학교 수리과학부",
+                "role_title": "교수 · 강사",
+                "email": "KimAlgebra@example.org",
+                "attendance_id": "all-days",
+                "attendance_label": "전 일정 참석",
+                "attendance_days": ["2027-05-20", "2027-05-21"],
+                "banquet_choice": "banquet-yes",
+                "banquet_label": "뱅큇(공식 만찬) 참석",
+                "dietary_note": "채식(비건)",
+                "consent_public": True,
+                "consent_privacy": True,
+            })
+            rc1 = reg1.get("receipt_code", "")
+            c_reg2, reg2 = d1_svc.handle_request("POST", "/api/events/snu-math-2027/register", {
+                "name": "박해석",
+                "affiliation": "고등과학원",
+                "email": "park@example.org",
+                "attendance_id": "day-1",
+                "attendance_label": "1일차만 참석",
+                "attendance_days": ["2027-05-20"],
+                "banquet_choice": "banquet-no",
+                "banquet_label": "뱅큇(공식 만찬) 불참",
+                "consent_public": False,
+                "consent_privacy": True,
+            })
+            # 정원(2명) 도달 시 3번째 신규 신청 차단(403 full)
+            c_full, r_full = d1_svc.handle_request("POST", "/api/events/snu-math-2027/register", {
+                "name": "이초과",
+                "affiliation": "서울대학교",
+                "email": "overflow@example.org",
+                "attendance_id": "all-days",
+                "consent_privacy": True,
+            })
+            # 학회 B에도 1명 등록 (학회 A 파기 시 보존되는지 검증용)
+            c_reg_b, _ = d1_svc.handle_request("POST", "/api/events/snu-bio-2027/register", {
+                "name": "최생명",
+                "affiliation": "서울대학교 생명과학부",
+                "email": "bio1@example.org",
+                "attendance_id": "attend-all",
+                "banquet_choice": "banquet-yes",
+                "banquet_label": "뱅큇 참석",
+                "consent_privacy": True,
+            })
+
+            # 확인 코드 없는 중복 이메일 덮어쓰기 차단(409) & 확인 코드 포함 시 만찬 수정 성공(200)
+            c_dup_no_code, _ = d1_svc.handle_request("POST", "/api/events/snu-math-2027/register", {
+                "name": "김대수",
+                "affiliation": "서울대학교",
+                "email": "kimalgebra@example.org",
+                "attendance_id": "all-days",
+                "consent_privacy": True,
+            })
+            c_pub, pub_info = d1_svc.handle_request("GET", "/api/events/snu-math-2027/public")
+            pub_blob = json.dumps(pub_info, ensure_ascii=False)
+
+            c_dash, dash_a = d1_svc.handle_request("GET", "/api/events/snu-math-2027/admin/dashboard", headers={"Authorization": f"Bearer {tok_a}"})
+            sum_a = dash_a.get("summary", {})
+
+            ok(
+                c_reg1 == 200 and rc1.startswith("REG-") and c_reg2 == 200 and c_full == 403 and r_full.get("code") == "full"
+                and c_reg_b == 200 and c_dup_no_code == 409
+                and c_pub == 200 and len(pub_info["participants"]) == 1 and "kimalgebra" not in pub_blob.lower() and "채식" not in pub_blob
+                and c_dash == 200 and sum_a["total_active"] == 2
+                and sum_a["by_banquet"].get("뱅큇(공식 만찬) 참석") == 1
+                and sum_a["by_day"].get("2027-05-20") == 2 and sum_a["by_day"].get("2027-05-21") == 1
+                and len(sum_a["dietary_items"]) == 1,
+                "참가·뱅큇·식사제한 접수, 정원 마감, 확인 코드 보호, 공개 명단 이메일 비노출, 만찬·일자별 실시간 집계 통과",
+            )
+
+            # (3) 원클릭 마감 및 개인정보 일괄 영구 파기 (학회 B 데이터는 무손상 보존)
+            c_close, _ = d1_svc.handle_request("POST", "/api/events/snu-math-2027/admin/toggle-status", {"reg_open": False, "capacity": 10}, headers={"Authorization": f"Bearer {tok_a}"})
+            c_blocked_closed, _ = d1_svc.handle_request("POST", "/api/events/snu-math-2027/register", {
+                "name": "정마감",
+                "affiliation": "서울대학교",
+                "email": "late@example.org",
+                "consent_privacy": True,
+            })
+            c_bad_purge, _ = d1_svc.handle_request("POST", "/api/events/snu-math-2027/admin/purge-pii", {
+                "password": "wrong-password",
+                "confirm_phrase": "개인정보영구파기",
+            }, headers={"Authorization": f"Bearer {tok_a}"})
+            c_ok_purge, purge_res = d1_svc.handle_request("POST", "/api/events/snu-math-2027/admin/purge-pii", {
+                "password": "math-secret-pw-2027",
+                "confirm_phrase": "개인정보영구파기",
+            }, headers={"Authorization": f"Bearer {tok_a}"})
+            _, dash_after_purge = d1_svc.handle_request("GET", "/api/events/snu-math-2027/admin/dashboard", headers={"Authorization": f"Bearer {tok_a}"})
+            _, pub_b_still_alive = d1_svc.handle_request("GET", "/api/events/snu-bio-2027/public")
+
+            # (4) 공개 홈페이지 빌드 주입(tpl-08 및 editorial) + conference.json 비밀번호 포함 시 validate 차단 + 공개 ZIP 감사 통과
+            d_d1_site = json.loads((ROOT / "sites" / "example-2027" / "conference.json").read_text(encoding="utf-8"))
+            d_d1_site["slug"] = "snu-d1-test-2027"
+            d_d1_site["web_style"] = "tpl-08-registration-workshop"
+            d_d1_site["registration"] = {
+                "status": "open",
+                "deadline": "2027-05-10",
+                "timezone": "Asia/Seoul",
+                "d1": {
+                    "enabled": True,
+                    "api_base": "https://conf-reg.snu-dept.workers.dev",
+                    "banquet_enabled": True,
+                    "dietary_enabled": True,
+                    "admin_password": "MUST-BE-REJECTED-BY-VALIDATE",
+                },
+            }
+            errs_pw_leak, _ = validate(d_d1_site)
+            pw_leak_rejected = any("비밀번호" in e for e in errs_pw_leak)
+            del d_d1_site["registration"]["d1"]["admin_password"]
+            errs_clean_d1, warns_clean_d1 = validate(d_d1_site)
+
+            d1_site_dir = tmp / "d1_site_build"
+            d1_deploy_dir = tmp / "d1_site_deploy"
+            shutil.copytree(ROOT / "sites" / "example-2027", d1_site_dir)
+            (d1_site_dir / "conference.json").write_text(json.dumps(d_d1_site, ensure_ascii=False, indent=2), encoding="utf-8")
+            build(d1_site_dir, deploy_dir=d1_deploy_dir, quiet=True)
+            built_d1_html = (d1_deploy_dir / "index.html").read_text(encoding="utf-8")
+            d1_zip_bytes = PF.pack_dir_to_zip_bytes(d1_deploy_dir)
+            d1_zip_audit = PF.audit_public_zip(d1_zip_bytes)
+
+            ok(
+                c_close == 200 and c_blocked_closed == 403 and c_bad_purge == 403
+                and c_ok_purge == 200 and purge_res.get("deleted_count") == 2
+                and len(dash_after_purge.get("rows", [])) == 0 and dash_after_purge["summary"]["reg_open"] is False
+                and pub_b_still_alive.get("active_count") == 1
+                and pw_leak_rejected and len(errs_clean_d1) == 0
+                and 'id="conf-d1-reg-config"' in built_d1_html and 'id="conf-d1-reg-runtime"' in built_d1_html
+                and d1_zip_audit["ok"],
+                "원클릭 마감·학회별 개인정보 영구 파기(타 학회 무손상)·비밀번호 저장 차단·공개 홈페이지 위젯 빌드 및 ZIP 감사 통과",
+            )
+        finally:
+            d1_svc.close()
+
+
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

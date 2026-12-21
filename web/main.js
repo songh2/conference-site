@@ -1581,6 +1581,7 @@ function wizardStepBadge(stepId) {
     const reg = d.registration || {};
     const m = inferRegistrationMode(reg);
     if (m === 'none') return h('span', { class: 'badge ok', text: '생략' });
+    if (m === 'd1' && reg.d1 && reg.d1.enabled) return h('span', { class: 'badge ok', text: reg.d1.api_base ? '자체관리' : '자체(체험)' });
     if (reg.form_url || reg.endpoint) return h('span', { class: 'badge ok', text: '연결' });
     return null;
   }
@@ -5480,7 +5481,9 @@ const CUSTOM = {
     const rMode = inferRegistrationMode(reg);
     const rSummary = rMode === 'none'
       ? `신청 받지 않음 (${reg.status || '현장 참석'})`
-      : (reg.form_url ? `외부 신청 링크 연결됨 (${reg.form_url})` : (reg.endpoint ? '홈페이지 내장 신청서(/exec) 연결됨' : '아직 설정 전 — 다음 단계(제작 5)에서 설정합니다'));
+      : ((rMode === 'd1' && reg.d1 && reg.d1.enabled)
+        ? `홈페이지 자체 신청·뱅큇 조사·내장 관리자 켜짐 (${reg.d1.api_base ? '서버 연결됨' : '미리보기 체험 모드'})`
+        : (reg.form_url ? `외부 신청 링크 연결됨 (${reg.form_url})` : (reg.endpoint ? '홈페이지 내장 신청서(/exec) 연결됨' : '아직 설정 전 — 다음 단계(제작 5)에서 설정합니다')));
     wrap.appendChild(h('div', { class: 'box', id: 'step4-registration-summary-chip', style: 'margin-top:14px;background:#f9fafb' }, [
       h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:0' }, [
         h('span', { style: 'font-size:13px' }, [h('b', { text: '참가 신청 요약: ' }), rSummary]),

@@ -41,6 +41,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import nano_banana as NB  # noqa: E402
 import factchat_adapter as FCA  # noqa: E402
+import d1_reg_server as D1R  # noqa: E402
 import secret_store as SS_STORE  # noqa: E402
 
 ALLOWED_HOSTS_RE = re.compile(r"^(?:127\.0\.0\.1|localhost|studio\.localtest)(?::\d+)?$", re.I)
@@ -243,6 +244,8 @@ class StudioRuntimeState:
             allow_env_api_key=allow_env_api_key,
             auto_load_saved_key=False,
         )
+        d1_db_file = (self.profile.profile_dir / "local_d1_reg.sqlite3") if self.profile.storage_ready else ":memory:"
+        self.d1_reg = D1R.LocalD1RegistrationService(db_path=d1_db_file)
 
         # 비공개 프로필 폴더(0600)에 현재 실행 인스턴스 정보 기록 (동일 작업본 재사용 및 수동 복구용 · API 키 미포함)
         if self.profile.storage_ready:
@@ -267,6 +270,10 @@ class StudioRuntimeState:
     def cleanup(self):
         try:
             self.factchat.disconnect(clear_os_store=False)
+        except Exception:
+            pass
+        try:
+            self.d1_reg.close()
         except Exception:
             pass
         if self.profile.storage_ready:
@@ -376,13 +383,60 @@ def make_handler(runtime: StudioRuntimeState):
             raw = self.rfile.read(length)
             return json.loads(raw.decode("utf-8"))
 
+        def _send_d1_cors_json(self, code, payload):
+            raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Bootstrap-Secret")
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _is_loopback_for_d1(self):
+            client_ip = (self.client_address[0] or "")
+            if client_ip not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+                return False, "루프백(127.0.0.1) 연결만 허용됩니다."
+            host = (self.headers.get("Host") or "").strip()
+            if host and not ALLOWED_HOSTS_RE.match(host):
+                return False, f"허용되지 않은 Host 헤더입니다: {host}"
+            return True, ""
+
+        def do_OPTIONS(self):
+            parsed_path = self.path.split("?", 1)[0]
+            if parsed_path.startswith("/api/d1-reg/"):
+                ok, _r = self._is_loopback_for_d1()
+                if not ok:
+                    return self._send_json(403, {"ok": False, "error": "loopback only"})
+                self.send_response(204)
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Bootstrap-Secret")
+                self.send_header("Access-Control-Max-Age", "86400")
+                self.end_headers()
+                return
+            self.send_response(204)
+            self.end_headers()
+
         def do_GET(self):
+            parsed_url = urllib.parse.urlsplit(self.path)
+            parsed_path = parsed_url.path
+            if parsed_path.startswith("/api/d1-reg/"):
+                ok, reason = self._is_loopback_for_d1()
+                if not ok:
+                    return self._send_d1_cors_json(403, {"ok": False, "error": reason})
+                same_user, user_err = self._verify_same_os_user()
+                if not same_user:
+                    return self._send_d1_cors_json(403, {"ok": False, "error": user_err})
+                sub = parsed_path[len("/api/d1-reg"):]
+                code, out = runtime.d1_reg.handle_request("GET", sub, headers=dict(self.headers))
+                return self._send_d1_cors_json(code, out)
+
             ok, reason = self._is_loopback_and_allowed_origin()
             if not ok:
                 return self._send_json(403, {"ok": False, "error": reason})
-
-            parsed_url = urllib.parse.urlsplit(self.path)
-            parsed_path = parsed_url.path
 
             # 1) 실행기 티켓 교환: URL 쿼리에 티켓이 있으면 즉시 HttpOnly 쿠키로 교환하고 주소창에서 제거(302)한다 (§2A-4 URL 비밀 미노출)
             if parsed_url.query:
@@ -478,6 +532,22 @@ def make_handler(runtime: StudioRuntimeState):
             return super().do_GET()
 
         def do_POST(self):
+            parsed_path_early = self.path.split("?", 1)[0]
+            if parsed_path_early.startswith("/api/d1-reg/"):
+                ok, reason = self._is_loopback_for_d1()
+                if not ok:
+                    return self._send_d1_cors_json(403, {"ok": False, "error": reason})
+                same_user, user_err = self._verify_same_os_user()
+                if not same_user:
+                    return self._send_d1_cors_json(403, {"ok": False, "error": user_err})
+                try:
+                    body = self._read_json_body(256 * 1024)
+                except Exception as exc:
+                    return self._send_d1_cors_json(400, {"ok": False, "error": str(exc)})
+                sub = parsed_path_early[len("/api/d1-reg"):]
+                code, out = runtime.d1_reg.handle_request("POST", sub, body=body, headers=dict(self.headers))
+                return self._send_d1_cors_json(code, out)
+
             ok, reason = self._is_loopback_and_allowed_origin()
             if not ok:
                 return self._send_json(403, {"ok": False, "error": reason})
